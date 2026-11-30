@@ -426,19 +426,16 @@ const Fumoca4D = (() => {
     isActive:()=>S.active,
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
   };
-
-
-  };
 })();
 window.Fumoca4D=Fumoca4D;
-window.addEventListener('online',()=>Fumoca4D.retryCloudSync?.().catch(()=>{}));
-window.addEventListener('focus',()=>{if(document.visibilityState==='visible')Fumoca4D.retryCloudSync?.().catch(()=>{});});
+window.addEventListener('online',()=>window.Fumoca4D?.retryCloudSync?.()?.catch?.(()=>{}));
+window.addEventListener('focus',()=>{if(document.visibilityState==='visible')window.Fumoca4D?.retryCloudSync?.()?.catch?.(()=>{});});
 
 // Restore sessions through the public module API. Keep private state and helpers
 // inside the IIFE; referencing them from this module scope caused ReferenceErrors.
 for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:recordLoaded','fumoca:viewerReady']) {
   window.addEventListener(eventName, event => {
-    Fumoca4D.handleSceneLoaded(event).catch(error =>
+    window.Fumoca4D?.handleSceneLoaded?.(event)?.catch?.(error =>
       console.warn('[4D] Could not restore camera session after scene load:', error));
   });
 }
