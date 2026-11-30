@@ -198,6 +198,7 @@ export function bindCameraKeyframePicking({ canvas, camera, onSelect } = {}) {
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1
     );
+    window._fumocaScene?.updateMatrixWorld?.(true);
     activeCamera.updateMatrixWorld?.(true);
     pickRaycaster.setFromCamera(pointer, activeCamera);
     const hit = pickRaycaster.intersectObjects(pickTargets, false)[0];
