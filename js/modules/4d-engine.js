@@ -49,6 +49,14 @@ const Fumoca4D = (() => {
       ? metadata.motion_states.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0))
       : [];
   }
+  function ensureKeyframeIds(states = []) {
+    return states.map((state,index)=>({
+      ...state,
+      id:state?.id || globalThis.crypto?.randomUUID?.() || `kf-${Date.now()}-${index+1}`,
+      step_label:String(state?.step_label || `Camera view ${index+1}`),
+      time_offset:Number.isFinite(Number(state?.time_offset)) ? Number(state.time_offset) : index*2,
+    }));
+  }
   function currentRecord(record) {
     return record || window._fumocaCurrentRecord || null;
   }
@@ -138,7 +146,10 @@ const Fumoca4D = (() => {
     try { local = await loadCameraSession(S.sceneKey); }
     catch (error) { console.warn('[4D] Local camera-session restore unavailable:', error); }
     const cloudStates = readSavedStates(S.record);
-    S.states = (local?.states?.length ? local.states : cloudStates)
+    // An existing local session is authoritative even when its state list is
+    // empty: deleting the last camera must not resurrect stale cloud keyframes.
+    const restoredStates = local && Array.isArray(local.states) ? local.states : cloudStates;
+    S.states = ensureKeyframeIds(restoredStates)
       .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
     S.initialized = true;
     if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
@@ -541,7 +552,7 @@ const Fumoca4D = (() => {
       const resolved = resolveScene(asset);
       if (!resolved) throw new Error('Cannot identify the active scene for generated camera steps.');
       if (!S.initialized || S.sceneKey !== resolved.key) await init(asset, S.renderer);
-      const states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+      const states = ensureKeyframeIds(result.steps).sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
       await persistCurrentStates(asset,states);
       S.states = states;
       S.selectedIndex = states.length ? 0 : -1;
@@ -557,7 +568,7 @@ const Fumoca4D = (() => {
     const sidecar = parseCameraSessionSidecar(input);
     await init(resolved.record,S.renderer || window._fumocaRenderer || window._fumocaViewer);
     await persistCurrentStates(resolved.record,sidecar.states);
-    S.states = sidecar.states.slice().sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    S.states = ensureKeyframeIds(sidecar.states).sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
     S.selectedIndex = S.states.length ? 0 : -1;
     renderGizmos();
     window.dispatchEvent(new CustomEvent('fumoca:4dSidecarImported',{
