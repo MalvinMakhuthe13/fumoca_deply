@@ -94,6 +94,9 @@ const FumocaStudio = (() => {
     _listen('fumoca:4dCloudSynced',()=>{
       status('Camera views saved and synced to your FUMOCA account.');
     });
+    _listen('fumoca:4dSceneUnavailable',event=>{
+      status(event.detail?.message || 'Camera views could not be attached to this scene. Reload the scene and try again.');
+    });
   }
 
   function _bindControls() {
