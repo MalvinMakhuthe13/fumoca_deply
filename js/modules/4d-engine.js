@@ -352,14 +352,45 @@ const Fumoca4D = (() => {
   async function updateKeyframe(index, patch = {}) {
     const i=Number(index);
     if (!Number.isInteger(i) || i<0 || i>=S.states.length) return false;
+    const selectedId=S.states[i]?.id;
     const next=S.states.map((state,n)=>n===i?{...state,...patch}:state);
     next.sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
     await persistCurrentStates(S.record,next);
     S.states=next;
-    S.selectedIndex=next.findIndex(s=>s.id===S.states[i]?.id);
+    S.selectedIndex=next.findIndex(s=>s.id===selectedId);
     renderGizmos();
     window.dispatchEvent(new CustomEvent('fumoca:4dKeyframesChanged',{detail:{count:next.length}}));
     return true;
+  }
+
+  async function captureKeyframeThumbnail(index) {
+    const state=S.states[Number(index)], camera=getCamera(), controls=getControls();
+    const renderer=window._fumocaStudioRenderer;
+    const scene=window._fumocaScene;
+    if(!state?.camera_state || !camera || !renderer?.render || !scene) return null;
+    let before;
+    try {
+      before=captureCameraState(camera,controls);
+      applyCameraState(state.camera_state);
+      renderer.render(scene,camera);
+      return renderer.domElement?.toDataURL?.('image/jpeg',0.62) || null;
+    } catch(error) {
+      console.warn('[4D] Camera thumbnail capture skipped:',error);
+      return null;
+    } finally {
+      if(before) {
+        applyCameraState(before);
+        renderer.render(scene,camera);
+      }
+    }
+  }
+
+  async function updateSelectedViewFromCurrent(index) {
+    const i=Number(index);
+    if(!Number.isInteger(i)||i<0||i>=S.states.length) return false;
+    const camera=getCamera(), controls=getControls();
+    const cameraState=captureCameraState(camera,controls);
+    return updateKeyframe(i,{camera_state:cameraState});
   }
 
   async function renameKeyframe(index, label) {
@@ -541,6 +572,8 @@ const Fumoca4D = (() => {
     renameKeyframe,
     duplicateKeyframe,
     updateKeyframe,
+    updateSelectedViewFromCurrent,
+    captureKeyframeThumbnail,
     refreshCameraGizmos:renderGizmos,
     setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
     areCameraGizmosVisible:areCameraKeyframeGizmosVisible,
