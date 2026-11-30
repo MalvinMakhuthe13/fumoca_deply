@@ -72,8 +72,11 @@ const Fumoca4D = (() => {
       return { key:S.sceneKey, record:null, format:S.format, name:S.sceneName };
     }
     const opened = window._fumocaOpenedMeta || window._fumocaLoadedAsset || {};
-    const file = window._fumocaLoadedFile || window._fumocaOpenedFile || null;
-    const fileName = file?.name || opened?.name || opened?.fileName || rec?.source_name || rec?.title || '';
+    const selectedFile = Array.from(document.querySelectorAll('input[type="file"]'))
+      .reverse().map(input => input.files?.[0]).find(Boolean) || null;
+    const file = window._fumocaLoadedFile || window._fumocaOpenedFile || selectedFile;
+    const fileName = file?.name || opened?.name || opened?.fileName || opened?.source_name ||
+      rec?.source_name || rec?.file_name || rec?.filename || rec?.title || '';
     const format = sceneFormat(rec, fileName);
     if (rec?.id) {
       const kind = String(rec._assetKind || rec.assetKind || rec.asset_kind ||
