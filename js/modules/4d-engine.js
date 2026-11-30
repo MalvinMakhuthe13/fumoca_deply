@@ -5,7 +5,10 @@
  * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
-import { renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible } from './camera-keyframe-gizmos.js';
+import {
+  renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible,
+  bindCameraKeyframePicking,
+} from './camera-keyframe-gizmos.js';
 import { persistMotionStates } from './motion-state-persistence.js';
 import {
   loadCameraSession, saveCameraSession, exportCameraSession,
@@ -14,7 +17,7 @@ import {
 
 const Fumoca4D = (() => {
   const S = {
-    active:false, states:[], startTime:0, frameToken:0, audioCtx:null,
+    active:false, states:[], startTime:0, frameToken:0, flyToken:0, audioCtx:null,
     panner:null, audioEl:null, renderer:null, record:null,
     sceneKey:null, sceneName:'', format:'unknown', initialized:false,
   };
@@ -127,6 +130,16 @@ const Fumoca4D = (() => {
     S.initialized = true;
     if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
     renderCameraKeyframeGizmos(S.states);
+    bindCameraKeyframePicking({
+      canvas:document.querySelector('#viewport canvas'),
+      camera:getCamera(),
+      onSelect:(index, id) => {
+        window.dispatchEvent(new CustomEvent('fumoca:4dCameraSelected', {
+          detail:{ index, id, state:S.states[index] || null },
+        }));
+        flyToKeyframe(index);
+      },
+    });
     console.info(`[4D] Scene session ready (${S.format}); restored ${S.states.length} camera keyframe(s)`);
     window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
       detail:{ sceneKey:S.sceneKey, format:S.format, assetId:S.record?.id || null, states:S.states.length },
@@ -153,6 +166,58 @@ const Fumoca4D = (() => {
   }
 
   function stopPlayback() { S.active = false; S.frameToken++; }
+
+  function flyToKeyframe(index, options = {}) {
+    const state = S.states[Number(index)];
+    const camera = getCamera();
+    const controls = getControls();
+    if (!state?.camera_state || !camera?.position || !camera?.quaternion) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dFlyToUnavailable', {
+        detail:{ index:Number(index), message:'Camera or saved camera keyframe is unavailable.' },
+      }));
+      return false;
+    }
+
+    let startState;
+    try { startState = captureCameraState(camera, controls); }
+    catch (error) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dFlyToUnavailable', {
+        detail:{ index:Number(index), message:error.message || String(error) },
+      }));
+      return false;
+    }
+
+    stopPlayback();
+    const token = ++S.flyToken;
+    const duration = Math.max(0, Number(options.duration ?? 850));
+    const from = { camera_state:startState };
+    const startedAt = performance.now();
+
+    const finish = () => {
+      if (token !== S.flyToken) return;
+      applyCameraState(state.camera_state);
+      window.dispatchEvent(new CustomEvent('fumoca:4dFlyToComplete', {
+        detail:{ index:Number(index), id:state.id || null },
+      }));
+    };
+
+    if (!duration) {
+      finish();
+      return true;
+    }
+
+    const tick = (now) => {
+      if (token !== S.flyToken) return;
+      const linear = Math.max(0, Math.min(1, (now - startedAt) / duration));
+      const eased = linear * linear * (3 - 2 * linear);
+      const blended = interpolateCameraState(from, state, eased);
+      applyCameraState(blended);
+      if (linear >= 1) finish();
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    return true;
+  }
 
   function _blendLoop(ts, token) {
     if (!S.active || token !== S.frameToken) return;
@@ -342,7 +407,7 @@ const Fumoca4D = (() => {
   }
 
   return {
-    init,captureKeyframe,autoGenerateFromVideo,toggle4D,
+    init,captureKeyframe,autoGenerateFromVideo,toggle4D,flyToKeyframe,
     getStates:()=>S.states.slice(),
     refreshCameraGizmos:()=>renderCameraKeyframeGizmos(S.states),
     setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
