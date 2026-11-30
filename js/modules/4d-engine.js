@@ -5,7 +5,10 @@
  * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
-import { renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible } from './camera-keyframe-gizmos.js';
+import {
+  renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible,
+  areCameraKeyframeGizmosVisible, bindCameraKeyframePicking,
+} from './camera-keyframe-gizmos.js';
 import { persistMotionStates } from './motion-state-persistence.js';
 import {
   loadCameraSession, saveCameraSession, exportCameraSession,
