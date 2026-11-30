@@ -7,8 +7,8 @@ async function importSource(relativePath) {
   return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 }
 
-const cameraUtils = await importSource('../js/modules/camera-keyframe-utils.js');
-const sessionStore = await importSource('../js/modules/camera-session-store.js');
+const cameraUtils = await importSource('../../js/modules/camera-keyframe-utils.js');
+const sessionStore = await importSource('../../js/modules/camera-session-store.js');
 
 const from = {
   camera_state: {
