@@ -1,0 +1,50 @@
+name: Camera Director validation
+
+on:
+  push:
+    branches:
+      - fix/4d-camera-flyto-picking-2026-11-30
+  pull_request:
+    branches:
+      - feat/4d-universal-camera-session-2026-11-30
+
+jobs:
+  syntax:
+    name: Validate Camera Director modules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parse changed JavaScript modules
+        run: |
+          node --check js/modules/4d-engine.js
+          node --check js/modules/camera-keyframe-gizmos.js
+          node --check js/modules/studio-timeline.js
+          node --check js/modules/hotspot-pro.js
+      - name: Verify Camera Director markup and boot wiring
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const html = fs.readFileSync('edit.html', 'utf8');
+          const required = [
+            'directorTimelineCanvas',
+            'directorCameraList',
+            'directorAddView',
+            'cameraDirectorOverlay',
+            'directorOverlayPlay',
+            'directorOverlayGuides'
+          ];
+          const missing = required.filter(id => !html.includes(id));
+          if (missing.length) {
+            console.error('Missing Camera Director elements:', missing.join(', '));
+            process.exit(1);
+          }
+          if (!html.includes("getElementById('directorTimelineCanvas')")) {
+            throw new Error('Camera Director boot guard is not wired to the new timeline canvas.');
+          }
+          console.log('Camera Director markup and boot wiring verified.');
+          NODE
