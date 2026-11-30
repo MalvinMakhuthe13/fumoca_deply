@@ -233,7 +233,7 @@ const Fumoca4D = (() => {
     const toFov = Number.isFinite(destination.fov) ? destination.fov : fromFov;
     const fromZoom = Number.isFinite(camera.zoom) ? camera.zoom : 1;
     const toZoom = Number.isFinite(destination.zoom) ? destination.zoom : fromZoom;
-    const duration = Math.max(0, Number(options.duration ?? 1050));
+    const duration = Math.max(0, Number(options.duration ?? ((Number(state.transition_duration)||1.05)*1000)));
     const startedAt = performance.now();
     const previousDamping = controls?.enableDamping;
 
@@ -335,7 +335,10 @@ const Fumoca4D = (() => {
       const ta=Number(a.time_offset)||0, tb=Math.max(ta+0.01,Number(b.time_offset)||ta+2);
       const raw=Math.max(0,Math.min(1,(time-ta)/(tb-ta)));
       const easing=b.easing || 'ease-in-out';
-      const t=easing==='linear'?raw:(raw<0.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2);
+      const t=easing==='linear'?raw:
+        easing==='ease-in'?raw*raw*raw:
+        easing==='ease-out'?1-Math.pow(1-raw,3):
+        (raw<0.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2);
       const mixed=interpolateCameraState(a,b,t);
       mixed.position=catmullRom(states,segment,t,'position');
       if (a.camera_state.target && b.camera_state.target) mixed.target=catmullRom(states,segment,t,'target');
@@ -522,6 +525,9 @@ const Fumoca4D = (() => {
       const states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
       await persistCurrentStates(asset,states);
       S.states = states;
+      S.selectedIndex = states.length ? 0 : -1;
+      renderGizmos();
+      window.dispatchEvent(new CustomEvent('fumoca:4dKeyframesChanged',{detail:{count:states.length,source:'video-analysis'}}));
     }
     return result;
   }
@@ -533,6 +539,8 @@ const Fumoca4D = (() => {
     await init(resolved.record,S.renderer || window._fumocaRenderer || window._fumocaViewer);
     await persistCurrentStates(resolved.record,sidecar.states);
     S.states = sidecar.states.slice().sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    S.selectedIndex = S.states.length ? 0 : -1;
+    renderGizmos();
     window.dispatchEvent(new CustomEvent('fumoca:4dSidecarImported',{
       detail:{sceneKey:S.sceneKey,format:S.format,count:S.states.length},
     }));
