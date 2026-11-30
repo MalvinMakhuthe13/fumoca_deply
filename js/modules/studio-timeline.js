@@ -21,12 +21,69 @@ const FumocaStudio = (() => {
     _ctx    = _canvas.getContext('2d');
     _record = window._fumocaCurrentRecord;
 
+    _mountSidecarControls();
     _render();
+    renderKeyframeList();
     _raf = setInterval(_render, 600); // refresh every 600 ms
   }
 
   function destroy() {
     if (_raf) clearInterval(_raf);
+  }
+
+  function _mountSidecarControls() {
+    const list = document.getElementById('motionStepsList');
+    if (!list || document.getElementById('fumocaCameraSidecarControls')) return;
+    const controls = document.createElement('div');
+    controls.id = 'fumocaCameraSidecarControls';
+    controls.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;padding:8px;border:1px solid rgba(200,255,0,.16);border-radius:8px;background:rgba(200,255,0,.025)';
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.textContent = '↓ Export camera path';
+    exportBtn.style.cssText = 'font-size:11px;padding:6px 9px';
+    const importBtn = document.createElement('button');
+    importBtn.type = 'button';
+    importBtn.textContent = '↑ Import camera path';
+    importBtn.style.cssText = 'font-size:11px;padding:6px 9px';
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.hidden = true;
+    const status = document.createElement('span');
+    status.style.cssText = 'color:#888;font-size:10px;flex-basis:100%';
+    status.textContent = 'Transfer camera keyframes between devices with a JSON sidecar.';
+    exportBtn.addEventListener('click', async () => {
+      try {
+        const json = await window.Fumoca4D?.exportSidecar?.();
+        if (!json) throw new Error('No camera session is available to export.');
+        const blob = new Blob([json], { type:'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'fumoca-camera-session.json';
+        link.click();
+        URL.revokeObjectURL(url);
+        status.textContent = 'Camera path exported.';
+      } catch (error) {
+        status.textContent = error.message || String(error);
+      }
+    });
+    importBtn.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      try {
+        const count = await window.Fumoca4D?.importSidecar?.(await file.text());
+        _render();
+        renderKeyframeList();
+        status.textContent = `Imported ${count} camera keyframe(s) into this scene.`;
+      } catch (error) {
+        status.textContent = error.message || String(error);
+      }
+    });
+    controls.append(exportBtn, importBtn, input, status);
+    list.insertAdjacentElement('afterend', controls);
   }
 
   // ── Render timeline ──────────────────────────────────────────────
