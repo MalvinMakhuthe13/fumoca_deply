@@ -237,7 +237,7 @@ const FumocaStudio = (() => {
       const title=esc(item.step_label||'Camera view '+(index+1));
       return `
         <article class="director-card ${index===selected?'selected':''}" data-kf-card data-index="${index}" data-id="${id}">
-          <img class="director-thumb" src="${image||''}" alt="Camera view ${index+1}" ${image?'':'style="opacity:.45"'} />
+          <img class="director-thumb" src="${image||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='}" alt="Camera view ${index+1}" ${image?'':'style="opacity:.45"'} />
           <div class="director-card-main">
             <div class="director-card-title" title="${title}">${String(index+1).padStart(2,'0')} · ${title}</div>
             <div class="director-card-meta">TIME ${timeLabel(item.time_offset)} · FLY ${(Number(item.transition_duration)||1.05).toFixed(1)}s</div>
@@ -259,10 +259,11 @@ const FumocaStudio = (() => {
       const id=all[i].id||String(i);
       if(_thumbs.has(id)||_thumbJobs.has(id)) continue;
       _thumbJobs.add(id);
+      let image=null;
       try {
-        const image=await window.Fumoca4D?.captureKeyframeThumbnail?.(i);
-        if(image) _thumbs.set(id,image);
-      } catch(_) {}
+        image=await window.Fumoca4D?.captureKeyframeThumbnail?.(i);
+        _thumbs.set(id,image||null);
+      } catch(_) { _thumbs.set(id,null); }
       finally { _thumbJobs.delete(id); }
       if(image) _renderCards();
     }
