@@ -436,11 +436,11 @@ const Fumoca4D = (() => {
   async function duplicateKeyframe(index) {
     const i=Number(index), source=S.states[i];
     if (!source) return false;
+    const next=JSON.parse(JSON.stringify(S.states));
     const copy=JSON.parse(JSON.stringify(source));
     copy.id=globalThis.crypto?.randomUUID?.()||'kf-'+Date.now();
     copy.step_label=(source.step_label||'Camera view')+' copy';
     copy.time_offset=(Number(source.time_offset)||0)+0.5;
-    const next=S.states.slice();
     next.splice(i+1,0,copy);
     next.forEach((state,n)=>{ if(n>i+1 && Number(state.time_offset)<=copy.time_offset) state.time_offset=copy.time_offset+0.5; });
     await persistCurrentStates(S.record,next);
@@ -568,8 +568,9 @@ const Fumoca4D = (() => {
     if (!resolved) throw new Error('Load the destination PLY, SPLAT or NIF scene before importing a camera sidecar.');
     const sidecar = parseCameraSessionSidecar(input);
     await init(resolved.record,S.renderer || window._fumocaRenderer || window._fumocaViewer);
-    await persistCurrentStates(resolved.record,sidecar.states);
-    S.states = ensureKeyframeIds(sidecar.states).sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    const importedStates = ensureKeyframeIds(sidecar.states).sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    await persistCurrentStates(resolved.record,importedStates);
+    S.states = importedStates;
     S.selectedIndex = S.states.length ? 0 : -1;
     renderGizmos();
     window.dispatchEvent(new CustomEvent('fumoca:4dSidecarImported',{
