@@ -335,7 +335,7 @@ const Fumoca4D = (() => {
       const a=states[segment], b=states[segment+1];
       const ta=Number(a.time_offset)||0, tb=Math.max(ta+0.01,Number(b.time_offset)||ta+2);
       const raw=Math.max(0,Math.min(1,(time-ta)/(tb-ta)));
-      const easing=b.easing || 'ease-in-out';
+      const easing=a.easing || b.easing || 'ease-in-out';
       const t=easing==='linear'?raw:
         easing==='ease-in'?raw*raw*raw:
         easing==='ease-out'?1-Math.pow(1-raw,3):
