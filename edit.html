@@ -1732,7 +1732,13 @@ controls.addEventListener('change', () => {
 // causing all dependent modules to receive undefined. Fixed in v76.
 window._fumocaOrbitControls  = controls;
 window._fumocaCamera         = camera;
-// Expose for auto-fix.js and other modules
+// Explicit editor-owned camera references: the viewer bridge may remount a
+// separate viewer camera, but the Studio director must always control this
+// editor viewport camera and its OrbitControls instance.
+window._fumocaStudioCamera = camera;
+window._fumocaStudioControls = controls;
+window._fumocaStudioRenderer = renderer;
+// Existing cross-module aliases retained for legacy Studio tools.
 window._fumocaViewerCamera = camera;
 window._fumocaViewerControls = controls;
 // rebuildGeometry stub — replaced by real function once main script runs
