@@ -165,7 +165,7 @@ const Fumoca4D = (() => {
     return true;
   }
 
-  function stopPlayback() { S.active = false; S.frameToken++; }
+  function stopPlayback() { S.active = false; S.frameToken++; S.flyToken++; }
 
   function flyToKeyframe(index, options = {}) {
     const state = S.states[Number(index)];
@@ -269,6 +269,7 @@ const Fumoca4D = (() => {
       }));
       return false;
     }
+    S.flyToken++; // A new playback run supersedes any in-progress Fly To.
     S.active=true; S.startTime=performance.now();
     const token=++S.frameToken;
     requestAnimationFrame(ts=>_blendLoop(ts,token));
