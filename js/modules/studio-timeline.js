@@ -35,7 +35,7 @@ const FumocaStudio = (() => {
     _bindControls();
     _bindEvents();
     renderDirector();
-    _timer=setInterval(renderDirector,350);
+    _timer=setInterval(()=>{_renderTimeline();_syncTransport();},220);
     return true;
   }
 
@@ -412,11 +412,13 @@ const FumocaStudio = (() => {
   }
   function _onTimelineCancel() { _drag=null;_draftTime=null;renderDirector(); }
 
-  function renderDirector() {
+  function _syncTransport() {
     const all=states();
     const playing=window.Fumoca4D?.isActive?.();
     const play=$('directorPlay');
     if(play) play.textContent=playing?'Ⅱ Pause path':'▶ Play path';
+    const guides=$('directorToggleGuides');
+    if(guides) guides.textContent=window.Fumoca4D?.areCameraGizmosVisible?.()?'Hide camera guides':'Show camera guides';
     const overlay=$('cameraDirectorOverlay');
     if(overlay) overlay.style.display=all.length?'flex':'none';
     const overlayLabel=$('directorOverlayLabel');
@@ -424,15 +426,20 @@ const FumocaStudio = (() => {
     if(overlayLabel) overlayLabel.textContent=current?.step_label || 'No camera selected';
     const overlayPlay=$('directorOverlayPlay');
     if(overlayPlay) overlayPlay.textContent=playing?'Ⅱ':'▶';
-    const guides=$('directorToggleGuides');
-    if(guides) guides.textContent=window.Fumoca4D?.areCameraGizmosVisible?.()?'Hide camera guides':'Show camera guides';
+    const overlayGuides=$('directorOverlayGuides');
+    if(overlayGuides) overlayGuides.textContent=window.Fumoca4D?.areCameraGizmosVisible?.()?'Guides on':'Guides off';
     const markers=$('directorToggleMarkers');
     if(markers) markers.textContent=window.FumocaHotspotPro?.areMarkersVisible?.()?'Hide scene markers':'Show scene markers';
+  }
+
+  function renderDirector() {
+    const all=states();
     _renderCards();
     _renderInspector();
     _renderTimeline();
+    _syncTransport();
     if(!all.length) status('Ready · add your first camera view');
-    else if(!playing && $('directorStatus')?.textContent==='Ready · capture a view to begin') status(all.length+' camera view(s) ready');
+    else if(!$('directorStatus')?.textContent || $('directorStatus').textContent==='Ready · capture a view to begin') status(all.length+' camera view(s) ready');
   }
 
   return {
