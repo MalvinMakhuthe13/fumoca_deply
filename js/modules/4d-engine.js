@@ -36,8 +36,11 @@ const Fumoca4D = (() => {
     return record || window._fumocaCurrentRecord || null;
   }
   function sceneFormat(record, name = '') {
-    const explicit = String(record?._assetKind || record?.assetKind || record?.asset_kind || '').toLowerCase();
-    if (explicit === 'nif') return 'nif';
+    const explicit = String(record?._assetKind || record?.assetKind || record?.asset_kind ||
+      window._fumocaLoadedFormat || window._fumocaOpenedMeta?.source_format ||
+      window._fumocaOpenedMeta?.format || window._fumocaOpenedMeta?.kind ||
+      (window.S || window._fumocaState)?.reconstructionMeta?.kind || '').toLowerCase();
+    if (['nif','legacy','ply','splat'].includes(explicit)) return explicit === 'legacy' ? 'splat' : explicit;
     const source = String(name || record?.source_name || record?.file_name || record?.filename || record?.title || '').toLowerCase();
     const ext = source.match(/\.(ply|splat|nif|fumoc)(?:$|[?#])/);
     if (ext) return ext[1] === 'fumoc' ? 'nif' : ext[1];
@@ -63,6 +66,11 @@ const Fumoca4D = (() => {
   }
   function resolveScene(record) {
     const rec = currentRecord(record);
+    // Keep the first fingerprint for the lifetime of a locally loaded scene:
+    // editing geometry must not silently orphan that scene's camera track.
+    if (!rec?.id && S.initialized && S.sceneKey?.startsWith('local:')) {
+      return { key:S.sceneKey, record:null, format:S.format, name:S.sceneName };
+    }
     const opened = window._fumocaOpenedMeta || window._fumocaLoadedAsset || {};
     const file = window._fumocaLoadedFile || window._fumocaOpenedFile || null;
     const fileName = file?.name || opened?.name || opened?.fileName || rec?.source_name || rec?.title || '';
@@ -343,8 +351,13 @@ window.Fumoca4D=Fumoca4D;
 
 // Restore the local camera session whenever Studio announces that a scene is ready.
 // Capture also performs a lazy init, covering importers that do not emit these events.
-for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:viewerReady']) {
+for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:recordLoaded','fumoca:viewerReady']) {
   window.addEventListener(eventName, event => {
+    if (event.detail?.file) window._fumocaLoadedFile = event.detail.file;
+    if (event.detail?.format) window._fumocaLoadedFormat = event.detail.format;
+    if (event.detail?.sceneId) window._fumocaSceneIdentity = event.detail.sceneId;
+    S.initialized = false;
+    S.sceneKey = null;
     const record = event.detail?.record || currentRecord(null);
     Fumoca4D.init(record,window._fumocaRenderer || window._fumocaViewer).catch(error =>
       console.warn('[4D] Could not restore camera session after scene load:',error));
