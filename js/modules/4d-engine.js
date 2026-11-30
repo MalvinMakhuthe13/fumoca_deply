@@ -5,6 +5,7 @@
  * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
+import { renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible } from './camera-keyframe-gizmos.js';
 import { persistMotionStates } from './motion-state-persistence.js';
 import {
   loadCameraSession, saveCameraSession, exportCameraSession,
@@ -125,6 +126,7 @@ const Fumoca4D = (() => {
       .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
     S.initialized = true;
     if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
+    renderCameraKeyframeGizmos(S.states);
     console.info(`[4D] Scene session ready (${S.format}); restored ${S.states.length} camera keyframe(s)`);
     window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
       detail:{ sceneKey:S.sceneKey, format:S.format, assetId:S.record?.id || null, states:S.states.length },
@@ -268,6 +270,7 @@ const Fumoca4D = (() => {
     try {
       await persistCurrentStates(record,nextStates);
       S.states=nextStates; S.initialized=true;
+      renderCameraKeyframeGizmos(S.states);
       window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaved',{
         detail:{sceneKey:S.sceneKey,format:S.format,assetId:S.record?.id||null,state,count:nextStates.length,local:true},
       }));
@@ -341,6 +344,8 @@ const Fumoca4D = (() => {
   return {
     init,captureKeyframe,autoGenerateFromVideo,toggle4D,
     getStates:()=>S.states.slice(),
+    refreshCameraGizmos:()=>renderCameraKeyframeGizmos(S.states),
+    setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
     getSceneKey:()=>S.sceneKey,
     getSceneFormat:()=>S.format,
     exportSidecar:()=>exportCameraSession(S.sceneKey),
