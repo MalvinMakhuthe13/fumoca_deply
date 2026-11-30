@@ -58,7 +58,6 @@ jobs:
           if (!html.includes("getElementById('directorTimelineCanvas')")) {
             throw new Error('Camera Director boot guard is not wired to the new timeline canvas.');
           }
-          const engine = fs.readFileSync('js/modules/4d-engine.js', 'utf8');
           if (!engine.includes('window._fumocaStudioCamera || window._fumocaCamera')) {
             throw new Error('Camera Director does not prefer the actual Studio camera.');
           }
