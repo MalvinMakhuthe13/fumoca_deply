@@ -18,7 +18,7 @@ import {
 const Fumoca4D = (() => {
   const S = {
     active:false, states:[], selectedIndex:-1, startTime:0, frameToken:0, flyToken:0,
-    playbackDamping:null, audioCtx:null, panner:null, audioEl:null,
+    playbackDamping:null, flyDamping:null, audioCtx:null, panner:null, audioEl:null,
     renderer:null, record:null, sceneKey:null, sceneName:'', format:'unknown', initialized:false,
   };
 
@@ -183,7 +183,9 @@ const Fumoca4D = (() => {
   function restorePlaybackControls() {
     const controls = getControls();
     if (controls && S.playbackDamping !== null) controls.enableDamping = S.playbackDamping;
+    else if (controls && S.flyDamping !== null) controls.enableDamping = S.flyDamping;
     S.playbackDamping = null;
+    S.flyDamping = null;
   }
 
   function stopPlayback() {
@@ -235,8 +237,7 @@ const Fumoca4D = (() => {
     const toZoom = Number.isFinite(destination.zoom) ? destination.zoom : fromZoom;
     const duration = Math.max(0, Number(options.duration ?? ((Number(state.transition_duration)||1.05)*1000)));
     const startedAt = performance.now();
-    const previousDamping = controls?.enableDamping;
-
+    S.flyDamping = controls ? controls.enableDamping : null;
     if (controls) controls.enableDamping = false;
     const apply = amount => {
       camera.position.lerpVectors(fromPosition, toPosition, amount);
@@ -254,7 +255,7 @@ const Fumoca4D = (() => {
     const finish = () => {
       if (token !== S.flyToken) return;
       apply(1);
-      if (controls) controls.enableDamping = previousDamping;
+      restorePlaybackControls();
       S.selectedIndex = keyframeIndex;
       renderGizmos();
       window.dispatchEvent(new CustomEvent('fumoca:4dFlyToComplete', {
