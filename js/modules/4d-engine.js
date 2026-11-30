@@ -135,8 +135,16 @@ const Fumoca4D = (() => {
     S.renderer = renderer || window._fumocaStudioRenderer || window._fumocaRenderer || S.renderer || window._fumocaViewer || null;
     S.record = resolved?.record || currentRecord(record);
     if (!resolved) {
-      S.sceneKey = null; S.states = []; S.initialized = false;
-      console.info('[4D] Waiting for a loaded scene identity before restoring camera keyframes.');
+      S.sceneKey = null;
+      S.states = [];
+      S.selectedIndex = -1;
+      S.initialized = false;
+      // Never leave camera markers from the previous scene floating over a
+      // scene whose camera session could not be identified/restored.
+      renderGizmos();
+      const message='Scene identity is not ready yet. Camera views are not attached to this scene.';
+      console.warn('[4D] '+message);
+      window.dispatchEvent(new CustomEvent('fumoca:4dSceneUnavailable',{detail:{message}}));
       return false;
     }
     if (!options.force && S.initialized && S.sceneKey === resolved.key) return S.states.length > 0;
