@@ -2734,8 +2734,16 @@ async function loadFile(file, urlOverride) {
     }
   } catch(e) { /* non-critical */ }
 
-  // Fire event so auto-fix.js and other modules know a file loaded
-  window.dispatchEvent(new CustomEvent('fumoca:fileLoaded', { detail: { count: parsed.count } }));
+  // Publish the actual file identity before notifying dependent modules.
+  // This gives local/imported scenes a stable fallback identity even when a
+  // renderer does not expose a CPU position buffer for geometry fingerprinting.
+  window._fumocaLoadedFile = file;
+  window._fumocaLoadedFormat = S.fileType;
+  const localSceneId = [file.name, file.size, file.lastModified || 0].join(':');
+  window._fumocaSceneIdentity = localSceneId;
+  window.dispatchEvent(new CustomEvent('fumoca:fileLoaded', {
+    detail: { count: parsed.count, file, format:S.fileType, sceneId:localSceneId }
+  }));
 
   // Auto-enable photoreal Gaussian mode on first file load + play reveal
   setTimeout(() => {
@@ -6042,9 +6050,8 @@ function _refreshHotspotList() {
 
 // ── 4. Init 4D engine when record loads ───────────────────────────────────────
 window.addEventListener('fumoca:fileLoaded', () => {
-  const rec = window._fumocaCurrentRecord;
-  const renderer = window._fumocaRenderer || window._fumocaViewer;
-  if (rec && window.Fumoca4D) window.Fumoca4D.init(rec, renderer);
+  // Fumoca4D owns this event and restores the session once. Do not call
+  // init() again here: the duplicate async restore can race the module listener.
   // NOTE: Do NOT call FumocaStudio.init() here — it re-runs _wireButtons()
   // which double-registers listeners and triggers AIClean on every file load.
   // Studio is booted once by _boot() only.
@@ -6073,9 +6080,7 @@ window.addEventListener('fumoca:fileLoaded', () => {
 
 // Also handle case where file is already loaded
 window.addEventListener('fumoca:recordLoaded', () => {
-  const rec = window._fumocaCurrentRecord;
-  const renderer = window._fumocaRenderer || window._fumocaViewer;
-  if (rec && window.Fumoca4D) window.Fumoca4D.init(rec, renderer);
+  // Fumoca4D owns fumoca:recordLoaded; avoid a second concurrent restore.
   // NOTE: Do NOT call FumocaStudio.init() here either — same reason as above.
   setTimeout(_refreshHotspotList, 800);
 });
