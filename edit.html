@@ -6080,7 +6080,14 @@ window.addEventListener('fumoca:fileLoaded', () => {
 
 // Also handle case where file is already loaded
 window.addEventListener('fumoca:recordLoaded', () => {
-  // Fumoca4D owns fumoca:recordLoaded; avoid a second concurrent restore.
+  // Record loads can occur before the editor has finished creating its WebGL
+  // camera/controls. The module listener restores the session; refresh its
+  // renderer binding after the editor boot has installed the Studio camera.
+  setTimeout(() => {
+    if (window.Fumoca4D && (window._fumocaCurrentRecord || window._fumocaLoadedFile)) {
+      window.Fumoca4D.init(window._fumocaCurrentRecord || null, window._fumocaStudioRenderer || window._fumocaRenderer, { force:true });
+    }
+  }, 0);
   // NOTE: Do NOT call FumocaStudio.init() here either — same reason as above.
   setTimeout(_refreshHotspotList, 800);
 });
@@ -6101,10 +6108,11 @@ function _boot() {
     window.FumocaStudio.init();
   }
 
-  // If there's already a record loaded (e.g. re-navigated), init 4D
-  const rec = window._fumocaCurrentRecord;
-  if (rec && window.Fumoca4D) {
-    window.Fumoca4D.init(rec, window._fumocaRenderer || window._fumocaViewer);
+  // Rebind the Director after the editor camera and renderer are available.
+  // Imported local PLY/SPLAT scenes must initialise too, not only DB records.
+  const rec = window._fumocaCurrentRecord || null;
+  if (window.Fumoca4D && (rec || window._fumocaLoadedFile || window.S?.positions?.length)) {
+    window.Fumoca4D.init(rec, window._fumocaStudioRenderer || window._fumocaRenderer, { force:true });
   }
 
   // Init camera view panel
