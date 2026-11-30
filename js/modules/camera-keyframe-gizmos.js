@@ -13,6 +13,9 @@ let pickEntries = [];
 let boundCanvas = null;
 let pointerDown = null;
 let pickCallback = null;
+let lastStates = [];
+let lastRenderOptions = {};
+let selectedIndex = -1;
 const pickRaycaster = new THREE.Raycaster();
 pickRaycaster.params.Line.threshold = 0.12;
 
@@ -57,6 +60,9 @@ function getSceneScale() {
 export function renderCameraKeyframeGizmos(states = [], options = {}) {
   const scene = options.scene || window._fumocaScene;
   if (!scene) return { rendered: 0, reason: 'Studio scene is unavailable.' };
+  lastStates = states.slice();
+  lastRenderOptions = { ...options };
+  selectedIndex = Number.isInteger(options.selectedIndex) ? options.selectedIndex : selectedIndex;
   clear(scene);
   if (!enabled) return { rendered: 0, hidden: true };
 
@@ -75,7 +81,8 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
 
   valid.forEach((state, index) => {
     const data = state.camera_state;
-    const color = index === valid.length - 1 ? 0x00e5ff : 0xd4ff00;
+    const isSelected = index === selectedIndex;
+    const color = isSelected ? 0xffbf47 : (index === valid.length - 1 ? 0x00e5ff : 0xb7e900);
     const camera = new THREE.PerspectiveCamera(
       Number.isFinite(data.fov) ? data.fov : 60,
       Number.isFinite(options.aspect) ? options.aspect : 1.4,
@@ -94,14 +101,64 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
     group.position.copy(camera.position);
     group.quaternion.copy(camera.quaternion);
 
-    // Bright camera-body marker at the exact saved camera position.
+    // A compact camera silhouette: body, lens barrel and glass.
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(markerRadius, 12, 8),
-      new THREE.MeshBasicMaterial({ color, depthTest: false, toneMapped: false })
+      new THREE.BoxGeometry(markerRadius * 2.7, markerRadius * 1.75, markerRadius * 1.35),
+      new THREE.MeshBasicMaterial({ color, depthTest:false, toneMapped:false })
     );
-    body.name = `Camera ${index + 1} position marker`;
+    body.name = `Camera ${index + 1} body`;
     body.renderOrder = 100;
     group.add(body);
+    const lens = new THREE.Mesh(
+      new THREE.CylinderGeometry(markerRadius * 0.62, markerRadius * 0.72, markerRadius * 0.9, 16),
+      new THREE.MeshBasicMaterial({ color:isSelected ? 0xffe1a3 : 0xdffaff, depthTest:false, toneMapped:false })
+    );
+    lens.rotation.x = Math.PI / 2;
+    lens.position.z = -markerRadius * 1.05;
+    lens.renderOrder = 101;
+    group.add(lens);
+    const glass = new THREE.Mesh(
+      new THREE.CircleGeometry(markerRadius * 0.48, 16),
+      new THREE.MeshBasicMaterial({ color:isSelected ? 0xff8c32 : 0x28dfff, depthTest:false, toneMapped:false })
+    );
+    glass.position.z = -markerRadius * 1.53;
+    glass.renderOrder = 102;
+    group.add(glass);
+
+    const top = new THREE.Mesh(
+      new THREE.BoxGeometry(markerRadius * 0.95, markerRadius * 0.28, markerRadius * 0.55),
+      new THREE.MeshBasicMaterial({ color, depthTest:false, toneMapped:false })
+    );
+    top.position.set(-markerRadius * 0.55, markerRadius * 0.98, 0);
+    top.renderOrder = 100;
+    group.add(top);
+
+    if (isSelected) {
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(markerRadius * 2.0, markerRadius * 2.28, 32),
+        new THREE.MeshBasicMaterial({ color:0xffbf47, transparent:true, opacity:0.95, side:THREE.DoubleSide, depthTest:false, toneMapped:false })
+      );
+      halo.renderOrder = 103;
+      group.add(halo);
+    }
+
+    // Screen-facing numbered label makes every saved view easy to identify.
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 128; labelCanvas.height = 64;
+    const ctx = labelCanvas.getContext('2d');
+    ctx.fillStyle = isSelected ? '#ffbf47' : '#0b1820';
+    ctx.strokeStyle = isSelected ? '#fff0c7' : '#54dfff';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.roundRect(5, 5, 118, 54, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = isSelected ? '#101010' : '#ffffff';
+    ctx.font = 'bold 34px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(index + 1), 64, 32);
+    const labelTexture = new THREE.CanvasTexture(labelCanvas);
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map:labelTexture, transparent:true, depthTest:false, toneMapped:false }));
+    label.scale.set(markerRadius * 5.0, markerRadius * 2.5, 1);
+    label.position.set(0, markerRadius * 2.8, 0);
+    label.renderOrder = 110;
+    group.add(label);
 
     // Invisible, forgiving hit target makes the camera selectable without
     // changing the visible marker or frustum geometry.
@@ -138,7 +195,7 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
     helper.setColors(color, color, 0xffffff, color, color);
     helper.material.depthTest = false;
     helper.material.transparent = true;
-    helper.material.opacity = 0.95;
+    helper.material.opacity = isSelected ? 1 : 0.62;
     helper.material.toneMapped = false;
     helper.renderOrder = 99;
     scene.add(helper);
@@ -147,15 +204,25 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   });
 
   if (points.length > 1) {
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    const material = new THREE.LineBasicMaterial({
-      color: 0x00e5ff, transparent: true, opacity: 0.95,
-      depthTest: false, toneMapped: false
+    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal', 0.45);
+    const tube = new THREE.TubeGeometry(curve, Math.max(48, points.length * 24), Math.max(sceneScale * 0.0014, 0.004), 5, false);
+    const material = new THREE.MeshBasicMaterial({
+      color:0x28dfff, transparent:true, opacity:0.88,
+      depthTest:false, toneMapped:false
     });
-    pathLine = new THREE.Line(geometry, material);
-    pathLine.name = 'FUMOCA 4D camera animation path';
+    pathLine = new THREE.Mesh(tube, material);
+    pathLine.name = 'FUMOCA smooth 4D camera path';
     pathLine.renderOrder = 98;
     scene.add(pathLine);
+
+    const glow = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, Math.max(48, points.length * 24), Math.max(sceneScale * 0.0034, 0.009), 5, false),
+      new THREE.MeshBasicMaterial({ color:0x00bfff, transparent:true, opacity:0.12, depthTest:false, toneMapped:false })
+    );
+    glow.name = 'FUMOCA camera path glow';
+    glow.renderOrder = 97;
+    scene.add(glow);
+    objects.push(glow);
   }
 
   return { rendered: valid.length, path: Boolean(pathLine), sceneScale, frustumFar: far };
@@ -163,8 +230,13 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
 
 /** Bind click-to-select on the Studio WebGL canvas. A click on a camera
  * marker selects that saved keyframe; a drag remains an OrbitControls gesture. */
-export function bindCameraKeyframePicking({ canvas, camera, onSelect } = {}) {
-  const targetCanvas = canvas || document.querySelector('#viewport canvas');
+export function setSelectedCameraKeyframe(index) {
+  selectedIndex = Number.isInteger(Number(index)) ? Number(index) : -1;
+  renderCameraKeyframeGizmos(lastStates, { ...lastRenderOptions, selectedIndex });
+}
+
+export function bindCameraKeyframePicking({ canvas, camera, getCamera, onSelect } = {}) {
+  const targetCanvas = canvas || document.querySelector('#viewport canvas:last-of-type');
   const eventSurface = targetCanvas?.closest('#viewport') || targetCanvas;
   if (!targetCanvas || !eventSurface) return false;
   pickCallback = typeof onSelect === 'function' ? onSelect : pickCallback;
@@ -191,11 +263,13 @@ export function bindCameraKeyframePicking({ canvas, camera, onSelect } = {}) {
     const start = pointerDown;
     pointerDown = null;
     if (!start || start.id !== event.pointerId || event.button !== 0) return;
+    if (event.target !== targetCanvas && event.target !== eventSurface) return;
     // Do not interpret OrbitControls drags as camera selections.
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return;
     if (!pickEntries.length) return;
 
-    const activeCamera = camera || window._fumocaViewerCamera || window._fumocaCamera;
+    const activeCamera = (typeof getCamera === 'function' ? getCamera() : null) ||
+      camera || window._fumocaStudioCamera || window._fumocaCamera || window._fumocaViewerCamera;
     if (!activeCamera) return;
     const rect = targetCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
