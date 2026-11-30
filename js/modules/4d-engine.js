@@ -390,8 +390,10 @@ const Fumoca4D = (() => {
     const scene=window._fumocaScene;
     if(!state?.camera_state || !camera || !renderer?.render || !scene) return null;
     let before;
+    const guidesWereVisible=areCameraKeyframeGizmosVisible();
     try {
       before=captureCameraState(camera,controls);
+      if(guidesWereVisible) setCameraKeyframeGizmosVisible(false);
       applyCameraState(state.camera_state);
       renderer.render(scene,camera);
       return renderer.domElement?.toDataURL?.('image/jpeg',0.62) || null;
@@ -399,10 +401,9 @@ const Fumoca4D = (() => {
       console.warn('[4D] Camera thumbnail capture skipped:',error);
       return null;
     } finally {
-      if(before) {
-        applyCameraState(before);
-        renderer.render(scene,camera);
-      }
+      if(before) applyCameraState(before);
+      if(guidesWereVisible) setCameraKeyframeGizmosVisible(true);
+      renderer.render(scene,camera);
     }
   }
 
