@@ -241,9 +241,12 @@ const Fumoca4D = (() => {
     const fromPosition = camera.position.clone();
     const toPosition = camera.position.clone().fromArray(destination.position);
     const fromTarget = controls?.target?.clone?.() || camera.position.clone().set(0,0,0);
-    const toTarget = camera.position.clone().fromArray(destination.target || [0,0,0]);
     const fromQuaternion = camera.quaternion.clone();
     const toQuaternion = camera.quaternion.clone().fromArray(destination.quaternion || [0,0,0,1]);
+    const toTarget = Array.isArray(destination.target) && destination.target.length===3
+      ? camera.position.clone().fromArray(destination.target)
+      : toPosition.clone().add(new THREE.Vector3(0,0,-1).applyQuaternion(toQuaternion)
+          .multiplyScalar(Math.max(0.1,fromPosition.distanceTo(fromTarget))));
     const fromFov = Number.isFinite(camera.fov) ? camera.fov : 60;
     const toFov = Number.isFinite(destination.fov) ? destination.fov : fromFov;
     const fromZoom = Number.isFinite(camera.zoom) ? camera.zoom : 1;
