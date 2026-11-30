@@ -251,7 +251,7 @@ const FumocaStudio = (() => {
     }
     list.innerHTML=all.map((item,index)=>{
       const id=esc(item.id||index);
-      const image=_thumbs.get(item.id);
+      const image=_thumbs.get(item.id||String(index));
       const title=esc(item.step_label||'Camera view '+(index+1));
       return `
         <article class="director-card ${index===selected?'selected':''}" data-kf-card data-index="${index}" data-id="${id}">
