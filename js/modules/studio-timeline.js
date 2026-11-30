@@ -226,13 +226,20 @@ const FumocaStudio = (() => {
     const time=Number($('directorViewTime')?.value);
     const duration=Number($('directorFlyDuration')?.value);
     const easing=$('directorEasing')?.value||'ease-in-out';
+    const poseValues=['directorPosX','directorPosY','directorPosZ','directorTargetX','directorTargetY','directorTargetZ','directorFov'].map(id=>Number($(id)?.value));
     if(!name) { status('Enter a name for this camera view.'); return; }
-    if(!Number.isFinite(time)||time<0||!Number.isFinite(duration)||duration<0.1||duration>30) {
-      status('Time must be 0 or greater and fly duration must be between 0.1 and 30 seconds.'); return;
+    if(!Number.isFinite(time)||time<0||!Number.isFinite(duration)||duration<0.1||duration>30 || poseValues.some(value=>!Number.isFinite(value))) {
+      status('Check the timeline, fly duration and camera pose values.'); return;
     }
     try {
       await window.Fumoca4D.updateKeyframe(index,{
         step_label:name,time_offset:time,transition_duration:duration,easing,
+        camera_state:{
+          ...item.camera_state,
+          position:poseValues.slice(0,3),
+          target:poseValues.slice(3,6),
+          fov:poseValues[6],
+        },
       });
       status('Camera view settings saved.');
       renderDirector();
@@ -311,6 +318,13 @@ const FumocaStudio = (() => {
         </label>
         <label class="director-field">Fly duration (sec)
           <input id="directorFlyDuration" type="number" min=".1" max="30" step=".1" value="${Number(item.transition_duration)||1.05}">
+        </label>
+        <div style="grid-column:1/-1;font-size:9px;letter-spacing:.1em;color:#71808b;font-weight:800;margin-top:4px">CAMERA POSITION · X / Y / Z</div>
+        ${(item.camera_state?.position||[0,0,0]).map((value,axis)=>`<label class="director-field">${['X','Y','Z'][axis]}<input id="directorPos${['X','Y','Z'][axis]}" type="number" step=".01" value="${Number(value)||0}"></label>`).join('')}
+        <div style="grid-column:1/-1;font-size:9px;letter-spacing:.1em;color:#71808b;font-weight:800;margin-top:4px">LOOK AT TARGET · X / Y / Z</div>
+        ${(item.camera_state?.target||[0,0,0]).map((value,axis)=>`<label class="director-field">${['X','Y','Z'][axis]}<input id="directorTarget${['X','Y','Z'][axis]}" type="number" step=".01" value="${Number(value)||0}"></label>`).join('')}
+        <label class="director-field">Field of view
+          <input id="directorFov" type="number" min="10" max="120" step="1" value="${Number(item.camera_state?.fov)||60}">
         </label>
         <label class="director-field" style="grid-column:1/-1">Path easing
           <select id="directorEasing">
