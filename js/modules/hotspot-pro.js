@@ -1184,5 +1184,20 @@ init();
 window._fumocaTour = { start: startTour, stop: stopTour, next: nextHotspot };
 window._fumocaHotspots = state.hotspots.slice();
 window._fumocaOpenNestedSplat = openNestedSplat;
+window.FumocaHotspotPro = {
+  openPanel,
+  openNestedSplat,
+  getHotspots:() => state.hotspots.slice(),
+  areMarkersVisible:() => state.markersVisible,
+  setMarkersVisible(value) {
+    state.markersVisible = !!value;
+    renderHotspots();
+    renderPanel();
+    window.dispatchEvent(new CustomEvent('fumoca:hotspotMarkerVisibilityChanged', {
+      detail:{ visible:state.markersVisible },
+    }));
+    return state.markersVisible;
+  },
+};
 // Expose cache so editor can invalidate it after edits
 window._fumocaHotspotPointCloudCache = pointCloudCache;
