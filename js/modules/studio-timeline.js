@@ -117,6 +117,7 @@ const FumocaStudio = (() => {
       if(i<0) return;
       try {
         await window.Fumoca4D.updateSelectedViewFromCurrent(i);
+        _thumbs.delete(states()[i]?.id || String(i));
         status('Selected camera view updated from the current viewport.');
         renderDirector();
       } catch(error) { status('Could not update view: '+(error.message||error)); }
@@ -213,7 +214,7 @@ const FumocaStudio = (() => {
     } else if(action==='delete') {
       const item=states()[index];
       if(!item || !confirm('Remove “'+(item.step_label||'Camera view')+'”? This only removes the camera keyframe, not the 3D scene or its anchors.')) return;
-      api?.removeKeyframe(index).then(()=>{status('Camera view removed.');renderDirector();})
+      api?.removeKeyframe(index).then(()=>{_thumbs.delete(item.id||String(index));status('Camera view removed.');renderDirector();})
         .catch(error=>status('Could not remove camera view: '+(error.message||String(error))));
     }
   }
@@ -242,6 +243,7 @@ const FumocaStudio = (() => {
           fov:poseValues[6],
         },
       });
+      _thumbs.delete(item.id || String(index));
       status('Camera view settings saved.');
       renderDirector();
     } catch(error) { status('Could not save settings: '+(error.message||String(error))); }
