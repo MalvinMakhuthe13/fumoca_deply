@@ -88,6 +88,12 @@ const FumocaStudio = (() => {
       if(playhead) playhead.textContent=timeLabel(event.detail?.time||0);
       _renderTimeline();
     });
+    _listen('fumoca:4dCloudSyncPending',event=>{
+      status('Camera views are saved locally; cloud sync will retry automatically. '+(event.detail?.message||''));
+    });
+    _listen('fumoca:4dCloudSynced',()=>{
+      status('Camera views saved and synced to your FUMOCA account.');
+    });
   }
 
   function _bindControls() {
