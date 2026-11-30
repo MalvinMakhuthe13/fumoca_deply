@@ -9,6 +9,54 @@
 
 import r2 from '../r2Client.js';
 
+/**
+ * Resolve the persistence contract from an explicitly tagged asset or its
+ * canonical row shape. Unknown records fail closed rather than guessing.
+ */
+export function resolveMotionStateAssetKind(record) {
+  const explicit = String(record?._assetKind || record?.assetKind || record?.asset_kind || '').toLowerCase();
+  if (explicit === 'nif' || explicit === 'legacy') return explicit;
+  if (record && (Object.prototype.hasOwnProperty.call(record, 'r2_key') ||
+      Object.prototype.hasOwnProperty.call(record, 'meta'))) return 'nif';
+  if (record && Object.prototype.hasOwnProperty.call(record, 'metadata') &&
+      Object.prototype.hasOwnProperty.call(record, 'splat_url')) return 'legacy';
+  return null;
+}
+
+/**
+ * Persist motion states only to the table that owns the confirmed asset.
+ * A failed NIF write is terminal; it must never fall through to the legacy table.
+ */
+export async function persistMotionStates(record, states, sb) {
+  if (!record?.id) throw new Error('Motion-state persistence requires an asset id.');
+  if (!sb || typeof sb.from !== 'function') throw new Error('Motion-state persistence is unavailable: Supabase client is missing.');
+
+  const assetKind = resolveMotionStateAssetKind(record);
+  if (!assetKind) throw new Error('Motion-state persistence refused: asset type is not explicitly identifiable.');
+
+  const sourceMeta = assetKind === 'nif' ? record.meta : record.metadata;
+  const currentMeta = {
+    ...(sourceMeta && typeof sourceMeta === 'object' && !Array.isArray(sourceMeta) ? sourceMeta : {}),
+    motion_states: states.map(state => ({ ...state })),
+  };
+
+  if (assetKind === 'nif') {
+    const { data, error } = await sb.from('nif_files')
+      .update({ meta: currentMeta }).eq('id', record.id).select('id').maybeSingle();
+    if (error) throw new Error(`NIF motion-state persistence failed: ${error.message || String(error)}`);
+    if (!data?.id) throw new Error(`NIF motion-state persistence failed: no nif_files row was updated for asset ${record.id}.`);
+    record.meta = currentMeta;
+    return { assetKind, assetId: data.id };
+  }
+
+  const { data, error } = await sb.from('splats')
+    .update({ metadata: currentMeta }).eq('id', record.id).select('id').maybeSingle();
+  if (error) throw new Error(`Legacy motion-state persistence failed: ${error.message || String(error)}`);
+  if (!data?.id) throw new Error(`Legacy motion-state persistence failed: no splats row was updated for asset ${record.id}.`);
+  record.metadata = currentMeta;
+  return { assetKind, assetId: data.id };
+}
+
 const MS = (() => {
 
   // ─── State ─────────────────────────────────────────────────────────────────
@@ -169,43 +217,15 @@ const MS = (() => {
   async function _persistStates() {
     if (!_record?.id) return;
     const sb = window._fumocaSupabase;
-    if (!sb) {
-      console.warn('[MotionStates] Cannot persist: shared Supabase client is unavailable.');
-      return;
-    }
-
     const states = _states.map(state => ({ ...state }));
-    const currentMeta = {
-      ...((_record.meta && typeof _record.meta === 'object') ? _record.meta
-        : (_record.metadata && typeof _record.metadata === 'object') ? _record.metadata : {}),
-      motion_states: states,
-    };
-    const isNifRecord = Object.prototype.hasOwnProperty.call(_record, 'r2_key') ||
-      Object.prototype.hasOwnProperty.call(_record, 'meta');
-
     try {
-      if (isNifRecord) {
-        const { data, error } = await sb.from('nif_files')
-          .update({ meta: currentMeta }).eq('id', _record.id).select('id').maybeSingle();
-        if (!error && data?.id) {
-          _record.meta = currentMeta;
-          return;
-        }
-        if (error) console.warn('[MotionStates] NIF persistence failed; checking legacy compatibility:', error.message || error);
-      }
-
-      // Compatibility only for records actually backed by the old schema (or
-      // while old rows still exist during migration). New NIF records are tried first.
-      const { data, error } = await sb.from('splats')
-        .update({ metadata: currentMeta }).eq('id', _record.id).select('id').maybeSingle();
-      if (error) throw error;
-      if (!data?.id) throw new Error('No matching asset row was updated.');
-      _record.metadata = currentMeta;
-      if (Object.prototype.hasOwnProperty.call(_record, 'meta')) _record.meta = currentMeta;
+      await persistMotionStates(_record, states, sb);
     } catch (e) {
-      console.warn('[MotionStates] persist failed:', e?.message || e);
+      const message = e?.message || String(e);
+      const assetKind = resolveMotionStateAssetKind(_record) || 'unknown';
+      console.error('[MotionStates] persist failed:', message);
       window.dispatchEvent(new CustomEvent('fumoca:motionStateSaveFailed', {
-        detail: { assetId: _record.id, message: e?.message || String(e) },
+        detail: { assetId: _record.id, assetKind, message },
       }));
     }
   }
