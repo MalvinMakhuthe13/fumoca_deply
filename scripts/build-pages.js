@@ -8,7 +8,7 @@ const MAX_BYTES = 25 * 1024 * 1024;
 
 const excludedDirs = new Set([
   ".git", ".wrangler", ".pytest_cache", "node_modules",
-  "third_party", "engine-next", "test-artifacts", "tests",
+  "third_party", "engine-next", "test-artifacts",
   "kaggle", "cloudflare", "dist", "dist-site",
   "scripts"
 ]);
