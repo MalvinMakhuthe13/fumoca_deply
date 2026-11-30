@@ -149,7 +149,7 @@ input[type=file]{display:none}
 #viewportTransformHud .hud-hint{margin:7px 2px 0;color:rgba(255,255,255,.4);font-size:9px;line-height:1.4}
 #compareBeforeImage{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:5;pointer-events:none;clip-path:inset(0 50% 0 0);display:none}
 @media(max-width:760px){#viewportTransformHud{left:8px;top:8px;width:198px}#viewportTransformHud .hud-hint{display:none}}
-#viewportCanvas{position:absolute;inset:0}
+#viewportCanvas{position:absolute;inset:0;pointer-events:none}
 
 /* ─── RIGHT PANEL ─── */
 #panelRight{
@@ -1695,6 +1695,8 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.001, 2000);
 camera.position.set(0, 2.5, 4.5);
 camera.lookAt(0, 0, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.domElement.id = 'fumocaWebGLCanvas';
+renderer.domElement.classList.add('fumoca-webgl-canvas');
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
 
@@ -1748,6 +1750,7 @@ window._fumocaCamera         = camera;
 window._fumocaStudioCamera = camera;
 window._fumocaStudioControls = controls;
 window._fumocaStudioRenderer = renderer;
+window._fumocaGlRenderer = renderer;
 // Existing cross-module aliases retained for legacy Studio tools.
 window._fumocaViewerCamera = camera;
 window._fumocaViewerControls = controls;
