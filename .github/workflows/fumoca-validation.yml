@@ -33,6 +33,12 @@ jobs:
         run: node --input-type=module --check < js/modules/notifications.js
       - name: Check motion-state module syntax
         run: node --input-type=module --check < js/modules/motion-states.js
+      - name: Check universal camera-session module syntax
+        run: |
+          node --input-type=module --check < js/modules/4d-engine.js
+          node --input-type=module --check < js/modules/camera-session-store.js
+      - name: Test universal camera sidecar validation
+        run: node --experimental-default-type=module --test tests/camera-session-sidecar.test.mjs
       - name: Check Ad Studio module syntax
         shell: bash
         run: |
