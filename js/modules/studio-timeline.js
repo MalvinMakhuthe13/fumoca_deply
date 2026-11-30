@@ -228,8 +228,9 @@ const FumocaStudio = (() => {
     const easing=$('directorEasing')?.value||'ease-in-out';
     const poseValues=['directorPosX','directorPosY','directorPosZ','directorTargetX','directorTargetY','directorTargetZ','directorFov'].map(id=>Number($(id)?.value));
     if(!name) { status('Enter a name for this camera view.'); return; }
-    if(!Number.isFinite(time)||time<0||!Number.isFinite(duration)||duration<0.1||duration>30 || poseValues.some(value=>!Number.isFinite(value))) {
-      status('Check the timeline, fly duration and camera pose values.'); return;
+    if(!Number.isFinite(time)||time<0||!Number.isFinite(duration)||duration<0.1||duration>30 ||
+       poseValues.some(value=>!Number.isFinite(value)) || poseValues[6]<10 || poseValues[6]>120) {
+      status('Check the timeline, fly duration and camera pose values. FOV must be 10–120 degrees.'); return;
     }
     try {
       await window.Fumoca4D.updateKeyframe(index,{
