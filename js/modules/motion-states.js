@@ -8,54 +8,12 @@
  */
 
 import r2 from '../r2Client.js';
+import {
+  resolveMotionStateAssetKind,
+  persistMotionStates,
+} from './motion-state-persistence.js';
 
-/**
- * Resolve the persistence contract from an explicitly tagged asset or its
- * canonical row shape. Unknown records fail closed rather than guessing.
- */
-export function resolveMotionStateAssetKind(record) {
-  const explicit = String(record?._assetKind || record?.assetKind || record?.asset_kind || '').toLowerCase();
-  if (explicit === 'nif' || explicit === 'legacy') return explicit;
-  if (record && (Object.prototype.hasOwnProperty.call(record, 'r2_key') ||
-      Object.prototype.hasOwnProperty.call(record, 'meta'))) return 'nif';
-  if (record && Object.prototype.hasOwnProperty.call(record, 'metadata') &&
-      Object.prototype.hasOwnProperty.call(record, 'splat_url')) return 'legacy';
-  return null;
-}
-
-/**
- * Persist motion states only to the table that owns the confirmed asset.
- * A failed NIF write is terminal; it must never fall through to the legacy table.
- */
-export async function persistMotionStates(record, states, sb) {
-  if (!record?.id) throw new Error('Motion-state persistence requires an asset id.');
-  if (!sb || typeof sb.from !== 'function') throw new Error('Motion-state persistence is unavailable: Supabase client is missing.');
-
-  const assetKind = resolveMotionStateAssetKind(record);
-  if (!assetKind) throw new Error('Motion-state persistence refused: asset type is not explicitly identifiable.');
-
-  const sourceMeta = assetKind === 'nif' ? record.meta : record.metadata;
-  const currentMeta = {
-    ...(sourceMeta && typeof sourceMeta === 'object' && !Array.isArray(sourceMeta) ? sourceMeta : {}),
-    motion_states: states.map(state => ({ ...state })),
-  };
-
-  if (assetKind === 'nif') {
-    const { data, error } = await sb.from('nif_files')
-      .update({ meta: currentMeta }).eq('id', record.id).select('id').maybeSingle();
-    if (error) throw new Error(`NIF motion-state persistence failed: ${error.message || String(error)}`);
-    if (!data?.id) throw new Error(`NIF motion-state persistence failed: no nif_files row was updated for asset ${record.id}.`);
-    record.meta = currentMeta;
-    return { assetKind, assetId: data.id };
-  }
-
-  const { data, error } = await sb.from('splats')
-    .update({ metadata: currentMeta }).eq('id', record.id).select('id').maybeSingle();
-  if (error) throw new Error(`Legacy motion-state persistence failed: ${error.message || String(error)}`);
-  if (!data?.id) throw new Error(`Legacy motion-state persistence failed: no splats row was updated for asset ${record.id}.`);
-  record.metadata = currentMeta;
-  return { assetKind, assetId: data.id };
-}
+export { resolveMotionStateAssetKind, persistMotionStates };
 
 const MS = (() => {
 
