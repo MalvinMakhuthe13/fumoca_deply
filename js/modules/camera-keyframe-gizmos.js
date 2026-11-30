@@ -24,8 +24,8 @@ function clear(scene) {
     scene?.remove(object);
     object.traverse?.(child => {
       child.geometry?.dispose?.();
-      if (Array.isArray(child.material)) child.material.forEach(m => m.dispose?.());
-      else child.material?.dispose?.();
+      if (Array.isArray(child.material)) child.material.forEach(m => { m.map?.dispose?.(); m.dispose?.(); });
+      else { child.material?.map?.dispose?.(); child.material?.dispose?.(); }
     });
   }
   objects = [];
@@ -66,7 +66,7 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   clear(scene);
   if (!enabled) return { rendered: 0, hidden: true };
 
-  const valid = states.filter(state =>
+  const valid = states.map((state,originalIndex)=>({state,originalIndex})).filter(({state}) =>
     Array.isArray(state?.camera_state?.position) &&
     state.camera_state.position.length === 3 &&
     Array.isArray(state.camera_state?.quaternion) &&
@@ -83,7 +83,8 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   const markerRadius = Math.max(sceneScale * 0.02, cameraReach * 0.006, 0.05);
   const points = [];
 
-  valid.forEach((state, index) => {
+  valid.forEach(({state,originalIndex}) => {
+    const index = originalIndex;
     const data = state.camera_state;
     const isSelected = index === selectedIndex;
     const color = isSelected ? 0xffbf47 : (index === valid.length - 1 ? 0x00e5ff : 0xb7e900);
