@@ -158,6 +158,36 @@ const Fumoca4D = (() => {
     let local = null;
     try { local = await loadCameraSession(S.sceneKey); }
     catch (error) { console.warn('[4D] Local camera-session restore unavailable:', error); }
+
+    // Migrate sessions written by the earlier geometry-fingerprint identity.
+    // The file-identity key is more stable while editing, but changing key
+    // formats must not make an existing camera path appear to have vanished.
+    if (!local && S.sceneKey.startsWith('local-file:')) {
+      const legacyKeys = [];
+      const legacyGeometryKey = hashSceneGeometry();
+      if (legacyGeometryKey) legacyKeys.push(`local:${legacyGeometryKey}`);
+      const legacyIdentity = String(window._fumocaSceneIdentity || '');
+      if (legacyIdentity) legacyKeys.push(`local:${legacyIdentity}`);
+      for (const legacyKey of [...new Set(legacyKeys)]) {
+        try {
+          const legacy = await loadCameraSession(legacyKey);
+          if (!legacy || !Array.isArray(legacy.states)) continue;
+          local = {
+            ...legacy,
+            sceneKey:S.sceneKey,
+            sceneName:S.sceneName,
+            format:S.format,
+            migratedFrom:legacyKey,
+          };
+          await saveCameraSession(local);
+          console.info(`[4D] Migrated ${local.states.length} camera view(s) from legacy scene key.`);
+          break;
+        } catch (error) {
+          console.warn('[4D] Legacy camera-session migration attempt failed:', error);
+        }
+      }
+    }
+
     const cloudStates = readSavedStates(S.record);
     // An existing local session is authoritative even when its state list is
     // empty: deleting the last camera must not resurrect stale cloud keyframes.
