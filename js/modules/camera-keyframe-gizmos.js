@@ -8,6 +8,12 @@ import * as THREE from 'three';
 let objects = [];
 let pathLine = null;
 let enabled = true;
+let pickTargets = [];
+let boundCanvas = null;
+let pointerDown = null;
+let pickCallback = null;
+const pickRaycaster = new THREE.Raycaster();
+pickRaycaster.params.Line.threshold = 0.12;
 
 function clear(scene) {
   for (const object of objects) {
@@ -19,6 +25,7 @@ function clear(scene) {
     });
   }
   objects = [];
+  pickTargets = [];
   if (pathLine) {
     scene?.remove(pathLine);
     pathLine.geometry?.dispose?.();
@@ -80,6 +87,8 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
 
     const group = new THREE.Group();
     group.name = `FUMOCA camera keyframe ${index + 1}`;
+    group.userData.fumocaCameraKeyframeIndex = index;
+    group.userData.fumocaCameraKeyframeId = state.id || null;
     group.position.copy(camera.position);
     group.quaternion.copy(camera.quaternion);
 
@@ -91,6 +100,21 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
     body.name = `Camera ${index + 1} position marker`;
     body.renderOrder = 100;
     group.add(body);
+
+    // Invisible, forgiving hit target makes the camera selectable without
+    // changing the visible marker or frustum geometry.
+    const hitTarget = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(markerRadius * 3.2, sceneScale * 0.022, 0.09), 12, 8),
+      new THREE.MeshBasicMaterial({
+        transparent: true, opacity: 0, colorWrite: false,
+        depthWrite: false, depthTest: false
+      })
+    );
+    hitTarget.name = `FUMOCA camera ${index + 1} hit target`;
+    hitTarget.userData.fumocaCameraKeyframeIndex = index;
+    hitTarget.userData.fumocaCameraKeyframeId = state.id || null;
+    group.add(hitTarget);
+    pickTargets.push(hitTarget);
 
     // Direction arrow points along the camera's local -Z viewing axis.
     const arrowLength = Math.max(sceneScale * 0.075, markerRadius * 5);
@@ -132,6 +156,55 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   }
 
   return { rendered: valid.length, path: Boolean(pathLine), sceneScale, frustumFar: far };
+}
+
+/** Bind click-to-select on the Studio WebGL canvas. A click on a camera
+ * marker selects that saved keyframe; a drag remains an OrbitControls gesture. */
+export function bindCameraKeyframePicking({ canvas, camera, onSelect } = {}) {
+  const targetCanvas = canvas || document.querySelector('#viewport canvas');
+  if (!targetCanvas) return false;
+  pickCallback = typeof onSelect === 'function' ? onSelect : pickCallback;
+
+  if (boundCanvas === targetCanvas) return true;
+  if (boundCanvas) {
+    boundCanvas.removeEventListener('pointerdown', handlePointerDown);
+    boundCanvas.removeEventListener('pointerup', handlePointerUp);
+  }
+  boundCanvas = targetCanvas;
+  boundCanvas.addEventListener('pointerdown', handlePointerDown, { passive: true });
+  boundCanvas.addEventListener('pointerup', handlePointerUp, { passive: true });
+  return true;
+
+  function handlePointerDown(event) {
+    if (event.button !== 0 || event.isPrimary === false) {
+      pointerDown = null;
+      return;
+    }
+    pointerDown = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function handlePointerUp(event) {
+    const start = pointerDown;
+    pointerDown = null;
+    if (!start || start.id !== event.pointerId || event.button !== 0) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+    if (!pickTargets.length) return;
+
+    const activeCamera = camera || window._fumocaViewerCamera || window._fumocaCamera;
+    if (!activeCamera) return;
+    const rect = targetCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pointer = new THREE.Vector2(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    activeCamera.updateMatrixWorld?.(true);
+    pickRaycaster.setFromCamera(pointer, activeCamera);
+    const hit = pickRaycaster.intersectObjects(pickTargets, false)[0];
+    const index = hit?.object?.userData?.fumocaCameraKeyframeIndex;
+    if (!Number.isInteger(index)) return;
+    pickCallback?.(index, hit.object.userData.fumocaCameraKeyframeId || null);
+  }
 }
 
 export function setCameraKeyframeGizmosVisible(value) {
