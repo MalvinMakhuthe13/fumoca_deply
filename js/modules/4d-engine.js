@@ -113,16 +113,19 @@ const Fumoca4D = (() => {
         name:String(rec.title || rec.name || fileName || 'FUMOCA scene'),
       };
     }
-    const geometryKey = hashSceneGeometry();
-    if (geometryKey) {
-      return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
-    }
+    // Prefer the original file identity over a geometry fingerprint for
+    // file-backed imports. Editing/rebuilding the point buffer must not create
+    // a new camera-session key for the same source asset after a reload.
     if (fileName && Number.isFinite(Number(file?.size))) {
       const stamp = Number(file.lastModified || 0);
       return {
         key:`local-file:${fileName.toLowerCase()}:${Number(file.size)}:${stamp}`,
         record:null, format, name:fileName,
       };
+    }
+    const geometryKey = hashSceneGeometry();
+    if (geometryKey) {
+      return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
     }
     const supplied = String(window._fumocaSceneIdentity || '');
     if (supplied) return { key:`local:${supplied}`, record:null, format, name:String(fileName || 'Imported scene') };
