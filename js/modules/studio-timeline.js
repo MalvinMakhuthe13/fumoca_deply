@@ -209,11 +209,14 @@ const FumocaStudio = (() => {
     `).join('');
 
     window._fumoca4DFlyTo = (idx) => {
-      const st = states[idx];
-      if (st?.viewport_anchor) {
-        document.documentElement.style.setProperty('--focus-x', `${st.viewport_anchor.x || 50}%`);
-        document.documentElement.style.setProperty('--focus-y', `${st.viewport_anchor.y || 42}%`);
+      const fly = window.Fumoca4D?.flyToKeyframe;
+      if (typeof fly !== 'function') {
+        console.warn('[4D] Fly To unavailable: camera engine is not ready.');
+        return false;
       }
+      const moved = fly(Number(idx));
+      if (!moved) console.warn('[4D] Fly To could not reach camera keyframe', idx);
+      return moved;
     };
   }
 
