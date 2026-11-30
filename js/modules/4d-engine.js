@@ -35,6 +35,7 @@ const Fumoca4D = (() => {
   }
   function getStudioCanvas() {
     return window._fumocaStudioRenderer?.domElement ||
+      document.getElementById('fumocaWebGLCanvas') ||
       S.renderer?.domElement || window._fumocaRenderer?.domElement ||
       document.querySelector('#viewport canvas.webgl') ||
       document.querySelector('#viewport canvas:last-of-type') ||
