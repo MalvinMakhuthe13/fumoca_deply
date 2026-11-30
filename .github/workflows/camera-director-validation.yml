@@ -25,8 +25,16 @@ jobs:
           node --check js/modules/camera-keyframe-gizmos.js
           node --check js/modules/studio-timeline.js
           node --check js/modules/hotspot-pro.js
+          node --check scripts/build-pages.js
       - name: Test camera interpolation and sidecar validation
         run: node --test tests/camera-director.test.mjs
+      - name: Build and verify Cloudflare Pages assets
+        run: |
+          node scripts/build-pages.js
+          test -f dist-site/js/modules/4d-engine.js
+          test -f dist-site/js/modules/studio-timeline.js
+          test -f dist-site/edit.html
+          test ! -e dist-site/tests
       - name: Verify Camera Director markup and boot wiring
         run: |
           node --input-type=module <<'NODE'
