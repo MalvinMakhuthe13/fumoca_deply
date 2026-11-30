@@ -162,6 +162,25 @@ const Fumoca4D = (() => {
     }
   }
 
+  async function autoGenerateFromVideo(record) {
+    const asset = record || S.record || window._fumocaCurrentRecord;
+    const tracker = window.FumocaMotionTracking || window._fumocaMotionTracking;
+    if (!tracker?.autoGenerateAndSaveSteps) {
+      console.warn('[4D] FumocaMotionTracking is not available.');
+      return null;
+    }
+    const result = await tracker.autoGenerateAndSaveSteps(asset);
+    if (Array.isArray(result?.steps)) {
+      if (!asset?.id || !window._fumocaSupabase) {
+        throw new Error('Cannot persist generated keyframes: asset or Supabase client is unavailable.');
+      }
+      await persistMotionStates(asset, result.steps, window._fumocaSupabase);
+      S.record = asset;
+      S.states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+    }
+    return result;
+  }
+
   function _initSpatialAudio(record) {
     try {
       S.audioCtx=new (window.AudioContext||window.webkitAudioContext)();
@@ -187,7 +206,7 @@ const Fumoca4D = (() => {
   }
 
   return {
-    init,captureKeyframe,toggle4D,
+    init,captureKeyframe,autoGenerateFromVideo,toggle4D,
     isActive:()=>S.active,
     getStates:()=>S.states.slice(),
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
