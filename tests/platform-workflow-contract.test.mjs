@@ -21,13 +21,16 @@ test('notification content is built with textContent, not untrusted HTML interpo
   assert.doesNotMatch(source, /wrap\.innerHTML\s*=\s*jobs\.map/);
 });
 
-test('motion states read both metadata shapes and persist NIF meta first', async () => {
+test('motion states read both metadata shapes and separate NIF from legacy persistence', async () => {
   const source = await read('js/modules/motion-states.js');
   assert.match(source, /record\?\.meta\?\.motion_states \?\? record\?\.metadata\?\.motion_states/);
   assert.match(source, /from\('nif_files'\)/);
-  assert.match(source, /update\(\{ meta: currentMeta \}\)/);
   assert.match(source, /from\('splats'\)/);
+  assert.match(source, /resolveMotionStateAssetKind/);
+  assert.match(source, /NIF motion-state persistence failed/);
+  assert.match(source, /Legacy motion-state persistence failed/);
   assert.match(source, /motionStateSaveFailed/);
+  assert.doesNotMatch(source, /checking legacy compatibility/);
 });
 
 test('NIF and legacy asset URL shapes are preserved when loading motion states', async () => {
@@ -130,4 +133,109 @@ test('staged capture status and its explanation are visible in notifications', a
   const source = await read('js/modules/notifications.js');
   assert.match(source, /raw === 'staged'/);
   assert.match(source, /job\.meta\?\.status_message/);
+});
+
+
+test('motion-state persistence writes confirmed NIF records only to nif_files', async () => {
+  globalThis.window = globalThis.window || { dispatchEvent() {} };
+  const { persistMotionStates } = await import('../js/modules/motion-states.js');
+  const calls = [];
+  const sb = {
+    from(table) {
+      const call = { table };
+      calls.push(call);
+      const query = {
+        update(payload) { call.payload = payload; return query; },
+        eq(column, value) { call.filter = [column, value]; return query; },
+        select(columns) { call.select = columns; return query; },
+        maybeSingle() { return Promise.resolve({ data: { id: 'nif-1' }, error: null }); },
+      };
+      return query;
+    },
+  };
+  const record = { id: 'nif-1', _assetKind: 'nif', meta: { title: 'NIF asset' } };
+  await persistMotionStates(record, [{ id: 'moment-1' }], sb);
+  assert.deepEqual(calls.map(call => call.table), ['nif_files']);
+  assert.equal(calls[0].payload.meta.title, 'NIF asset');
+  assert.equal(calls[0].payload.meta.motion_states[0].id, 'moment-1');
+});
+
+test('failed NIF writes never fall back to splats', async () => {
+  globalThis.window = globalThis.window || { dispatchEvent() {} };
+  const { persistMotionStates } = await import('../js/modules/motion-states.js');
+  const calls = [];
+  const sb = {
+    from(table) {
+      calls.push(table);
+      const query = {
+        update() { return query; },
+        eq() { return query; },
+        select() { return query; },
+        maybeSingle() { return Promise.resolve({ data: null, error: { message: 'RLS denied' } }); },
+      };
+      return query;
+    },
+  };
+  await assert.rejects(
+    persistMotionStates({ id: 'nif-2', _assetKind: 'nif', meta: {} }, [], sb),
+    /NIF motion-state persistence failed: RLS denied/
+  );
+  assert.deepEqual(calls, ['nif_files']);
+});
+
+test('missing NIF rows never fall back to legacy splats', async () => {
+  globalThis.window = globalThis.window || { dispatchEvent() {} };
+  const { persistMotionStates } = await import('../js/modules/motion-states.js');
+  const calls = [];
+  const sb = {
+    from(table) {
+      calls.push(table);
+      const query = {
+        update() { return query; },
+        eq() { return query; },
+        select() { return query; },
+        maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+      };
+      return query;
+    },
+  };
+  await assert.rejects(
+    persistMotionStates({ id: 'nif-missing', r2_key: 'asset.nif', meta: {} }, [], sb),
+    /no nif_files row was updated/
+  );
+  assert.deepEqual(calls, ['nif_files']);
+});
+
+test('confirmed legacy records continue to write only to splats', async () => {
+  globalThis.window = globalThis.window || { dispatchEvent() {} };
+  const { persistMotionStates } = await import('../js/modules/motion-states.js');
+  const calls = [];
+  const sb = {
+    from(table) {
+      calls.push(table);
+      const query = {
+        update() { return query; },
+        eq() { return query; },
+        select() { return query; },
+        maybeSingle() { return Promise.resolve({ data: { id: 'legacy-1' }, error: null }); },
+      };
+      return query;
+    },
+  };
+  const record = { id: 'legacy-1', _assetKind: 'legacy', metadata: { title: 'Legacy asset' }, splat_url: '/legacy.splat' };
+  await persistMotionStates(record, [], sb);
+  assert.deepEqual(calls, ['splats']);
+  assert.ok(Array.isArray(record.metadata.motion_states));
+});
+
+test('unknown asset types fail closed without writing either table', async () => {
+  globalThis.window = globalThis.window || { dispatchEvent() {} };
+  const { persistMotionStates } = await import('../js/modules/motion-states.js');
+  const calls = [];
+  const sb = { from(table) { calls.push(table); throw new Error('unexpected table access'); } };
+  await assert.rejects(
+    persistMotionStates({ id: 'ambiguous-1' }, [], sb),
+    /asset type is not explicitly identifiable/
+  );
+  assert.deepEqual(calls, []);
 });
