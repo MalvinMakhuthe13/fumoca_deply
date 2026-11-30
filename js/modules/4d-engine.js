@@ -4,6 +4,7 @@
  * NIF/legacy cloud metadata remains an optional sync target; IndexedDB is the
  * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
+import * as THREE from 'three';
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
 import {
   renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible,
@@ -357,7 +358,23 @@ const Fumoca4D = (() => {
     const i=Number(index);
     if (!Number.isInteger(i) || i<0 || i>=S.states.length) return false;
     const selectedId=S.states[i]?.id;
-    const next=S.states.map((state,n)=>n===i?{...state,...patch}:state);
+    const next=S.states.map((state,n)=>{
+      if(n!==i) return state;
+      const updated={...state,...patch};
+      if(patch.camera_state) {
+        updated.camera_state={...state.camera_state,...patch.camera_state};
+        const position=updated.camera_state.position;
+        const target=updated.camera_state.target;
+        if(position?.length===3 && target?.length===3) {
+          const poseCamera=new THREE.PerspectiveCamera();
+          poseCamera.position.fromArray(position);
+          poseCamera.up.set(0,1,0);
+          poseCamera.lookAt(new THREE.Vector3().fromArray(target));
+          updated.camera_state.quaternion=poseCamera.quaternion.toArray();
+        }
+      }
+      return updated;
+    });
     next.sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
     await persistCurrentStates(S.record,next);
     S.states=next;
