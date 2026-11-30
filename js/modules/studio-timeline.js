@@ -48,6 +48,35 @@ const FumocaStudio = (() => {
 
   function _listen(name,fn) { window.addEventListener(name,fn); _listeners.push([name,fn]); }
 
+  function _togglePlayback() {
+    const playing=window.Fumoca4D?.isActive?.();
+    if(playing) {
+      window.Fumoca4D.toggle4D();
+      status('Playback paused · camera controls restored');
+    } else {
+      const ok=window.Fumoca4D?.toggle4D?.();
+      status(ok?'Playing camera path…':'Add at least two valid camera views to play.');
+    }
+    renderDirector();
+  }
+
+  function _toggleGuides() {
+    const api=window.Fumoca4D;
+    const visible=api?.areCameraGizmosVisible?.() ?? true;
+    api?.setCameraGizmosVisible?.(!visible);
+    status(!visible?'Camera guides visible':'Camera guides hidden · saved views are preserved');
+    renderDirector();
+  }
+
+  function _stepCamera(direction) {
+    const all=states();
+    if(!all.length) return;
+    const current=selectedIndex();
+    const next=(Math.max(0,current)+direction+all.length)%all.length;
+    window.Fumoca4D?.selectKeyframe?.(next,{fly:true,source:'viewport-transport'});
+    renderDirector();
+  }
+
   function _bindEvents() {
     const refresh=()=>renderDirector();
     ['fumoca:4dReady','fumoca:4dKeyframeSaved','fumoca:4dKeyframeRemoved',
@@ -63,24 +92,13 @@ const FumocaStudio = (() => {
 
   function _bindControls() {
     $('directorAddView')?.addEventListener('click',addKeyframeFromCurrentView);
-    $('directorPlay')?.addEventListener('click',()=>{
-      const playing=window.Fumoca4D?.isActive?.();
-      if(playing) {
-        window.Fumoca4D.toggle4D();
-        status('Playback paused · camera controls restored');
-      } else {
-        const ok=window.Fumoca4D?.toggle4D?.();
-        status(ok?'Playing camera path…':'Add at least two valid camera views to play.');
-      }
-      renderDirector();
-    });
-    $('directorToggleGuides')?.addEventListener('click',()=>{
-      const api=window.Fumoca4D;
-      const visible=api?.areCameraGizmosVisible?.() ?? true;
-      api?.setCameraGizmosVisible?.(!visible);
-      status(!visible?'Camera guides visible':'Camera guides hidden · saved views are preserved');
-      renderDirector();
-    });
+    $('directorOverlayAdd')?.addEventListener('click',addKeyframeFromCurrentView);
+    $('directorPrevView')?.addEventListener('click',()=>_stepCamera(-1));
+    $('directorNextView')?.addEventListener('click',()=>_stepCamera(1));
+    $('directorOverlayPlay')?.addEventListener('click',()=>_togglePlayback());
+    $('directorOverlayGuides')?.addEventListener('click',()=>_toggleGuides());
+    $('directorPlay')?.addEventListener('click',()=>_togglePlayback());
+    $('directorToggleGuides')?.addEventListener('click',()=>_toggleGuides());
     $('directorToggleMarkers')?.addEventListener('click',()=>{
       const api=window.FumocaHotspotPro;
       if(!api?.setMarkersVisible) {
@@ -399,6 +417,13 @@ const FumocaStudio = (() => {
     const playing=window.Fumoca4D?.isActive?.();
     const play=$('directorPlay');
     if(play) play.textContent=playing?'Ⅱ Pause path':'▶ Play path';
+    const overlay=$('cameraDirectorOverlay');
+    if(overlay) overlay.style.display=all.length?'flex':'none';
+    const overlayLabel=$('directorOverlayLabel');
+    const current=all[selectedIndex()];
+    if(overlayLabel) overlayLabel.textContent=current?.step_label || 'No camera selected';
+    const overlayPlay=$('directorOverlayPlay');
+    if(overlayPlay) overlayPlay.textContent=playing?'Ⅱ':'▶';
     const guides=$('directorToggleGuides');
     if(guides) guides.textContent=window.Fumoca4D?.areCameraGizmosVisible?.()?'Hide camera guides':'Show camera guides';
     const markers=$('directorToggleMarkers');
