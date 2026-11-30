@@ -5421,27 +5421,64 @@ function _injectV60Panels() {
     div.id = 'rtab-4d';
     div.style.display = 'none';
     div.innerHTML = `
-      <div class="section">
-        <div class="sec-head">
-          <span class="sec-label">⏳ Camera &amp; Motion Moments</span>
-          <span class="sec-badge">v60</span>
+      <style>
+        #rtab-4d .director-shell{display:grid;gap:10px}
+        #rtab-4d .director-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+        #rtab-4d .director-kicker{font-size:10px;letter-spacing:.14em;color:#9ba5ad;font-weight:800}
+        #rtab-4d .director-title{font-size:15px;font-weight:800;color:#f3f6f7;margin-top:3px}
+        #rtab-4d .director-status{font-size:10px;color:#aab3bb}
+        #rtab-4d .director-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+        #rtab-4d .director-actions button{min-width:0}
+        #rtab-4d .director-list{display:grid;gap:7px;max-height:300px;overflow:auto;padding-right:2px}
+        #rtab-4d .director-card{display:grid;grid-template-columns:88px minmax(0,1fr);gap:9px;padding:7px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:linear-gradient(135deg,rgba(255,255,255,.045),rgba(255,255,255,.012));}
+        #rtab-4d .director-card.selected{border-color:rgba(255,190,65,.72);background:rgba(255,190,65,.075);box-shadow:0 0 0 1px rgba(255,190,65,.12) inset}
+        #rtab-4d .director-thumb{width:88px;height:64px;object-fit:cover;border-radius:7px;background:radial-gradient(ellipse at 50% 45%,#233943,#080b0f 72%);border:1px solid rgba(255,255,255,.08)}
+        #rtab-4d .director-card-main{min-width:0;display:grid;align-content:center;gap:5px}
+        #rtab-4d .director-card-title{font-size:12px;color:#f2f5f6;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #rtab-4d .director-card-meta{font-size:10px;color:#87939c}
+        #rtab-4d .director-card-actions{display:flex;gap:4px;flex-wrap:wrap}
+        #rtab-4d .director-card-actions button{font-size:10px;padding:4px 7px;min-height:24px}
+        #rtab-4d .director-timeline-wrap{border:1px solid rgba(255,255,255,.09);border-radius:10px;background:#070a0e;padding:8px}
+        #rtab-4d .director-timeline-title{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#a9b4bd;margin-bottom:5px}
+        #directorTimelineCanvas{width:100%;height:82px;display:block;touch-action:none;cursor:crosshair}
+        #rtab-4d .director-inspector{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:9px;background:rgba(255,255,255,.018)}
+        #rtab-4d .director-inspector-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+        #rtab-4d .director-field{display:grid;gap:4px;font-size:10px;color:#8f9ba4}
+        #rtab-4d .director-field input,#rtab-4d .director-field select{width:100%;min-width:0;background:#090d12;color:#f2f5f6;border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:6px;font-size:11px}
+        #rtab-4d .director-empty{padding:18px 10px;text-align:center;border:1px dashed rgba(255,255,255,.14);border-radius:9px;color:#85919a;font-size:11px;line-height:1.6}
+        #rtab-4d .director-pill{font-size:9px;border:1px solid rgba(0,210,240,.24);color:#7ee9fa;border-radius:20px;padding:3px 7px}
+      </style>
+      <div class="director-shell">
+        <div class="director-head">
+          <div><div class="director-kicker">FUMOCA · MOTION SYSTEM</div><div class="director-title">Camera Director</div></div>
+          <span class="director-pill" id="directorCount">0 VIEWS</span>
         </div>
-        <div class="sec-body">
-          <canvas id="motionCanvas" width="280" height="140"
-            style="width:100%;border-radius:10px;background:#0a0a0a;display:block;margin-bottom:10px;"></canvas>
-          <div id="motionStepsList" style="max-height:200px;overflow-y:auto;margin-bottom:10px;"></div>
-          <div class="hint" style="margin-bottom:8px">Playback moves the camera between saved views. Video analysis finds movement moments; it does not yet create animated splat poses or recover articulated actions.</div>
-          <button class="ac-btn lime full" id="v60AddKeyframeBtn">
-            + Add Keyframe at Current View
-          </button>
-          <button class="ac-btn violet full" id="v60AutoGenBtn" style="margin-top:6px;">
-            ✦ AI Auto-Generate Steps from Video
-          </button>
-          <button class="ac-btn cyan full" id="v604DToggleBtn" style="margin-top:6px;">
-            ⏳ Toggle 4D Playback
-          </button>
-          <div class="hint" style="margin-top:8px;">Shift+double-click the canvas to place a hotspot. Use keyframes for real estate room-to-room navigation or product 360° sequences.</div>
+        <div class="director-status" id="directorStatus" role="status">Ready · capture a view to begin</div>
+        <div class="director-actions">
+          <button class="ac-btn lime" id="directorAddView">＋ Add camera view</button>
+          <button class="ac-btn" id="directorPlay">▶ Play path</button>
+          <button class="ac-btn" id="directorToggleGuides">Hide camera guides</button>
+          <button class="ac-btn" id="directorToggleMarkers">Hide scene markers</button>
+          <button class="ac-btn" id="directorExport">↓ Export path</button>
+          <button class="ac-btn" id="directorImport">↑ Import path</button>
         </div>
+        <div class="director-timeline-wrap">
+          <div class="director-timeline-title"><span>CAMERA PATH · DRAG MARKERS TO RETIME</span><span id="directorDuration">00:00</span></div>
+          <canvas id="directorTimelineCanvas" width="640" height="100" aria-label="Camera keyframe timeline. Click to select and drag markers to retime."></canvas>
+          <div style="display:flex;justify-content:space-between;font-size:9px;color:#66727c"><span>START</span><span>SCENE TIME</span><span>END</span></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="director-kicker">CAMERA VIEWS</span><span style="font-size:10px;color:#78848e">Select · Fly · Edit · Remove</span></div>
+        <div id="directorCameraList" class="director-list"><div class="director-empty">No camera views yet.<br>Frame your scene and choose Add camera view.</div></div>
+        <div class="director-inspector" id="directorInspector">
+          <div style="font-size:10px;letter-spacing:.1em;color:#9ba5ad;font-weight:800;margin-bottom:8px">VIEW SETTINGS</div>
+          <div class="director-empty">Select a camera view to edit its name, timing and transition.</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="ac-btn violet" id="v60AutoGenBtn" style="flex:1">✦ AI Generate from video</button>
+          <button class="ac-btn" id="directorUpdateView" style="flex:1" disabled>↻ Update from current view</button>
+        </div>
+        <div class="director-status" id="directorTransferStatus">Camera paths are stored per scene and can be transferred with a JSON sidecar.</div>
+        <input type="file" id="directorImportFile" accept=".json,application/json" hidden>
       </div>`;
     panelRight.appendChild(div);
   }
