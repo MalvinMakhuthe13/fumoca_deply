@@ -42,6 +42,7 @@ jobs:
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const html = fs.readFileSync('edit.html', 'utf8');
+          const engine = fs.readFileSync('js/modules/4d-engine.js', 'utf8');
           const required = [
             'directorTimelineCanvas',
             'directorCameraList',
@@ -70,7 +71,6 @@ jobs:
           if (!html.includes('!window.Fumoca4D.getSceneKey?.()')) {
             throw new Error('Camera Director must guard the one-time boot restore against duplicate scene-load initialization.');
           }
-          const engine = fs.readFileSync('js/modules/4d-engine.js', 'utf8');
           if (engine.indexOf('const geometryKey = hashSceneGeometry();') > engine.indexOf('if (fileName && Number.isFinite(Number(file?.size)))')) {
             throw new Error('Legacy geometry-keyed camera sessions must remain the first local-scene lookup.');
           }
