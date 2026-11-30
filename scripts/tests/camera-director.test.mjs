@@ -10,6 +10,20 @@ async function importSource(relativePath) {
 const cameraUtils = await importSource('../../js/modules/camera-keyframe-utils.js');
 const sessionStore = await importSource('../../js/modules/camera-session-store.js');
 
+test('legacy local camera session keys are retained for migration', () => {
+  assert.deepEqual(
+    sessionStore.legacyCameraSessionKeys({
+      geometryKey:'geo-1200-abcd',
+      sceneIdentity:'cap.ply:120000:1700000000',
+    }),
+    ['local:geo-1200-abcd','local:cap.ply:120000:1700000000'],
+  );
+  assert.deepEqual(
+    sessionStore.legacyCameraSessionKeys({geometryKey:'same',sceneIdentity:'same'}),
+    ['local:same'],
+  );
+});
+
 const from = {
   camera_state: {
     position:[0,0,0], target:[0,0,0], quaternion:[0,0,0,1], fov:60, zoom:1,
