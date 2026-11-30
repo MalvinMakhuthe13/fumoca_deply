@@ -43,6 +43,7 @@ jobs:
           import fs from 'node:fs';
           const html = fs.readFileSync('edit.html', 'utf8');
           const engine = fs.readFileSync('js/modules/4d-engine.js', 'utf8');
+          const gizmos = fs.readFileSync('js/modules/camera-keyframe-gizmos.js', 'utf8');
           const required = [
             'directorTimelineCanvas',
             'directorCameraList',
@@ -61,6 +62,11 @@ jobs:
           }
           if (!engine.includes('window._fumocaStudioCamera || window._fumocaCamera')) {
             throw new Error('Camera Director does not prefer the actual Studio camera.');
+          }
+          for (const symbol of ['bindCameraKeyframePicking', 'areCameraKeyframeGizmosVisible']) {
+            if (!engine.includes(symbol) || !gizmos.includes(`export function ${symbol}`)) {
+              throw new Error(`Camera Director gizmo API import/export is incomplete: ${symbol}`);
+            }
           }
           if (!engine.includes('bindCameraKeyframePicking')) {
             throw new Error('Camera Director viewport camera picking is not wired.');
