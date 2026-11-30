@@ -1680,6 +1680,7 @@ import('./js/supabaseClient.js').then(mod => {
 
 // ─── THREE SETUP ────────────────────────────────────────────────────────────
 const scene = new THREE.Scene();
+window._fumocaScene = scene; // Shared scene for 4D camera-keyframe gizmos
 const camera = new THREE.PerspectiveCamera(60, 1, 0.001, 2000);
 camera.position.set(0, 2.5, 4.5);
 camera.lookAt(0, 0, 0);
