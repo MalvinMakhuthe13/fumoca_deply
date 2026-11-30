@@ -13,7 +13,7 @@ import {
 import { persistMotionStates } from './motion-state-persistence.js';
 import {
   loadCameraSession, saveCameraSession, exportCameraSession,
-  parseCameraSessionSidecar,
+  parseCameraSessionSidecar, legacyCameraSessionKeys,
 } from './camera-session-store.js';
 
 const Fumoca4D = (() => {
@@ -163,12 +163,11 @@ const Fumoca4D = (() => {
     // The file-identity key is more stable while editing, but changing key
     // formats must not make an existing camera path appear to have vanished.
     if (!local && S.sceneKey.startsWith('local-file:')) {
-      const legacyKeys = [];
-      const legacyGeometryKey = hashSceneGeometry();
-      if (legacyGeometryKey) legacyKeys.push(`local:${legacyGeometryKey}`);
-      const legacyIdentity = String(window._fumocaSceneIdentity || '');
-      if (legacyIdentity) legacyKeys.push(`local:${legacyIdentity}`);
-      for (const legacyKey of [...new Set(legacyKeys)]) {
+      const legacyKeys = legacyCameraSessionKeys({
+        geometryKey:hashSceneGeometry(),
+        sceneIdentity:String(window._fumocaSceneIdentity || ''),
+      });
+      for (const legacyKey of legacyKeys) {
         try {
           const legacy = await loadCameraSession(legacyKey);
           if (!legacy || !Array.isArray(legacy.states)) continue;
