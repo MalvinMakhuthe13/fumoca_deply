@@ -351,24 +351,27 @@ const Fumoca4D = (() => {
     exportSidecar:()=>exportCameraSession(S.sceneKey),
     importSidecar,
     setSceneIdentity:(identity)=>{ window._fumocaSceneIdentity=String(identity||''); S.initialized=false; },
+    handleSceneLoaded: async (event = {}) => {
+      if (event.detail?.file) window._fumocaLoadedFile = event.detail.file;
+      if (event.detail?.format) window._fumocaLoadedFormat = event.detail.format;
+      if (event.detail?.sceneId) window._fumocaSceneIdentity = event.detail.sceneId;
+      S.initialized = false;
+      S.sceneKey = null;
+      return init(event.detail?.record || currentRecord(null),
+        window._fumocaRenderer || window._fumocaViewer, { force:true });
+    },
     isActive:()=>S.active,
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
   };
 })();
 window.Fumoca4D=Fumoca4D;
 
-// Restore the local camera session whenever Studio announces that a scene is ready.
-// Capture also performs a lazy init, covering importers that do not emit these events.
+// Restore sessions through the public module API. Keep private state and helpers
+// inside the IIFE; referencing them from this module scope caused ReferenceErrors.
 for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:recordLoaded','fumoca:viewerReady']) {
   window.addEventListener(eventName, event => {
-    if (event.detail?.file) window._fumocaLoadedFile = event.detail.file;
-    if (event.detail?.format) window._fumocaLoadedFormat = event.detail.format;
-    if (event.detail?.sceneId) window._fumocaSceneIdentity = event.detail.sceneId;
-    S.initialized = false;
-    S.sceneKey = null;
-    const record = event.detail?.record || currentRecord(null);
-    Fumoca4D.init(record,window._fumocaRenderer || window._fumocaViewer).catch(error =>
-      console.warn('[4D] Could not restore camera session after scene load:',error));
+    Fumoca4D.handleSceneLoaded(event).catch(error =>
+      console.warn('[4D] Could not restore camera session after scene load:', error));
   });
 }
 export default Fumoca4D;
