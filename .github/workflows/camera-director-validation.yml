@@ -58,5 +58,11 @@ jobs:
           if (!html.includes("getElementById('directorTimelineCanvas')")) {
             throw new Error('Camera Director boot guard is not wired to the new timeline canvas.');
           }
+          if (!html.includes('window._fumocaStudioRenderer || window._fumocaRenderer')) {
+            throw new Error('Camera Director boot does not bind the editor-owned renderer.');
+          }
+          if (!html.includes('window._fumocaLoadedFile || window.S?.positions?.length')) {
+            throw new Error('Camera Director boot is still restricted to database records.');
+          }
           console.log('Camera Director markup and boot wiring verified.');
           NODE
