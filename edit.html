@@ -1168,6 +1168,16 @@ input[type=range].amber::-webkit-slider-thumb{background:var(--amber);box-shadow
       <button type="button" class="hud-more" data-hud-tab="transform">More transform controls…</button>
       <div class="hud-hint" id="viewportHudHint">Choose a tool, then drag its gizmo on the model.</div>
     </div>
+    <div id="cameraDirectorOverlay" role="group" aria-label="Camera Director viewport controls"
+      style="display:none;position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:14;align-items:center;gap:7px;padding:8px 10px;border:1px solid rgba(75,205,230,.22);border-radius:12px;background:rgba(5,10,15,.88);backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.38);max-width:calc(100% - 28px);">
+      <span style="font-size:9px;font-weight:800;letter-spacing:.12em;color:#6f8793;white-space:nowrap">CAMERA DIRECTOR</span>
+      <button type="button" id="directorPrevView" title="Previous camera view" style="min-width:28px;padding:5px 8px">‹</button>
+      <span id="directorOverlayLabel" style="font-size:11px;color:#edf7fa;min-width:90px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center">No camera selected</span>
+      <button type="button" id="directorNextView" title="Next camera view" style="min-width:28px;padding:5px 8px">›</button>
+      <button type="button" id="directorOverlayPlay" title="Play camera path" style="padding:5px 9px;color:#9cefff">▶</button>
+      <button type="button" id="directorOverlayAdd" title="Add camera view" style="padding:5px 9px;color:#d4ff00">＋</button>
+      <button type="button" id="directorOverlayGuides" title="Hide camera guides" style="padding:5px 9px">Guides</button>
+    </div>
     <img id="compareBeforeImage" alt="Loaded scene before edits">
     <div id="compareSlider">
       <div class="cmp-label-before">BEFORE</div>
