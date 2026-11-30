@@ -75,8 +75,12 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   if (!valid.length) return { rendered: 0 };
 
   const sceneScale = getSceneScale();
-  const far = Math.max(sceneScale * 0.32, 0.5);
-  const markerRadius = Math.max(sceneScale * 0.012, 0.035);
+  const cameraReach = Math.max(...states.map(state => {
+    const p=state?.camera_state?.position||[0,0,0];
+    return Math.hypot(Number(p[0])||0,Number(p[1])||0,Number(p[2])||0);
+  }),0);
+  const far = Math.max(sceneScale * 0.42, cameraReach * 0.18, 0.5);
+  const markerRadius = Math.max(sceneScale * 0.02, cameraReach * 0.006, 0.05);
   const points = [];
 
   valid.forEach((state, index) => {
