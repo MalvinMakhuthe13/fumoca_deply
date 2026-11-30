@@ -1,12 +1,22 @@
 /**
  * FUMOCA 4D camera animation engine.
- * Persists camera keyframes through the asset-aware NIF/legacy metadata contract.
+ * Camera tracks belong to a scene session, not to a particular asset table.
+ * NIF/legacy cloud metadata remains an optional sync target; IndexedDB is the
+ * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
 import { persistMotionStates } from './motion-state-persistence.js';
+import {
+  loadCameraSession, saveCameraSession, exportCameraSession,
+  parseCameraSessionSidecar,
+} from './camera-session-store.js';
 
 const Fumoca4D = (() => {
-  const S = { active:false, states:[], startTime:0, frameToken:0, audioCtx:null, panner:null, audioEl:null, renderer:null, record:null };
+  const S = {
+    active:false, states:[], startTime:0, frameToken:0, audioCtx:null,
+    panner:null, audioEl:null, renderer:null, record:null,
+    sceneKey:null, sceneName:'', format:'unknown', initialized:false,
+  };
 
   function getCamera() {
     return window._fumocaViewerCamera || S.renderer?.camera || S.renderer?._camera ||
@@ -22,20 +32,93 @@ const Fumoca4D = (() => {
       ? metadata.motion_states.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0))
       : [];
   }
+  function currentRecord(record) {
+    return record || window._fumocaCurrentRecord || null;
+  }
+  function sceneFormat(record, name = '') {
+    const explicit = String(record?._assetKind || record?.assetKind || record?.asset_kind || '').toLowerCase();
+    if (explicit === 'nif') return 'nif';
+    const source = String(name || record?.source_name || record?.file_name || record?.filename || record?.title || '').toLowerCase();
+    const ext = source.match(/\.(ply|splat|nif|fumoc)(?:$|[?#])/);
+    if (ext) return ext[1] === 'fumoc' ? 'nif' : ext[1];
+    if (record?.r2_key || record?.meta) return 'nif';
+    return 'unknown';
+  }
+  function hashSceneGeometry() {
+    const state = window.S || window._fumocaState;
+    const positions = state?.positions;
+    if (!positions || !Number.isFinite(positions.length) || positions.length < 3) return null;
+    const length = positions.length;
+    let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+    const sampleCount = Math.min(192, length);
+    for (let i = 0; i < sampleCount; i++) {
+      const index = Math.floor(i * (length - 1) / Math.max(1, sampleCount - 1));
+      const value = Number(positions[index]) || 0;
+      const scaled = Math.round(value * 10000);
+      h1 ^= scaled; h1 = Math.imul(h1, 0x01000193);
+      h2 ^= scaled + i; h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    const count = Number(state.count || state.pointCount || state.aliveCount || length / 3) || length / 3;
+    return `geo-${Math.trunc(count)}-${(h1 >>> 0).toString(16)}${(h2 >>> 0).toString(16)}`;
+  }
+  function resolveScene(record) {
+    const rec = currentRecord(record);
+    const opened = window._fumocaOpenedMeta || window._fumocaLoadedAsset || {};
+    const file = window._fumocaLoadedFile || window._fumocaOpenedFile || null;
+    const fileName = file?.name || opened?.name || opened?.fileName || rec?.source_name || rec?.title || '';
+    const format = sceneFormat(rec, fileName);
+    if (rec?.id) {
+      const kind = String(rec._assetKind || rec.assetKind || rec.asset_kind ||
+        (rec.r2_key || rec.meta ? 'nif' : 'legacy')).toLowerCase();
+      return {
+        key:`asset:${kind}:${rec.id}`, record:rec, format:format === 'unknown' ? kind : format,
+        name:String(rec.title || rec.name || fileName || 'FUMOCA scene'),
+      };
+    }
+    const geometryKey = hashSceneGeometry();
+    if (geometryKey) {
+      return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
+    }
+    if (fileName && Number.isFinite(Number(file?.size))) {
+      const stamp = Number(file.lastModified || 0);
+      return {
+        key:`local-file:${fileName.toLowerCase()}:${Number(file.size)}:${stamp}`,
+        record:null, format, name:fileName,
+      };
+    }
+    const supplied = String(window._fumocaSceneIdentity || '');
+    if (supplied) return { key:`local:${supplied}`, record:null, format, name:String(fileName || 'Imported scene') };
+    return null;
+  }
 
-  async function init(record, renderer) {
+  async function init(record, renderer, options = {}) {
     stopPlayback();
-    S.record = record || null;
-    S.renderer = renderer || null;
-    S.states = readSavedStates(record);
-    if (!record?.id) {
-      console.info('[4D] No saved asset record ID; keyframes unavailable.');
+    const resolved = resolveScene(record);
+    S.renderer = renderer || S.renderer || window._fumocaRenderer || window._fumocaViewer || null;
+    S.record = resolved?.record || currentRecord(record);
+    if (!resolved) {
+      S.sceneKey = null; S.states = []; S.initialized = false;
+      console.info('[4D] Waiting for a loaded scene identity before restoring camera keyframes.');
       return false;
     }
-    if (record.ambient_audio_url) _initSpatialAudio(record);
-    console.info(`[4D] Loaded ${S.states.length} persisted camera keyframe(s)`);
-    window.dispatchEvent(new CustomEvent('fumoca:4dReady', { detail:{ splatId:record.id, states:S.states.length } }));
-    return S.states.length > 0;
+    if (!options.force && S.initialized && S.sceneKey === resolved.key) return S.states.length > 0;
+
+    S.sceneKey = resolved.key;
+    S.sceneName = resolved.name;
+    S.format = resolved.format;
+    let local = null;
+    try { local = await loadCameraSession(S.sceneKey); }
+    catch (error) { console.warn('[4D] Local camera-session restore unavailable:', error); }
+    const cloudStates = readSavedStates(S.record);
+    S.states = (local?.states?.length ? local.states : cloudStates)
+      .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+    S.initialized = true;
+    if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
+    console.info(`[4D] Scene session ready (${S.format}); restored ${S.states.length} camera keyframe(s)`);
+    window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
+      detail:{ sceneKey:S.sceneKey, format:S.format, assetId:S.record?.id || null, states:S.states.length },
+    }));
+    return true;
   }
 
   function applyCameraState(state) {
@@ -114,13 +197,44 @@ const Fumoca4D = (() => {
     return true;
   }
 
+  async function persistCurrentStates(record, states) {
+    const resolved = resolveScene(record);
+    if (!resolved) throw new Error('No loaded PLY, SPLAT or NIF scene could be identified. Load a scene before capturing a camera keyframe.');
+    S.sceneKey = resolved.key;
+    S.sceneName = resolved.name;
+    S.format = resolved.format;
+    S.record = resolved.record;
+    const session = {
+      sceneKey:S.sceneKey, sceneName:S.sceneName, format:S.format,
+      assetId:S.record?.id || null, states,
+    };
+    await saveCameraSession(session);
+    // Cloud metadata is a secondary sync target. A cloud failure must not
+    // discard the IndexedDB save or block local imported-file workflows.
+    if (S.record?.id && window._fumocaSupabase) {
+      try {
+        await persistMotionStates(S.record, states, window._fumocaSupabase);
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSynced', {
+          detail:{ sceneKey:S.sceneKey, assetId:S.record.id, count:states.length },
+        }));
+      } catch (error) {
+        console.warn('[4D] Camera keyframes saved locally; cloud sync is pending:', error);
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending', {
+          detail:{ sceneKey:S.sceneKey, assetId:S.record.id, message:error.message || String(error) },
+        }));
+      }
+    }
+  }
+
   async function captureKeyframe(label) {
-    const record=S.record || window._fumocaCurrentRecord;
-    if (!record?.id) {
-      const error=new Error('No saved asset is active. Open a NIF or legacy asset before adding a keyframe.');
+    const record = currentRecord(S.record);
+    const resolved = resolveScene(record);
+    if (!resolved) {
+      const error = new Error('No loaded scene identity is available. Load a PLY, SPLAT or NIF scene before adding a keyframe.');
       window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaveFailed',{detail:{message:error.message}}));
       throw error;
     }
+    if (!S.initialized || S.sceneKey !== resolved.key) await init(record, S.renderer || window._fumocaRenderer || window._fumocaViewer);
     let cameraState;
     try { cameraState=captureCameraState(getCamera(),getControls()); }
     catch(error) {
@@ -139,31 +253,25 @@ const Fumoca4D = (() => {
       time_offset:nextTime, viewport_anchor:anchor, camera_state:cameraState,
       pose_data:null, created_at:new Date().toISOString(),
     };
-    const sb=window._fumocaSupabase;
-    if (!sb) {
-      const error=new Error('Supabase client unavailable. Camera keyframe was not saved.');
-      window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaveFailed',{detail:{message:error.message}}));
-      throw error;
-    }
     const nextStates=[...S.states,state];
     try {
-      await persistMotionStates(record,nextStates,sb);
-      S.record=record; S.states=nextStates;
+      await persistCurrentStates(record,nextStates);
+      S.states=nextStates; S.initialized=true;
       window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaved',{
-        detail:{splatId:record.id,state,count:nextStates.length}
+        detail:{sceneKey:S.sceneKey,format:S.format,assetId:S.record?.id||null,state,count:nextStates.length,local:true},
       }));
-      console.info(`[4D] Saved camera keyframe "${state.step_label}" at ${nextTime}s`);
+      console.info(`[4D] Saved ${S.format} camera keyframe "${state.step_label}" at ${nextTime}s`);
       return state;
     } catch(error) {
       window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaveFailed',{
-        detail:{splatId:record.id,message:error.message||String(error)}
+        detail:{sceneKey:S.sceneKey,message:error.message||String(error)},
       }));
       throw error;
     }
   }
 
   async function autoGenerateFromVideo(record) {
-    const asset = record || S.record || window._fumocaCurrentRecord;
+    const asset = currentRecord(record) || S.record;
     const tracker = window.FumocaMotionTracking || window._fumocaMotionTracking;
     if (!tracker?.autoGenerateAndSaveSteps) {
       console.warn('[4D] FumocaMotionTracking is not available.');
@@ -171,18 +279,32 @@ const Fumoca4D = (() => {
     }
     const result = await tracker.autoGenerateAndSaveSteps(asset);
     if (Array.isArray(result?.steps)) {
-      if (!asset?.id || !window._fumocaSupabase) {
-        throw new Error('Cannot persist generated keyframes: asset or Supabase client is unavailable.');
-      }
-      await persistMotionStates(asset, result.steps, window._fumocaSupabase);
-      S.record = asset;
-      S.states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+      const resolved = resolveScene(asset);
+      if (!resolved) throw new Error('Cannot identify the active scene for generated camera steps.');
+      if (!S.initialized || S.sceneKey !== resolved.key) await init(asset, S.renderer);
+      const states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+      await persistCurrentStates(asset,states);
+      S.states = states;
     }
     return result;
   }
 
+  async function importSidecar(input) {
+    const resolved = resolveScene(currentRecord(S.record));
+    if (!resolved) throw new Error('Load the destination PLY, SPLAT or NIF scene before importing a camera sidecar.');
+    const sidecar = parseCameraSessionSidecar(input);
+    await init(resolved.record,S.renderer || window._fumocaRenderer || window._fumocaViewer);
+    await persistCurrentStates(resolved.record,sidecar.states);
+    S.states = sidecar.states.slice().sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    window.dispatchEvent(new CustomEvent('fumoca:4dSidecarImported',{
+      detail:{sceneKey:S.sceneKey,format:S.format,count:S.states.length},
+    }));
+    return S.states.length;
+  }
+
   function _initSpatialAudio(record) {
     try {
+      if (S.audioCtx) return;
       S.audioCtx=new (window.AudioContext||window.webkitAudioContext)();
       S.audioEl=new Audio(record.ambient_audio_url);
       S.audioEl.loop=record.ambient_audio_loop!==false;
@@ -207,10 +329,25 @@ const Fumoca4D = (() => {
 
   return {
     init,captureKeyframe,autoGenerateFromVideo,toggle4D,
-    isActive:()=>S.active,
     getStates:()=>S.states.slice(),
+    getSceneKey:()=>S.sceneKey,
+    getSceneFormat:()=>S.format,
+    exportSidecar:()=>exportCameraSession(S.sceneKey),
+    importSidecar,
+    setSceneIdentity:(identity)=>{ window._fumocaSceneIdentity=String(identity||''); S.initialized=false; },
+    isActive:()=>S.active,
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
   };
 })();
 window.Fumoca4D=Fumoca4D;
+
+// Restore the local camera session whenever Studio announces that a scene is ready.
+// Capture also performs a lazy init, covering importers that do not emit these events.
+for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:viewerReady']) {
+  window.addEventListener(eventName, event => {
+    const record = event.detail?.record || currentRecord(null);
+    Fumoca4D.init(record,window._fumocaRenderer || window._fumocaViewer).catch(error =>
+      console.warn('[4D] Could not restore camera session after scene load:',error));
+  });
+}
 export default Fumoca4D;
