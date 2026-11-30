@@ -25,6 +25,8 @@ jobs:
           node --check js/modules/camera-keyframe-gizmos.js
           node --check js/modules/studio-timeline.js
           node --check js/modules/hotspot-pro.js
+      - name: Test camera interpolation and sidecar validation
+        run: node --test tests/camera-director.test.mjs
       - name: Verify Camera Director markup and boot wiring
         run: |
           node --input-type=module <<'NODE'
