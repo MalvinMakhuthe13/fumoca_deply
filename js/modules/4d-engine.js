@@ -19,6 +19,7 @@ import {
 const Fumoca4D = (() => {
   const S = {
     active:false, states:[], selectedIndex:-1, startTime:0, frameToken:0, flyToken:0,
+    cloudSyncPromise:null, cloudSyncPending:false,
     playbackDamping:null, flyDamping:null, audioCtx:null, panner:null, audioEl:null,
     renderer:null, record:null, sceneKey:null, sceneName:'', format:'unknown', initialized:false,
   };
@@ -152,6 +153,7 @@ const Fumoca4D = (() => {
     const restoredStates = local && Array.isArray(local.states) ? local.states : cloudStates;
     S.states = ensureKeyframeIds(restoredStates)
       .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+    S.cloudSyncPending = Boolean(local?.cloudSyncPending);
     S.initialized = true;
     if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
     S.selectedIndex = S.states.length ? Math.max(0, Math.min(S.selectedIndex, S.states.length - 1)) : -1;
@@ -167,6 +169,12 @@ const Fumoca4D = (() => {
     window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
       detail:{ sceneKey:S.sceneKey, format:S.format, assetId:S.record?.id || null, states:S.states.length },
     }));
+    // Retry any cloud write that was interrupted by an offline session or a
+    // transient Supabase failure. The local IndexedDB copy remains authoritative
+    // until the remote write is confirmed.
+    if (S.cloudSyncPending && S.record?.id && window._fumocaSupabase) {
+      syncPendingCloudSession().catch(error => console.warn('[4D] Deferred cloud sync remains pending:', error));
+    }
     return true;
   }
 
@@ -470,6 +478,46 @@ const Fumoca4D = (() => {
     return true;
   }
 
+  async function markCloudSyncPending(pending, error = null) {
+    S.cloudSyncPending = Boolean(pending);
+    if (S.sceneKey) {
+      await saveCameraSession({
+        sceneKey:S.sceneKey, sceneName:S.sceneName, format:S.format,
+        assetId:S.record?.id || null, states:S.states,
+        cloudSyncPending:S.cloudSyncPending,
+        cloudSyncError:error ? String(error.message || error) : null,
+      });
+    }
+  }
+
+  async function syncPendingCloudSession() {
+    if (!S.cloudSyncPending || !S.record?.id || !window._fumocaSupabase) return false;
+    if (S.cloudSyncPromise) return S.cloudSyncPromise;
+    const sceneKey=S.sceneKey;
+    const assetId=S.record.id;
+    const states=S.states.map(state=>({...state}));
+    S.cloudSyncPromise=(async()=>{
+      try {
+        await persistMotionStates(S.record,states,window._fumocaSupabase);
+        if (S.sceneKey!==sceneKey || S.record?.id!==assetId) return false;
+        await markCloudSyncPending(false);
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSynced',{
+          detail:{sceneKey,assetId,count:states.length,retried:true},
+        }));
+        return true;
+      } catch(error) {
+        console.warn('[4D] Camera keyframes remain saved locally; cloud sync retry is pending:',error);
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{
+          detail:{sceneKey,assetId,message:error.message||String(error),retryable:true},
+        }));
+        return false;
+      } finally {
+        S.cloudSyncPromise=null;
+      }
+    })();
+    return S.cloudSyncPromise;
+  }
+
   async function persistCurrentStates(record, states) {
     const resolved = resolveScene(record);
     if (!resolved) throw new Error('No loaded PLY, SPLAT or NIF scene could be identified. Load a scene before capturing a camera keyframe.');
@@ -477,25 +525,23 @@ const Fumoca4D = (() => {
     S.sceneName = resolved.name;
     S.format = resolved.format;
     S.record = resolved.record;
-    const session = {
+    // Write the local durable copy first. Never report a save as successful
+    // until IndexedDB confirms its transaction.
+    S.states = states.map(state=>({...state}));
+    S.cloudSyncPending = Boolean(S.record?.id);
+    await saveCameraSession({
       sceneKey:S.sceneKey, sceneName:S.sceneName, format:S.format,
-      assetId:S.record?.id || null, states,
-    };
-    await saveCameraSession(session);
-    // Cloud metadata is a secondary sync target. A cloud failure must not
-    // discard the IndexedDB save or block local imported-file workflows.
+      assetId:S.record?.id || null, states:S.states,
+      cloudSyncPending:S.cloudSyncPending, cloudSyncError:null,
+    });
+    // Local/imported scenes have no remote row. For account-backed assets,
+    // retry cloud synchronization on load/online/focus until confirmed.
     if (S.record?.id && window._fumocaSupabase) {
-      try {
-        await persistMotionStates(S.record, states, window._fumocaSupabase);
-        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSynced', {
-          detail:{ sceneKey:S.sceneKey, assetId:S.record.id, count:states.length },
-        }));
-      } catch (error) {
-        console.warn('[4D] Camera keyframes saved locally; cloud sync is pending:', error);
-        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending', {
-          detail:{ sceneKey:S.sceneKey, assetId:S.record.id, message:error.message || String(error) },
-        }));
-      }
+      await syncPendingCloudSession();
+    } else if (S.record?.id) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{
+        detail:{sceneKey:S.sceneKey,assetId:S.record.id,message:'Supabase is not ready yet.',retryable:true},
+      }));
     }
   }
 
@@ -621,6 +667,7 @@ const Fumoca4D = (() => {
     setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
     areCameraGizmosVisible:areCameraKeyframeGizmosVisible,
     getSceneKey:()=>S.sceneKey,
+    retryCloudSync:()=>syncPendingCloudSession(),
     getSceneFormat:()=>S.format,
     exportSidecar:()=>exportCameraSession(S.sceneKey),
     importSidecar,
@@ -639,6 +686,21 @@ const Fumoca4D = (() => {
   };
 })();
 window.Fumoca4D=Fumoca4D;
+
+// Retry durable cloud-sync outbox entries when connectivity or app focus returns.
+// These listeners do not mutate camera state; they only retry the last locally
+// committed snapshot for the currently loaded scene.
+window.addEventListener('online', () => {
+  if (window.Fumoca4D?.getSceneKey?.()) {
+    const retry=window.Fumoca4D?.retryCloudSync;
+    retry?.().catch(error=>console.warn('[4D] Online cloud-sync retry failed:',error));
+  }
+});
+window.addEventListener('focus', () => {
+  if (document.visibilityState === 'visible') {
+    window.Fumoca4D?.retryCloudSync?.().catch(error=>console.warn('[4D] Focus cloud-sync retry failed:',error));
+  }
+});
 
 // Restore sessions through the public module API. Keep private state and helpers
 // inside the IIFE; referencing them from this module scope caused ReferenceErrors.
