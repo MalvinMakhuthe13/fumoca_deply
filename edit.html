@@ -6078,8 +6078,8 @@ function _boot() {
   _injectV60Panels();
   _wireButtons();
 
-  // Init studio timeline if canvas already exists after panels injected
-  if (window.FumocaStudio && document.getElementById('motionCanvas')) {
+  // Boot Camera Director after the 4D panel has been injected.
+  if (window.FumocaStudio && document.getElementById('directorTimelineCanvas')) {
     window.FumocaStudio.init();
   }
 
