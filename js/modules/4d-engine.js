@@ -141,7 +141,7 @@ const Fumoca4D = (() => {
       .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
     S.initialized = true;
     if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
-    S.selectedIndex = S.states.length ? Math.min(S.selectedIndex, S.states.length - 1) : -1;
+    S.selectedIndex = S.states.length ? Math.max(0, Math.min(S.selectedIndex, S.states.length - 1)) : -1;
     renderGizmos();
     bindCameraKeyframePicking({
       canvas:getStudioCanvas(),
