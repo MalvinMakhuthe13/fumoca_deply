@@ -45,6 +45,19 @@ const FumocaStudio = (() => {
     importBtn.type = 'button';
     importBtn.textContent = '↑ Import camera path';
     importBtn.style.cssText = 'font-size:11px;padding:6px 9px';
+    const visibilityBtn = document.createElement('button');
+    visibilityBtn.type = 'button';
+    visibilityBtn.style.cssText = 'font-size:11px;padding:6px 9px';
+    const syncVisibilityLabel = () => {
+      visibilityBtn.textContent = window.Fumoca4D?.areCameraGizmosVisible?.()
+        ? 'Hide camera guides' : 'Show camera guides';
+    };
+    syncVisibilityLabel();
+    visibilityBtn.addEventListener('click', () => {
+      const visible = window.Fumoca4D?.areCameraGizmosVisible?.() ?? true;
+      window.Fumoca4D?.setCameraGizmosVisible?.(!visible);
+      syncVisibilityLabel();
+    });
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';
@@ -82,7 +95,7 @@ const FumocaStudio = (() => {
         status.textContent = error.message || String(error);
       }
     });
-    controls.append(exportBtn, importBtn, input, status);
+    controls.append(exportBtn, importBtn, visibilityBtn, input, status);
     list.insertAdjacentElement('afterend', controls);
   }
 
@@ -197,26 +210,46 @@ const FumocaStudio = (() => {
     const container = document.getElementById('motionStepsList');
     if (!container) return;
     const states = window.Fumoca4D?.getStates?.() || [];
-    if (!states.length) { container.innerHTML = '<p style="color:#666;font-size:12px;">No keyframes yet.</p>'; return; }
-    container.innerHTML = states.map((st, i) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
-        <div>
-          <span style="color:#c8ff00;font-size:12px;font-weight:700;">${st.step_label || 'Keyframe ' + (i+1)}</span>
-          <span style="color:#555;font-size:11px;margin-left:8px;">t=${(st.time_offset || 0).toFixed(1)}s</span>
+    if (!states.length) {
+      container.innerHTML = '<p style="color:#666;font-size:12px;">No camera keyframes yet.</p>';
+    } else {
+      container.innerHTML = states.map((st, i) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <div style="min-width:0;">
+            <span style="color:#c8ff00;font-size:12px;font-weight:700;">${st.step_label || 'Keyframe ' + (i+1)}</span>
+            <span style="color:#555;font-size:11px;margin-left:8px;">t=${(st.time_offset || 0).toFixed(1)}s</span>
+          </div>
+          <div style="display:flex;gap:5px;flex-shrink:0;">
+            <button onclick="window._fumoca4DFlyTo(${i})" style="font-size:11px;padding:4px 8px;">Fly To</button>
+            <button onclick="window._fumoca4DRemoveKeyframe(${i})" title="Remove this camera keyframe" style="font-size:11px;padding:4px 8px;color:#ff7894;border-color:rgba(255,90,120,.35);">✕</button>
+          </div>
         </div>
-        <button onclick="window._fumoca4DFlyTo(${i})" style="font-size:11px;padding:4px 8px;">Fly To</button>
-      </div>
-    `).join('');
+      `).join('');
+    }
 
     window._fumoca4DFlyTo = (idx) => {
       const fly = window.Fumoca4D?.flyToKeyframe;
-      if (typeof fly !== 'function') {
-        console.warn('[4D] Fly To unavailable: camera engine is not ready.');
-        return false;
-      }
+      if (typeof fly !== 'function') return false;
       const moved = fly(Number(idx));
       if (!moved) console.warn('[4D] Fly To could not reach camera keyframe', idx);
       return moved;
+    };
+    window._fumoca4DRemoveKeyframe = async (idx) => {
+      const statesNow = window.Fumoca4D?.getStates?.() || [];
+      const item = statesNow[Number(idx)];
+      if (!item) return false;
+      if (!window.confirm(`Remove camera view "${item.step_label || 'Keyframe ' + (Number(idx)+1)}"? The scene itself will not be changed.`)) return false;
+      try {
+        const removed = await window.Fumoca4D?.removeKeyframe?.(Number(idx));
+        if (!removed) throw new Error('The camera keyframe could not be removed.');
+        _render();
+        renderKeyframeList();
+        return true;
+      } catch (error) {
+        console.error('[4D] Could not remove camera keyframe:', error);
+        alert(`Could not remove camera keyframe: ${error.message || String(error)}`);
+        return false;
+      }
     };
   }
 
