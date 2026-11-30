@@ -100,11 +100,16 @@ const FumocaStudio = (() => {
     const label = prompt('Camera view label (e.g. "Living Room", "Hero Shot")', `Camera view ${(window.Fumoca4D?.getStates?.()?.length || 0) + 1}`);
     if (label === null) return;
 
-    const kf = await window.Fumoca4D?.captureKeyframe(label);
-    if (kf) {
+    try {
+      const kf = await window.Fumoca4D?.captureKeyframe(label);
+      if (!kf) throw new Error('The camera keyframe was not saved. Check that an asset and camera are loaded.');
       _render();
-      // Update the list if one exists in DOM
       renderKeyframeList();
+      const clip = document.getElementById('timelineKeyframeClip');
+      if (clip) clip.textContent = `${window.Fumoca4D.getStates().length} camera keyframe(s)`;
+    } catch (error) {
+      console.error('[4D] Camera keyframe save failed:', error);
+      alert(`Could not save camera keyframe: ${error.message || String(error)}`);
     }
   }
 
