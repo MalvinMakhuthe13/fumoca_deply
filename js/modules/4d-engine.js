@@ -4,6 +4,7 @@
  * NIF/legacy cloud metadata remains an optional sync target; IndexedDB is the
  * durable offline source for imported PLY, SPLAT and NIF scenes.
  */
+import * as THREE from 'three';
 import { captureCameraState, interpolateCameraState } from './camera-keyframe-utils.js';
 import {
   renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible,
@@ -18,9 +19,9 @@ import {
 const Fumoca4D = (() => {
   const S = {
     active:false, states:[], selectedIndex:-1, startTime:0, frameToken:0, flyToken:0,
-    cloudSyncPromise:null, cloudSyncPending:false, playbackDamping:null, flyDamping:null, audioCtx:null,
-    panner:null, audioEl:null, renderer:null, record:null,
-    sceneKey:null, sceneName:'', format:'unknown', initialized:false,
+    cloudSyncPromise:null, cloudSyncPending:false,
+    playbackDamping:null, flyDamping:null, audioCtx:null, panner:null, audioEl:null,
+    renderer:null, record:null, sceneKey:null, sceneName:'', format:'unknown', initialized:false,
   };
 
   function getCamera() {
@@ -112,15 +113,12 @@ const Fumoca4D = (() => {
         name:String(rec.title || rec.name || fileName || 'FUMOCA scene'),
       };
     }
-    // Preserve the original geometry-first session key so camera paths
-    // created by the earlier working 4D engine are restored in place. Once the
-    // session is active, resolveScene keeps that key stable while editing.
+    // Prefer a stable geometry fingerprint for local scenes so camera
+    // sessions survive file metadata and scene-identity changes.
     const geometryKey = hashSceneGeometry();
     if (geometryKey) {
       return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
     }
-    // File identity is a fallback for loaders that do not expose positions
-    // immediately; it must not supersede an existing geometry-keyed session.
     if (fileName && Number.isFinite(Number(file?.size))) {
       const stamp = Number(file.lastModified || 0);
       return {
@@ -139,171 +137,423 @@ const Fumoca4D = (() => {
     S.renderer = renderer || window._fumocaStudioRenderer || window._fumocaRenderer || S.renderer || window._fumocaViewer || null;
     S.record = resolved?.record || currentRecord(record);
     if (!resolved) {
-      S.sceneKey = null; S.states = []; S.selectedIndex = -1; S.initialized = false;
+      S.sceneKey = null;
+      S.states = [];
+      S.selectedIndex = -1;
+      S.initialized = false;
+      // Never leave camera markers from the previous scene floating over a
+      // scene whose camera session could not be identified/restored.
       renderGizmos();
-      window.dispatchEvent(new CustomEvent('fumoca:4dSceneUnavailable', {
-        detail:{message:'Scene identity is not ready yet. Load a PLY, SPLAT or NIF scene before creating camera views.'}
-      }));
+      const message='Scene identity is not ready yet. Camera views are not attached to this scene.';
+      console.warn('[4D] '+message);
+      window.dispatchEvent(new CustomEvent('fumoca:4dSceneUnavailable',{detail:{message}}));
       return false;
     }
     if (!options.force && S.initialized && S.sceneKey === resolved.key) return S.states.length > 0;
-    S.sceneKey=resolved.key;S.sceneName=resolved.name;S.format=resolved.format;
-    let local=null;
-    try { local=await loadCameraSession(S.sceneKey); }
-    catch(error) { console.warn('[4D] Local camera-session restore unavailable:',error); }
-    if(!local&&S.sceneKey.startsWith('local-file:')) {
-      const legacyKeys=legacyCameraSessionKeys({
-        geometryKey:hashSceneGeometry(),
-        sceneIdentity:String(window._fumocaSceneIdentity||''),
-      });
-      for(const legacyKey of legacyKeys) {
-        try {
-          const legacy=await loadCameraSession(legacyKey);
-          if(!legacy||!Array.isArray(legacy.states)) continue;
-          local={...legacy,sceneKey:S.sceneKey,sceneName:S.sceneName,format:S.format,migratedFrom:legacyKey};
-          await saveCameraSession(local);
-          break;
-        } catch(error) { console.warn('[4D] Legacy session migration failed:',error); }
-      }
-    }
-    const cloudStates=readSavedStates(S.record);
-    const restored=local&&Array.isArray(local.states)?local.states:cloudStates;
-    S.states=ensureKeyframeIds(restored).slice().sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
-    S.cloudSyncPending=Boolean(local?.cloudSyncPending);
-    S.initialized=true;
-    S.selectedIndex=S.states.length?Math.max(0,Math.min(S.selectedIndex,S.states.length-1)):-1;
-    if(S.record?.ambient_audio_url) _initSpatialAudio(S.record);
+
+    S.sceneKey = resolved.key;
+    S.sceneName = resolved.name;
+    S.format = resolved.format;
+    let local = null;
+    try { local = await loadCameraSession(S.sceneKey); }
+    catch (error) { console.warn('[4D] Local camera-session restore unavailable:', error); }
+    const cloudStates = readSavedStates(S.record);
+    // An existing local session is authoritative even when its state list is
+    // empty: deleting the last camera must not resurrect stale cloud keyframes.
+    const restoredStates = local && Array.isArray(local.states) ? local.states : cloudStates;
+    S.states = ensureKeyframeIds(restoredStates)
+      .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+    S.cloudSyncPending = Boolean(local?.cloudSyncPending);
+    S.initialized = true;
+    if (S.record?.ambient_audio_url) _initSpatialAudio(S.record);
+    S.selectedIndex = S.states.length ? Math.max(0, Math.min(S.selectedIndex, S.states.length - 1)) : -1;
     renderGizmos();
     bindCameraKeyframePicking({
-      canvas:getStudioCanvas(),getCamera,
-      onSelect:(index)=>selectKeyframe(index,{fly:true,source:'viewport'}),
+      canvas:getStudioCanvas(),
+      getCamera,
+      onSelect:(index, id) => {
+        selectKeyframe(index, { fly:true, source:'viewport' });
+      },
     });
-    window.dispatchEvent(new CustomEvent('fumoca:4dReady',{
-      detail:{sceneKey:S.sceneKey,format:S.format,assetId:S.record?.id||null,states:S.states.length},
+    console.info(`[4D] Scene session ready (${S.format}); restored ${S.states.length} camera keyframe(s)`);
+    window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
+      detail:{ sceneKey:S.sceneKey, format:S.format, assetId:S.record?.id || null, states:S.states.length },
     }));
-    if(S.cloudSyncPending&&S.record?.id&&window._fumocaSupabase) syncPendingCloudSession().catch(()=>{});
+    // Retry any cloud write that was interrupted by an offline session or a
+    // transient Supabase failure. The local IndexedDB copy remains authoritative
+    // until the remote write is confirmed.
+    if (S.cloudSyncPending && S.record?.id && window._fumocaSupabase) {
+      syncPendingCloudSession().catch(error => console.warn('[4D] Deferred cloud sync remains pending:', error));
+    }
     return true;
   }
 
   function applyCameraState(state) {
     const camera = getCamera();
     const controls = getControls();
-    if (!camera || !state) return false;
-    camera.position?.set?.(...state.position);
-    camera.quaternion?.set?.(...state.quaternion);
-    if (controls?.target?.set && state.target) controls.target.set(...state.target);
-    if (Number.isFinite(state.fov) && Number.isFinite(camera.fov)) {
-      camera.fov = state.fov; camera.updateProjectionMatrix?.();
+    if (!camera || !state?.position || state.position.length !== 3) return false;
+
+    camera.position.set(...state.position);
+    if (controls?.target?.set && state.target?.length === 3) {
+      controls.target.set(...state.target);
+      const damping = controls.enableDamping;
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = damping;
+    } else if (state.quaternion?.length === 4) {
+      camera.quaternion.set(...state.quaternion);
+      camera.updateMatrixWorld?.();
     }
-    if (Number.isFinite(state.zoom) && Number.isFinite(camera.zoom)) {
-      camera.zoom = state.zoom; camera.updateProjectionMatrix?.();
-    }
-    controls?.update?.();
-    if (!controls) camera.updateMatrixWorld?.();
+    if (Number.isFinite(state.fov) && Number.isFinite(camera.fov)) camera.fov = state.fov;
+    if (Number.isFinite(state.zoom) && Number.isFinite(camera.zoom)) camera.zoom = state.zoom;
+    camera.updateProjectionMatrix?.();
+    camera.updateMatrixWorld?.();
     return true;
   }
 
-  function stopPlayback() { S.active = false; S.frameToken++; }
-
-  function _blendLoop(ts, token) {
-    if (!S.active || token !== S.frameToken) return;
-    if (S.states.length < 2) {
-      stopPlayback();
-      window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackUnavailable', {
-        detail:{ message:'Add at least two camera keyframes to play an animation.' }
-      }));
-      return;
-    }
-    const first = Number(S.states[0].time_offset || 0);
-    const last = Number(S.states[S.states.length-1].time_offset || 0);
-    const duration = last - first;
-    if (!(duration > 0)) {
-      stopPlayback();
-      window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackUnavailable', {
-        detail:{ message:'Keyframes need increasing timestamps before playback.' }
-      }));
-      return;
-    }
-    const elapsed = (ts-S.startTime)/1000;
-    const time = first + (elapsed%duration);
-    let left=S.states[0], right=S.states[S.states.length-1];
-    for (let i=0;i<S.states.length-1;i++) {
-      if (time>=Number(S.states[i].time_offset||0) && time<=Number(S.states[i+1].time_offset||0)) {
-        left=S.states[i]; right=S.states[i+1]; break;
-      }
-    }
-    const span=Number(right.time_offset||0)-Number(left.time_offset||0);
-    const raw=span>0?(time-Number(left.time_offset||0))/span:0;
-    const eased=0.5-0.5*Math.cos(Math.max(0,Math.min(1,raw))*Math.PI);
-    applyCameraState(interpolateCameraState(left,right,eased));
-    if (left.viewport_anchor && right.viewport_anchor) {
-      const a=left.viewport_anchor,b=right.viewport_anchor;
-      const x=Number(a.x??50)+(Number(b.x??50)-Number(a.x??50))*eased;
-      const y=Number(a.y??42)+(Number(b.y??42)-Number(a.y??42))*eased;
-      document.documentElement.style.setProperty('--focus-x',`${x.toFixed(2)}%`);
-      document.documentElement.style.setProperty('--focus-y',`${y.toFixed(2)}%`);
-    }
-    if (S.panner) _updateSpatialAudio();
-    requestAnimationFrame(next=>_blendLoop(next,token));
+  function restorePlaybackControls() {
+    const controls = getControls();
+    if (controls && S.playbackDamping !== null) controls.enableDamping = S.playbackDamping;
+    else if (controls && S.flyDamping !== null) controls.enableDamping = S.flyDamping;
+    S.playbackDamping = null;
+    S.flyDamping = null;
   }
 
-  function toggle4D() {
-    if (S.active) { stopPlayback(); return false; }
-    if (S.states.length<2) {
-      window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackUnavailable', {
-        detail:{ message:'Add at least two camera keyframes before starting playback.' }
+  function stopPlayback() {
+    const wasActive = S.active;
+    S.active = false;
+    S.frameToken++;
+    S.flyToken++;
+    restorePlaybackControls();
+    if (wasActive) window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackStopped'));
+  }
+
+  function selectKeyframe(index, options = {}) {
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= S.states.length) return false;
+    S.selectedIndex = i;
+    renderGizmos();
+    window.dispatchEvent(new CustomEvent('fumoca:4dCameraSelected', {
+      detail:{ index:i, id:S.states[i]?.id || null, state:S.states[i] || null, source:options.source || 'director' },
+    }));
+    if (options.fly) return flyToKeyframe(i, options);
+    return true;
+  }
+
+  function flyToKeyframe(index, options = {}) {
+    const keyframeIndex = Number(index);
+    const state = S.states[keyframeIndex];
+    const camera = getCamera();
+    const controls = getControls();
+    const destination = state?.camera_state;
+    if (!destination || !camera?.position || !camera?.quaternion ||
+        !Array.isArray(destination.position) || destination.position.length !== 3) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dFlyToUnavailable', {
+        detail:{ index:keyframeIndex, message:'The active Studio camera or saved camera view is unavailable.' },
       }));
       return false;
     }
-    S.active=true; S.startTime=performance.now();
-    const token=++S.frameToken;
-    requestAnimationFrame(ts=>_blendLoop(ts,token));
+
+    stopPlayback();
+    const token = ++S.flyToken;
+    const fromPosition = camera.position.clone();
+    const toPosition = camera.position.clone().fromArray(destination.position);
+    const fromTarget = controls?.target?.clone?.() || camera.position.clone().set(0,0,0);
+    const fromQuaternion = camera.quaternion.clone();
+    const toQuaternion = camera.quaternion.clone().fromArray(destination.quaternion || [0,0,0,1]);
+    const toTarget = Array.isArray(destination.target) && destination.target.length===3
+      ? camera.position.clone().fromArray(destination.target)
+      : toPosition.clone().add(new THREE.Vector3(0,0,-1).applyQuaternion(toQuaternion)
+          .multiplyScalar(Math.max(0.1,fromPosition.distanceTo(fromTarget))));
+    const fromFov = Number.isFinite(camera.fov) ? camera.fov : 60;
+    const toFov = Number.isFinite(destination.fov) ? destination.fov : fromFov;
+    const fromZoom = Number.isFinite(camera.zoom) ? camera.zoom : 1;
+    const toZoom = Number.isFinite(destination.zoom) ? destination.zoom : fromZoom;
+    const duration = Math.max(0, Number(options.duration ?? ((Number(state.transition_duration)||1.05)*1000)));
+    const startedAt = performance.now();
+    S.flyDamping = controls ? controls.enableDamping : null;
+    if (controls) controls.enableDamping = false;
+    const apply = amount => {
+      camera.position.lerpVectors(fromPosition, toPosition, amount);
+      if (controls?.target) {
+        controls.target.lerpVectors(fromTarget, toTarget, amount);
+        controls.update();
+      } else {
+        camera.quaternion.slerpQuaternions(fromQuaternion, toQuaternion, amount);
+        camera.updateMatrixWorld?.();
+      }
+      if (Number.isFinite(camera.fov)) camera.fov = fromFov + (toFov - fromFov) * amount;
+      if (Number.isFinite(camera.zoom)) camera.zoom = fromZoom + (toZoom - fromZoom) * amount;
+      camera.updateProjectionMatrix?.();
+    };
+    const finish = () => {
+      if (token !== S.flyToken) return;
+      apply(1);
+      restorePlaybackControls();
+      S.selectedIndex = keyframeIndex;
+      renderGizmos();
+      window.dispatchEvent(new CustomEvent('fumoca:4dFlyToComplete', {
+        detail:{ index:keyframeIndex, id:state.id || null },
+      }));
+    };
+    if (!duration) { finish(); return true; }
+    const tick = now => {
+      if (token !== S.flyToken) return;
+      const t = Math.max(0, Math.min(1, (now - startedAt) / duration));
+      const eased = t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+      apply(eased);
+      if (t >= 1) finish();
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
     return true;
   }
 
-  async function markCloudSyncPending(pending,error=null) {
-    S.cloudSyncPending=Boolean(pending);
-    if(S.sceneKey) await saveCameraSession({
-      sceneKey:S.sceneKey,sceneName:S.sceneName,format:S.format,assetId:S.record?.id||null,
-      states:S.states,cloudSyncPending:S.cloudSyncPending,
-      cloudSyncError:error?String(error.message||error):null,
-    });
+  function catmullRom(values, segment, t, key) {
+    const at = index => values[Math.max(0, Math.min(values.length - 1, index))]?.camera_state?.[key] || [0,0,0];
+    const p0=at(segment-1), p1=at(segment), p2=at(segment+1), p3=at(segment+2);
+    return p1.map((v,i) => 0.5 * (
+      2*v + (-p0[i]+p2[i])*t +
+      (2*p0[i]-5*v+4*p2[i]-p3[i])*t*t +
+      (-p0[i]+3*v-3*p2[i]+p3[i])*t*t*t
+    ));
   }
+
+  function toggle4D(options = {}) {
+    if (S.active) { stopPlayback(); return false; }
+    const states = S.states.filter(s => s?.camera_state?.position?.length === 3)
+      .slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+    if (states.length < 2) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackUnavailable', {
+        detail:{ message:'Add at least two camera views before playing the camera path.' },
+      }));
+      return false;
+    }
+    const camera = getCamera();
+    if (!camera) return false;
+    stopPlayback();
+    const token = ++S.frameToken;
+    S.active = true;
+    S.startTime = performance.now();
+    S.playbackLoop = options.loop === true;
+    const controls = getControls();
+    S.playbackDamping = controls ? controls.enableDamping : null;
+    if (controls) controls.enableDamping = false;
+    const firstTime = Number(states[0].time_offset) || 0;
+    const lastTime = Math.max(firstTime + 0.01, Number(states[states.length-1].time_offset) || firstTime + 2);
+    window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackStarted', {
+      detail:{ count:states.length, duration:lastTime-firstTime },
+    }));
+
+    const tick = now => {
+      if (!S.active || token !== S.frameToken) return;
+      let time = firstTime + (now - S.startTime) / 1000;
+      if (time > lastTime) {
+        if (S.playbackLoop) {
+          S.startTime = now;
+          time = firstTime;
+        } else {
+          applyCameraState(states[states.length-1].camera_state);
+          S.active = false;
+          S.frameToken++;
+          restorePlaybackControls();
+          window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackComplete'));
+          window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackStopped'));
+          return;
+        }
+      }
+      let segment = states.length - 2;
+      for (let i=0;i<states.length-1;i++) {
+        if (time <= Number(states[i+1].time_offset || 0)) { segment=i; break; }
+      }
+      const a=states[segment], b=states[segment+1];
+      const ta=Number(a.time_offset)||0, tb=Math.max(ta+0.01,Number(b.time_offset)||ta+2);
+      const raw=Math.max(0,Math.min(1,(time-ta)/(tb-ta)));
+      const easing=a.easing || b.easing || 'ease-in-out';
+      const t=easing==='linear'?raw:
+        easing==='ease-in'?raw*raw*raw:
+        easing==='ease-out'?1-Math.pow(1-raw,3):
+        (raw<0.5?4*raw*raw*raw:1-Math.pow(-2*raw+2,3)/2);
+      const mixed=interpolateCameraState(a,b,t);
+      mixed.position=catmullRom(states,segment,t,'position');
+      if (a.camera_state.target && b.camera_state.target) mixed.target=catmullRom(states,segment,t,'target');
+      applyCameraState(mixed);
+      window.dispatchEvent(new CustomEvent('fumoca:4dPlaybackTick', {
+        detail:{ time, progress:(time-firstTime)/(lastTime-firstTime), segment, keyframeCount:states.length },
+      }));
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    return true;
+  }
+
+  async function updateKeyframe(index, patch = {}) {
+    const i=Number(index);
+    if (!Number.isInteger(i) || i<0 || i>=S.states.length) return false;
+    const selectedId=S.states[i]?.id;
+    const next=S.states.map((state,n)=>{
+      if(n!==i) return state;
+      const updated={...state,...patch};
+      if(patch.camera_state) {
+        updated.camera_state={...state.camera_state,...patch.camera_state};
+        const position=updated.camera_state.position;
+        const target=updated.camera_state.target;
+        if(position?.length===3 && target?.length===3) {
+          const poseCamera=new THREE.PerspectiveCamera();
+          poseCamera.position.fromArray(position);
+          poseCamera.up.set(0,1,0);
+          poseCamera.lookAt(new THREE.Vector3().fromArray(target));
+          updated.camera_state.quaternion=poseCamera.quaternion.toArray();
+        }
+      }
+      return updated;
+    });
+    next.sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    await persistCurrentStates(S.record,next);
+    S.states=next;
+    S.selectedIndex=next.findIndex(s=>s.id===selectedId);
+    renderGizmos();
+    window.dispatchEvent(new CustomEvent('fumoca:4dKeyframesChanged',{detail:{count:next.length}}));
+    return true;
+  }
+
+  async function captureKeyframeThumbnail(index) {
+    const state=S.states[Number(index)], camera=getCamera(), controls=getControls();
+    const renderer=window._fumocaStudioRenderer;
+    const scene=window._fumocaScene;
+    if(!state?.camera_state || !camera || !renderer?.render || !scene) return null;
+    let before;
+    const guidesWereVisible=areCameraKeyframeGizmosVisible();
+    try {
+      before=captureCameraState(camera,controls);
+      if(guidesWereVisible) setCameraKeyframeGizmosVisible(false);
+      applyCameraState(state.camera_state);
+      renderer.render(scene,camera);
+      return renderer.domElement?.toDataURL?.('image/jpeg',0.62) || null;
+    } catch(error) {
+      console.warn('[4D] Camera thumbnail capture skipped:',error);
+      return null;
+    } finally {
+      if(before) applyCameraState(before);
+      if(guidesWereVisible) setCameraKeyframeGizmosVisible(true);
+      renderer.render(scene,camera);
+    }
+  }
+
+  async function updateSelectedViewFromCurrent(index) {
+    const i=Number(index);
+    if(!Number.isInteger(i)||i<0||i>=S.states.length) return false;
+    const camera=getCamera(), controls=getControls();
+    const cameraState=captureCameraState(camera,controls);
+    return updateKeyframe(i,{camera_state:cameraState});
+  }
+
+  async function renameKeyframe(index, label) {
+    const clean=String(label||'').trim().slice(0,100);
+    if (!clean) throw new Error('Camera view name cannot be empty.');
+    return updateKeyframe(index,{step_label:clean});
+  }
+
+  async function duplicateKeyframe(index) {
+    const i=Number(index), source=S.states[i];
+    if (!source) return false;
+    const next=JSON.parse(JSON.stringify(S.states));
+    const copy=JSON.parse(JSON.stringify(source));
+    copy.id=globalThis.crypto?.randomUUID?.()||'kf-'+Date.now();
+    copy.step_label=(source.step_label||'Camera view')+' copy';
+    copy.time_offset=(Number(source.time_offset)||0)+0.5;
+    next.splice(i+1,0,copy);
+    next.forEach((state,n)=>{ if(n>i+1 && Number(state.time_offset)<=copy.time_offset) state.time_offset=copy.time_offset+0.5; });
+    await persistCurrentStates(S.record,next);
+    S.states=next;
+    S.selectedIndex=i+1;
+    renderGizmos();
+    window.dispatchEvent(new CustomEvent('fumoca:4dKeyframesChanged',{detail:{count:next.length}}));
+    return true;
+  }
+
+  async function removeKeyframe(index) {
+    const keyframeIndex = Number(index);
+    if (!Number.isInteger(keyframeIndex) || keyframeIndex < 0 || keyframeIndex >= S.states.length) return false;
+    stopPlayback();
+    const removed = S.states[keyframeIndex];
+    const nextStates = S.states.filter((_, i) => i !== keyframeIndex);
+    await persistCurrentStates(S.record, nextStates);
+    S.states = nextStates;
+    S.selectedIndex = nextStates.length ? Math.min(keyframeIndex, nextStates.length - 1) : -1;
+    renderGizmos();
+    window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeRemoved', {
+      detail:{ index:keyframeIndex, id:removed?.id || null, count:nextStates.length },
+    }));
+    return true;
+  }
+
+  async function markCloudSyncPending(pending, error = null) {
+    S.cloudSyncPending = Boolean(pending);
+    if (S.sceneKey) {
+      await saveCameraSession({
+        sceneKey:S.sceneKey, sceneName:S.sceneName, format:S.format,
+        assetId:S.record?.id || null, states:S.states,
+        cloudSyncPending:S.cloudSyncPending,
+        cloudSyncError:error ? String(error.message || error) : null,
+      });
+    }
+  }
+
   async function syncPendingCloudSession() {
-    if(!S.cloudSyncPending||!S.record?.id||!window._fumocaSupabase) return false;
-    if(S.cloudSyncPromise) return S.cloudSyncPromise;
-    const key=S.sceneKey,id=S.record.id,states=S.states.map(s=>({...s}));
+    if (!S.cloudSyncPending || !S.record?.id || !window._fumocaSupabase) return false;
+    if (S.cloudSyncPromise) return S.cloudSyncPromise;
+    const sceneKey=S.sceneKey;
+    const assetId=S.record.id;
+    const states=S.states.map(state=>({...state}));
     S.cloudSyncPromise=(async()=>{
       try {
         await persistMotionStates(S.record,states,window._fumocaSupabase);
-        if(S.sceneKey!==key||S.record?.id!==id) return false;
+        if (S.sceneKey!==sceneKey || S.record?.id!==assetId) return false;
         await markCloudSyncPending(false);
-        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSynced',{detail:{sceneKey:key,assetId:id,count:states.length}}));
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSynced',{
+          detail:{sceneKey,assetId,count:states.length,retried:true},
+        }));
         return true;
       } catch(error) {
-        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{detail:{sceneKey:key,assetId:id,message:error.message||String(error),retryable:true}}));
+        console.warn('[4D] Camera keyframes remain saved locally; cloud sync retry is pending:',error);
+        window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{
+          detail:{sceneKey,assetId,message:error.message||String(error),retryable:true},
+        }));
         return false;
-      } finally { S.cloudSyncPromise=null; }
+      } finally {
+        S.cloudSyncPromise=null;
+      }
     })();
     return S.cloudSyncPromise;
   }
-  async function persistCurrentStates(record,states) {
-    const resolved=resolveScene(record);
-    if(!resolved) throw new Error('No loaded PLY, SPLAT or NIF scene could be identified.');
-    S.sceneKey=resolved.key;S.sceneName=resolved.name;S.format=resolved.format;S.record=resolved.record;
-    S.states=ensureKeyframeIds(states);
-    S.cloudSyncPending=Boolean(S.record?.id);
-    await saveCameraSession({
-      sceneKey:S.sceneKey,sceneName:S.sceneName,format:S.format,assetId:S.record?.id||null,
-      states:S.states,cloudSyncPending:S.cloudSyncPending,cloudSyncError:null,
-    });
-    if(S.record?.id&&window._fumocaSupabase) await syncPendingCloudSession();
-    else if(S.record?.id) window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{
-      detail:{sceneKey:S.sceneKey,assetId:S.record.id,message:'Supabase is not ready yet.',retryable:true},
-    }));
-  }
 
-  async function captureKeyframe(label) {
+  async function persistCurrentStates(record, states) {
+    const resolved = resolveScene(record);
+    if (!resolved) throw new Error('No loaded PLY, SPLAT or NIF scene could be identified. Load a scene before capturing a camera keyframe.');
+    S.sceneKey = resolved.key;
+    S.sceneName = resolved.name;
+    S.format = resolved.format;
+    S.record = resolved.record;
+    // Write the local durable copy first. Never report a save as successful
+    // until IndexedDB confirms its transaction.
+    S.states = states.map(state=>({...state}));
+    S.cloudSyncPending = Boolean(S.record?.id);
+    await saveCameraSession({
+      sceneKey:S.sceneKey, sceneName:S.sceneName, format:S.format,
+      assetId:S.record?.id || null, states:S.states,
+      cloudSyncPending:S.cloudSyncPending, cloudSyncError:null,
+    });
+    // Local/imported scenes have no remote row. For account-backed assets,
+    // retry cloud synchronization on load/online/focus until confirmed.
+    if (S.record?.id && window._fumocaSupabase) {
+      await syncPendingCloudSession();
+    } else if (S.record?.id) {
+      window.dispatchEvent(new CustomEvent('fumoca:4dCloudSyncPending',{
+        detail:{sceneKey:S.sceneKey,assetId:S.record.id,message:'Supabase is not ready yet.',retryable:true},
+      }));
+    }
+  }
 
   async function captureKeyframe(label) {
     const record = currentRecord(S.record);
@@ -335,8 +585,8 @@ const Fumoca4D = (() => {
     const nextStates=[...S.states,state];
     try {
       await persistCurrentStates(record,nextStates);
-      S.states=nextStates; S.initialized=true;
-      renderCameraKeyframeGizmos(S.states);
+      S.states=nextStates; S.initialized=true; S.selectedIndex=nextStates.length-1;
+      renderGizmos();
       window.dispatchEvent(new CustomEvent('fumoca:4dKeyframeSaved',{
         detail:{sceneKey:S.sceneKey,format:S.format,assetId:S.record?.id||null,state,count:nextStates.length,local:true},
       }));
@@ -362,9 +612,12 @@ const Fumoca4D = (() => {
       const resolved = resolveScene(asset);
       if (!resolved) throw new Error('Cannot identify the active scene for generated camera steps.');
       if (!S.initialized || S.sceneKey !== resolved.key) await init(asset, S.renderer);
-      const states = result.steps.slice().sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+      const states = ensureKeyframeIds(result.steps).sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
       await persistCurrentStates(asset,states);
       S.states = states;
+      S.selectedIndex = states.length ? 0 : -1;
+      renderGizmos();
+      window.dispatchEvent(new CustomEvent('fumoca:4dKeyframesChanged',{detail:{count:states.length,source:'video-analysis'}}));
     }
     return result;
   }
@@ -374,8 +627,11 @@ const Fumoca4D = (() => {
     if (!resolved) throw new Error('Load the destination PLY, SPLAT or NIF scene before importing a camera sidecar.');
     const sidecar = parseCameraSessionSidecar(input);
     await init(resolved.record,S.renderer || window._fumocaRenderer || window._fumocaViewer);
-    await persistCurrentStates(resolved.record,sidecar.states);
-    S.states = sidecar.states.slice().sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    const importedStates = ensureKeyframeIds(sidecar.states).sort((a,b)=>Number(a.time_offset||0)-Number(b.time_offset||0));
+    await persistCurrentStates(resolved.record,importedStates);
+    S.states = importedStates;
+    S.selectedIndex = S.states.length ? 0 : -1;
+    renderGizmos();
     window.dispatchEvent(new CustomEvent('fumoca:4dSidecarImported',{
       detail:{sceneKey:S.sceneKey,format:S.format,count:S.states.length},
     }));
@@ -409,27 +665,52 @@ const Fumoca4D = (() => {
 
   return {
     init,captureKeyframe,autoGenerateFromVideo,toggle4D,flyToKeyframe,removeKeyframe,
-    getStates:()=>S.states.slice(),getSelectedIndex:()=>S.selectedIndex,selectKeyframe,
-    renameKeyframe,duplicateKeyframe,updateKeyframe,updateSelectedViewFromCurrent,captureKeyframeThumbnail,
-    refreshCameraGizmos:renderGizmos,setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
+    getStates:()=>S.states.slice(),
+    getSelectedIndex:()=>S.selectedIndex,
+    selectKeyframe,
+    renameKeyframe,
+    duplicateKeyframe,
+    updateKeyframe,
+    updateSelectedViewFromCurrent,
+    captureKeyframeThumbnail,
+    refreshCameraGizmos:renderGizmos,
+    setCameraGizmosVisible:setCameraKeyframeGizmosVisible,
     areCameraGizmosVisible:areCameraKeyframeGizmosVisible,
-    getSceneKey:()=>S.sceneKey,retryCloudSync:()=>syncPendingCloudSession(),getSceneFormat:()=>S.format,
-    exportSidecar:()=>exportCameraSession(S.sceneKey),importSidecar,
-    setSceneIdentity:(identity)=>{window._fumocaSceneIdentity=String(identity||'');S.initialized=false;},
-    handleSceneLoaded:async(event={})=>{
-      if(event.detail?.file)window._fumocaLoadedFile=event.detail.file;
-      if(event.detail?.format)window._fumocaLoadedFormat=event.detail.format;
-      if(event.detail?.sceneId)window._fumocaSceneIdentity=event.detail.sceneId;
-      S.initialized=false;S.sceneKey=null;
-      return init(event.detail?.record||currentRecord(null),window._fumocaStudioRenderer||window._fumocaRenderer||window._fumocaViewer,{force:true});
+    getSceneKey:()=>S.sceneKey,
+    retryCloudSync:()=>syncPendingCloudSession(),
+    getSceneFormat:()=>S.format,
+    exportSidecar:()=>exportCameraSession(S.sceneKey),
+    importSidecar,
+    setSceneIdentity:(identity)=>{ window._fumocaSceneIdentity=String(identity||''); S.initialized=false; },
+    handleSceneLoaded: async (event = {}) => {
+      if (event.detail?.file) window._fumocaLoadedFile = event.detail.file;
+      if (event.detail?.format) window._fumocaLoadedFormat = event.detail.format;
+      if (event.detail?.sceneId) window._fumocaSceneIdentity = event.detail.sceneId;
+      S.initialized = false;
+      S.sceneKey = null;
+      return init(event.detail?.record || currentRecord(null),
+        window._fumocaStudioRenderer || window._fumocaRenderer || window._fumocaViewer, { force:true });
     },
     isActive:()=>S.active,
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
   };
 })();
 window.Fumoca4D=Fumoca4D;
-window.addEventListener('online',()=>window.Fumoca4D?.retryCloudSync?.()?.catch?.(()=>{}));
-window.addEventListener('focus',()=>{if(document.visibilityState==='visible')window.Fumoca4D?.retryCloudSync?.()?.catch?.(()=>{});});
+
+// Retry durable cloud-sync outbox entries when connectivity or app focus returns.
+// These listeners do not mutate camera state; they only retry the last locally
+// committed snapshot for the currently loaded scene.
+window.addEventListener('online', () => {
+  if (window.Fumoca4D?.getSceneKey?.()) {
+    const retry=window.Fumoca4D?.retryCloudSync;
+    retry?.().catch(error=>console.warn('[4D] Online cloud-sync retry failed:',error));
+  }
+});
+window.addEventListener('focus', () => {
+  if (document.visibilityState === 'visible') {
+    window.Fumoca4D?.retryCloudSync?.().catch(error=>console.warn('[4D] Focus cloud-sync retry failed:',error));
+  }
+});
 
 // Restore sessions through the public module API. Keep private state and helpers
 // inside the IIFE; referencing them from this module scope caused ReferenceErrors.
