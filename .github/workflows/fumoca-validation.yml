@@ -37,6 +37,7 @@ jobs:
         run: |
           node --input-type=module --check < js/modules/4d-engine.js
           node --input-type=module --check < js/modules/camera-session-store.js
+          node --input-type=module --check < js/modules/studio-timeline.js
       - name: Test universal camera sidecar validation
         run: node --experimental-default-type=module --test tests/camera-session-sidecar.test.mjs
       - name: Check Ad Studio module syntax
