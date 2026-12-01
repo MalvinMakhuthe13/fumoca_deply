@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""
+FUMOCA capture-quality audit (CPU-only, read-only).
+
+Audits an image set and an exported COLMAP text sparse model before Gaussian
+training. It never edits images, COLMAP files, or trained splats.
+
+Usage:
+  python capture_quality_audit.py --images /path/to/images --sparse /path/to/sparse/0 \
+      --output /path/to/capture-quality-report.json
+
+Dependencies:
+  Pillow and NumPy are required for image metrics. COLMAP parsing itself uses
+  only the Python standard library.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import statistics
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any, Iterable
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
+CAMERA_MODELS = {
+    "SIMPLE_PINHOLE": 3, "PINHOLE": 4, "SIMPLE_RADIAL": 4,
+    "RADIAL": 5, "OPENCV": 8, "OPENCV_FISHEYE": 8,
+    "FULL_OPENCV": 12, "FOV": 5, "SIMPLE_RADIAL_FISHEYE": 4,
+    "RADIAL_FISHEYE": 5, "THIN_PRISM_FISHEYE": 12,
+}
+
+
+def _numbers(parts: Iterable[str]) -> list[float]:
+    return [float(value) for value in parts]
+
+
+def _median(values: list[float]) -> float | None:
+    return float(statistics.median(values)) if values else None
+
+
+def _percentile(values: list[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = (len(ordered) - 1) * fraction
+    low = int(math.floor(index))
+    high = int(math.ceil(index))
+    if low == high:
+        return float(ordered[low])
+    return float(ordered[low] * (high - index) + ordered[high] * (index - low))
+
+
+def _read_data_lines(path: Path) -> list[str]:
+    if not path.is_file():
+        raise FileNotFoundError(f"COLMAP text model is missing: {path}")
+    return [
+        line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def parse_cameras(path: Path) -> dict[int, dict[str, Any]]:
+    cameras: dict[int, dict[str, Any]] = {}
+    for line in _read_data_lines(path):
+        parts = line.split()
+        if len(parts) < 5:
+            raise ValueError(f"Malformed COLMAP camera row: {line}")
+        camera_id, model = int(parts[0]), parts[1]
+        width, height = int(parts[2]), int(parts[3])
+        params = _numbers(parts[4:])
+        if width <= 0 or height <= 0 or not params:
+            raise ValueError(f"Invalid COLMAP camera dimensions/parameters: {line}")
+        if model not in CAMERA_MODELS:
+            # Preserve unknown model data but do not guess its intrinsics.
+            focal = None
+        elif model in {"SIMPLE_PINHOLE", "SIMPLE_RADIAL", "RADIAL",
+                       "SIMPLE_RADIAL_FISHEYE", "RADIAL_FISHEYE"}:
+            focal = params[0]
+        else:
+            focal = (params[0] + params[1]) / 2 if len(params) >= 2 else None
+        cameras[camera_id] = {
+            "camera_id": camera_id, "model": model, "width": width,
+            "height": height, "params": params, "focal_px": focal,
+        }
+    return cameras
+
+
+def parse_images(path: Path) -> list[dict[str, Any]]:
+    lines = _read_data_lines(path)
+    images: list[dict[str, Any]] = []
+    index = 0
+    while index < len(lines):
+        parts = lines[index].split(maxsplit=9)
+        if len(parts) < 10:
+            raise ValueError(f"Malformed COLMAP image row: {lines[index]}")
+        image_id = int(parts[0])
+        qvec = _numbers(parts[1:5])
+        tvec = _numbers(parts[5:8])
+        camera_id = int(parts[8])
+        name = parts[9]
+        if len(qvec) != 4 or len(tvec) != 3:
+            raise ValueError(f"Invalid pose for COLMAP image {image_id}")
+        # The following line contains x, y, POINT3D_ID triples. Empty is valid.
+        index += 1
+        observations = []
+        if index < len(lines):
+            values = lines[index].split()
+            if len(values) % 3:
+                raise ValueError(f"Malformed 2D observations for image {image_id}")
+            for offset in range(0, len(values), 3):
+                point_id = int(values[offset + 2])
+                if point_id >= 0:
+                    observations.append(point_id)
+        images.append({
+            "image_id": image_id, "name": name, "camera_id": camera_id,
+            "qvec": qvec, "tvec": tvec, "registered_points": observations,
+        })
+        index += 1
+    return images
+
+
+def parse_points3d(path: Path) -> list[dict[str, Any]]:
+    points = []
+    for line in _read_data_lines(path):
+        parts = line.split()
+        if len(parts) < 8:
+            raise ValueError(f"Malformed COLMAP 3D point row: {line}")
+        point_id = int(parts[0])
+        xyz = _numbers(parts[1:4])
+        error = float(parts[7])
+        track_values = parts[8:]
+        if len(track_values) % 2:
+            raise ValueError(f"Malformed COLMAP track for point {point_id}")
+        track = [
+            (int(track_values[i]), int(track_values[i + 1]))
+            for i in range(0, len(track_values), 2)
+        ]
+        points.append({
+            "point_id": point_id, "xyz": xyz, "error": error, "track": track,
+        })
+    return points
+
+
+def _image_metrics(image_paths: list[Path]) -> dict[str, Any]:
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError as exc:
+        raise RuntimeError(
+            "Image analysis requires Pillow and NumPy. Install with: "
+            "python -m pip install pillow numpy"
+        ) from exc
+
+    records = []
+    exact_hashes: dict[str, list[str]] = defaultdict(list)
+    dhashes: dict[int, list[str]] = defaultdict(list)
+    for path in image_paths:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        exact_hashes[digest].append(path.name)
+        try:
+            with Image.open(path) as source:
+                source.load()
+                width, height = source.size
+                gray = source.convert("L")
+                gray.thumbnail((512, 512), Image.Resampling.LANCZOS)
+                arr = np.asarray(gray, dtype=np.float32)
+                if arr.shape[0] >= 3 and arr.shape[1] >= 3:
+                    lap = (
+                        arr[1:-1, :-2] + arr[1:-1, 2:] +
+                        arr[:-2, 1:-1] + arr[2:, 1:-1] -
+                        4.0 * arr[1:-1, 1:-1]
+                    )
+                    sharpness = float(np.var(lap))
+                else:
+                    sharpness = 0.0
+                pixels = np.asarray(gray, dtype=np.uint8)
+                mean_luma = float(np.mean(pixels))
+                dark_clip = float(np.mean(pixels <= 5))
+                bright_clip = float(np.mean(pixels >= 250))
+                # 64-bit difference hash: resize to 9x8 and compare neighbours.
+                tiny = np.asarray(
+                    gray.resize((9, 8), Image.Resampling.LANCZOS),
+                    dtype=np.uint8,
+                )
+                bits = (tiny[:, 1:] > tiny[:, :-1]).flatten()
+                dhash = 0
+                for bit in bits:
+                    dhash = (dhash << 1) | int(bit)
+                dhashes[dhash].append(path.name)
+                records.append({
+                    "name": path.name, "width": width, "height": height,
+                    "sha256": digest, "dhash64": f"{dhash:016x}",
+                    "sharpness_laplacian_variance": sharpness,
+                    "mean_luma_0_255": mean_luma,
+                    "dark_clipped_fraction": dark_clip,
+                    "bright_clipped_fraction": bright_clip,
+                })
+        except Exception as exc:
+            records.append({"name": path.name, "error": f"{type(exc).__name__}: {exc}"})
+
+    sharp_values = [
+        row["sharpness_laplacian_variance"] for row in records
+        if "sharpness_laplacian_variance" in row
+    ]
+    valid = [row for row in records if "width" in row]
+    p20 = _percentile(sharp_values, 0.20)
+    # Relative flag only: blur thresholds are capture/device dependent.
+    soft = [
+        row["name"] for row in valid
+        if p20 is not None and row["sharpness_laplacian_variance"] <= p20
+    ]
+    return {
+        "image_count": len(image_paths),
+        "readable_image_count": len(valid),
+        "unreadable": [row for row in records if "error" in row],
+        "dimensions": dict(Counter(
+            f'{row["width"]}x{row["height"]}' for row in valid
+        )),
+        "sharpness": {
+            "method": "variance_of_laplacian_on_grayscale_thumbnail",
+            "p20": p20, "median": _median(sharp_values),
+            "p80": _percentile(sharp_values, 0.80),
+            "lowest_20_percent_names": soft,
+            "warning": "Relative ranking only; not a universal blur threshold.",
+        },
+        "exposure": {
+            "median_mean_luma": _median([
+                row["mean_luma_0_255"] for row in valid
+            ]),
+            "high_dark_clipping_names": [
+                row["name"] for row in valid
+                if row["dark_clipped_fraction"] > 0.20
+            ],
+            "high_bright_clipping_names": [
+                row["name"] for row in valid
+                if row["bright_clipped_fraction"] > 0.20
+            ],
+        },
+        "exact_duplicate_groups": [
+            names for names in exact_hashes.values() if len(names) > 1
+        ],
+        "identical_dhash_groups": [
+            names for names in dhashes.values() if len(names) > 1
+        ],
+        "records": records,
+    }
+
+
+def _sparse_metrics(cameras_path: Path, images_path: Path,
+                    points_path: Path) -> dict[str, Any]:
+    cameras = parse_cameras(cameras_path)
+    images = parse_images(images_path)
+    points = parse_points3d(points_path)
+    camera_ids = {row["camera_id"] for row in cameras.values()}
+    unknown_camera_images = [
+        row["name"] for row in images if row["camera_id"] not in camera_ids
+    ]
+    focal = [
+        row["focal_px"] for row in cameras.values()
+        if row["focal_px"] is not None and row["focal_px"] > 0
+    ]
+    tracks = [len(row["track"]) for row in points]
+    errors = [row["error"] for row in points if math.isfinite(row["error"])]
+    xyz = [row["xyz"] for row in points if all(math.isfinite(v) for v in row["xyz"])]
+    coordinate_outliers = []
+    if xyz:
+        # Robust radial outlier screen around coordinate-wise medians.
+        med = [statistics.median(p[i] for p in xyz) for i in range(3)]
+        radii = [math.sqrt(sum((p[i] - med[i]) ** 2 for i in range(3))) for p in xyz]
+        radius_med = statistics.median(radii)
+        mad = statistics.median(abs(value - radius_med) for value in radii)
+        threshold = radius_med + 8.0 * max(1.4826 * mad, 1e-9)
+        coordinate_outliers = [
+            row["point_id"] for row in points
+            if all(math.isfinite(v) for v in row["xyz"]) and
+            math.sqrt(sum((row["xyz"][i] - med[i]) ** 2 for i in range(3))) > threshold
+        ]
+
+    pair_counts: Counter[tuple[int, int]] = Counter()
+    for point in points:
+        ids = sorted({image_id for image_id, _ in point["track"]})
+        for i, left in enumerate(ids):
+            for right in ids[i + 1:]:
+                pair_counts[(left, right)] += 1
+
+    zero_errors = sum(abs(value) <= 1e-12 for value in errors)
+    return {
+        "camera_count": len(cameras),
+        "registered_image_count": len(images),
+        "images_with_unknown_camera_ids": unknown_camera_images,
+        "camera_models": dict(Counter(row["model"] for row in cameras.values())),
+        "camera_dimensions": dict(Counter(
+            f'{row["width"]}x{row["height"]}' for row in cameras.values()
+        )),
+        "focal_length_px": {
+            "min": min(focal) if focal else None,
+            "median": _median(focal),
+            "max": max(focal) if focal else None,
+            "relative_spread": (
+                (max(focal) - min(focal)) / statistics.median(focal)
+                if len(focal) > 1 and statistics.median(focal) else None
+            ),
+        },
+        "point_count": len(points),
+        "track_length": {
+            "observations_per_point_median": _median(tracks),
+            "seen_in_2_images": sum(value == 2 for value in tracks),
+            "seen_in_3_or_more_images": sum(value >= 3 for value in tracks),
+            "seen_in_1_image": sum(value == 1 for value in tracks),
+        },
+        "reprojection_error_px": {
+            "min": min(errors) if errors else None,
+            "median": _median(errors),
+            "p95": _percentile(errors, 0.95),
+            "max": max(errors) if errors else None,
+            "zero_count": zero_errors,
+            "zero_fraction": zero_errors / len(errors) if errors else None,
+            "warning": (
+                "All exported errors are zero; verify COLMAP export/parser semantics "
+                "before treating this field as a quality metric."
+                if errors and zero_errors == len(errors) else None
+            ),
+        },
+        "finite_xyz_count": len(xyz),
+        "non_finite_xyz_count": len(points) - len(xyz),
+        "robust_coordinate_outlier_count": len(coordinate_outliers),
+        "robust_coordinate_outlier_point_ids_sample": coordinate_outliers[:100],
+        "co_observed_camera_pairs_count": len(pair_counts),
+        "co_observed_camera_pairs_sample": [
+            {"image_id_a": pair[0], "image_id_b": pair[1], "shared_points": count}
+            for pair, count in pair_counts.most_common(50)
+        ],
+        "notes": [
+            "Coordinate outliers are statistical flags, not automatic deletion candidates.",
+            "Camera focal-length spread is not proof of bad calibration; zoom/focus changes may be real.",
+            "COLMAP text model must come from the same capture job as the audited images.",
+        ],
+    }
+
+
+def build_report(images_dir: Path, sparse_dir: Path) -> dict[str, Any]:
+    if not images_dir.is_dir():
+        raise NotADirectoryError(f"Images directory not found: {images_dir}")
+    if not sparse_dir.is_dir():
+        raise NotADirectoryError(f"COLMAP sparse directory not found: {sparse_dir}")
+    image_paths = sorted(
+        path for path in images_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+    )
+    if not image_paths:
+        raise ValueError(f"No supported images found in {images_dir}")
+    image_report = _image_metrics(image_paths)
+    sparse_report = _sparse_metrics(
+        sparse_dir / "cameras.txt",
+        sparse_dir / "images.txt",
+        sparse_dir / "points3D.txt",
+    )
+    flags = []
+    if image_report["unreadable"]:
+        flags.append({"severity": "error", "code": "unreadable_images",
+                      "count": len(image_report["unreadable"])})
+    if image_report["exact_duplicate_groups"]:
+        flags.append({"severity": "warning", "code": "exact_duplicate_images",
+                      "count": len(image_report["exact_duplicate_groups"])})
+    if image_report["sharpness"]["lowest_20_percent_names"]:
+        flags.append({"severity": "review", "code": "relative_low_sharpness",
+                      "count": len(image_report["sharpness"]["lowest_20_percent_names"])})
+    if sparse_report["images_with_unknown_camera_ids"]:
+        flags.append({"severity": "error", "code": "images_reference_missing_cameras",
+                      "count": len(sparse_report["images_with_unknown_camera_ids"])})
+    if sparse_report["non_finite_xyz_count"]:
+        flags.append({"severity": "error", "code": "non_finite_sparse_points",
+                      "count": sparse_report["non_finite_xyz_count"]})
+    if sparse_report["robust_coordinate_outlier_count"]:
+        flags.append({"severity": "review", "code": "sparse_coordinate_outliers",
+                      "count": sparse_report["robust_coordinate_outlier_count"]})
+    if sparse_report["reprojection_error_px"]["warning"]:
+        flags.append({"severity": "warning", "code": "reprojection_errors_all_zero",
+                      "count": sparse_report["reprojection_error_px"]["zero_count"]})
+    return {
+        "schema": "fumoca.capture_quality_audit.v1",
+        "read_only": True,
+        "input": {"images_dir": str(images_dir), "colmap_sparse_dir": str(sparse_dir)},
+        "summary": {
+            "source_image_count": len(image_paths),
+            "registered_image_count": sparse_report["registered_image_count"],
+            "registered_fraction": (
+                sparse_report["registered_image_count"] / len(image_paths)
+            ),
+            "sparse_point_count": sparse_report["point_count"],
+            "flag_count": len(flags),
+        },
+        "image_quality": image_report,
+        "colmap_sparse": sparse_report,
+        "flags": flags,
+        "policy": {
+            "automatic_deletion": False,
+            "automatic_retraining": False,
+            "ai_used": False,
+            "gpu_required": False,
+            "interpretation": (
+                "Diagnostic report only. Review flagged images/points and validate "
+                "camera calibration before changing reconstruction settings."
+            ),
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--images", required=True, type=Path)
+    parser.add_argument("--sparse", required=True, type=Path,
+                        help="COLMAP text model directory containing cameras.txt, images.txt, points3D.txt")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        report = build_report(args.images, args.sparse)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report["summary"], indent=2))
+        print(f"Quality report written: {args.output}")
+        return 0
+    except Exception as exc:
+        print(f"Capture quality audit failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
