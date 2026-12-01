@@ -1,0 +1,31 @@
+name: Confidence-aware reconstruction validation
+
+on:
+  push:
+    branches:
+      - feat/reconstruction-confidence-aware-seeding-2026-12-01
+  pull_request:
+    paths:
+      - "engine-next/reconstruction/ai_partner/**"
+      - "engine-next/reconstruction/pipeline.py"
+      - "tests/ai_partner/**"
+      - ".github/workflows/confidence-aware-reconstruction.yml"
+
+jobs:
+  python-tests:
+    name: Validate confidence-aware COLMAP seeding
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install audit dependencies
+        run: python -m pip install --upgrade pip numpy pillow
+      - name: Compile changed Python modules
+        run: |
+          python -m py_compile engine-next/reconstruction/ai_partner/point_confidence.py
+          python -m py_compile engine-next/reconstruction/pipeline.py
+          python -m py_compile tests/ai_partner/test_point_confidence.py
+      - name: Run confidence and capture audit tests
+        run: python -m unittest discover -s tests/ai_partner -p "test_*.py" -v
