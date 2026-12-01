@@ -2467,8 +2467,15 @@ class ReconstructionWorker:
         # frame list. Match poses by the authoritative filename stored in
         # images.bin instead of assuming list indices are identical.
         pose_by_name = {
-            Path(name).name: pose
-            for name, pose in pose_records
+            Path(record[0]).name: record[1]
+            for record in pose_records
+        }
+        # COLMAP's image IDs are the keys used by points3D.bin tracks. Keep
+        # their camera centres so each point's actual triangulation angle can
+        # contribute to its initialization confidence.
+        camera_centers = {
+            record[2]: record[3]
+            for record in pose_records
         }
 
         aligned_frames = []
@@ -2498,7 +2505,9 @@ class ReconstructionWorker:
         try:
             points3d_path = col_dir / 'sparse' / '0' / 'points3D.bin'
             if points3d_path.exists():
-                sparse_points = self._parse_colmap_points3d(points3d_path)
+                sparse_points = self._parse_colmap_points3d(
+                    points3d_path, camera_centers=camera_centers
+                )
                 print(f'[NIF] {len(sparse_points):,} sparse 3D points parsed from COLMAP')
         except Exception as e:
             print(f'[NIF] Failed to parse COLMAP sparse point cloud ({e}) — Gaussian init will use random fallback')
@@ -2539,7 +2548,7 @@ class ReconstructionWorker:
         return poses
 
     def _parse_colmap(self, images_bin: Path) -> list:
-        """Parse COLMAP binary images.bin → list of 4×4 view matrices."""
+        """Parse COLMAP images.bin into (name, view_matrix, image_id, centre) records."""
         poses = []
         with open(images_bin, 'rb') as f:
             n = struct.unpack('<Q', f.read(8))[0]
@@ -2563,20 +2572,27 @@ class ReconstructionWorker:
                     [2*(qx*qz-qw*qy),   2*(qy*qz+qw*qx),   1-2*(qx*qx+qy*qy)],
                 ])
                 vm = np.eye(4)
+                translation = np.array([tx, ty, tz], dtype=np.float64)
+                camera_center = -R.T @ translation
                 vm[:3,:3] = R
-                vm[:3,3]  = [tx, ty, tz]
-                poses.append((os.fsdecode(_name), torch.tensor(vm, dtype=torch.float32)))
+                vm[:3,3]  = translation
+                poses.append((
+                    os.fsdecode(_name),
+                    torch.tensor(vm, dtype=torch.float32),
+                    img_id,
+                    camera_center,
+                ))
         return poses
 
-    def _parse_colmap_points3d(self, points3d_bin: Path) -> np.ndarray:
+    def _parse_colmap_points3d(
+        self, points3d_bin: Path, camera_centers: dict | None = None
+    ) -> np.ndarray:
         """
         Parse COLMAP binary points3D.bin → (M, 4) float32 array:
-        [x, y, z, confidence_weight]. XYZ is in the same reconstruction-space
-        coordinate frame as poses from _parse_colmap. Confidence is derived
-        from the binary model's track length and stored reprojection error.
-        It changes Gaussian seed sampling probability only; no point is
-        removed. Triangulation-angle weighting remains a separate follow-up
-        because it requires camera-centre geometry for every track observation.
+        [x, y, z, confidence_weight]. Confidence combines track support,
+        stored reprojection error, and maximum triangulation angle across
+        camera centres referenced by each point's COLMAP track. It changes
+        Gaussian seed sampling probability only; no point is removed.
 
         Binary layout (COLMAP's documented points3D.bin format):
           uint64 num_points
@@ -2591,6 +2607,7 @@ class ReconstructionWorker:
         points = []
         track_lengths = []
         reprojection_errors = []
+        triangulation_angles = []
         with open(points3d_bin, 'rb') as f:
             n = struct.unpack('<Q', f.read(8))[0]
             for _ in range(n):
@@ -2599,13 +2616,35 @@ class ReconstructionWorker:
                 f.read(3)  # RGB — appearance is initialized separately
                 reprojection_error = struct.unpack('<d', f.read(8))[0]
                 track_length = struct.unpack('<Q', f.read(8))[0]
-                f.read(track_length * 8)  # (image_id, point2D_idx) pairs
+                track = [
+                    struct.unpack('<II', f.read(8))
+                    for _track_idx in range(track_length)
+                ]
                 if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)
                         and math.isfinite(reprojection_error) and reprojection_error >= 0):
                     continue
+                xyz = np.array([x, y, z], dtype=np.float64)
+                observed_centres = [
+                    np.asarray(camera_centers[image_id], dtype=np.float64)
+                    for image_id, _point2d_idx in track
+                    if camera_centers is not None and image_id in camera_centers
+                ]
+                max_angle = 0.0
+                rays = [xyz - centre for centre in observed_centres]
+                for ray_idx, ray_a in enumerate(rays):
+                    norm_a = np.linalg.norm(ray_a)
+                    if norm_a <= 1e-12:
+                        continue
+                    for ray_b in rays[ray_idx + 1:]:
+                        norm_b = np.linalg.norm(ray_b)
+                        if norm_b <= 1e-12:
+                            continue
+                        cosine = np.clip(np.dot(ray_a, ray_b) / (norm_a * norm_b), -1.0, 1.0)
+                        max_angle = max(max_angle, math.degrees(math.acos(float(cosine))))
                 points.append((x, y, z))
                 track_lengths.append(track_length)
                 reprojection_errors.append(reprojection_error)
+                triangulation_angles.append(max_angle)
 
         if not points:
             return np.empty((0, 4), dtype=np.float32)
@@ -2613,7 +2652,9 @@ class ReconstructionWorker:
         # Confidence affects sampling probability only. No sparse point is
         # discarded because it has a short track or high reprojection error.
         from ai_partner.point_confidence import point_confidence_weights
-        weights = point_confidence_weights(track_lengths, reprojection_errors)
+        weights = point_confidence_weights(
+            track_lengths, reprojection_errors, triangulation_angles
+        )
         packed = np.column_stack([
             np.asarray(points, dtype=np.float32),
             weights,
@@ -2622,7 +2663,8 @@ class ReconstructionWorker:
             f'[NIF] Sparse seed confidence: {len(packed):,} points retained; '
             f'mean={float(weights.mean()):.3f}, '
             f'p10={float(np.percentile(weights, 10)):.3f}, '
-            f'p90={float(np.percentile(weights, 90)):.3f}'
+            f'p90={float(np.percentile(weights, 90)):.3f}; '
+            f'median max triangulation angle={float(np.median(triangulation_angles)):.2f}deg'
         )
         return packed
 
