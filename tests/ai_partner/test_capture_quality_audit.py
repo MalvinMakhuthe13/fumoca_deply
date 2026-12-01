@@ -104,11 +104,15 @@ class ColmapTextParserTests(unittest.TestCase):
             "1 PINHOLE 32 24 30 30 16 12\n", encoding="utf-8"
         )
         (sparse_dir / "images.txt").write_text(
-            "1 1 0 0 0 0 0 0 1 one.png\n\n"
-            "2 1 0 0 0 1 0 0 1 two.png\n\n",
+            "1 1 0 0 0 0 0 0 1 one.png\n"
+            "16 12 42\n"
+            "2 1 0 0 0 1 0 0 1 two.png\n"
+            "13 12 42\n",
             encoding="utf-8",
         )
-        (sparse_dir / "points3D.txt").write_text("", encoding="utf-8")
+        (sparse_dir / "points3D.txt").write_text(
+            "42 0 0 10 255 0 0 0.0 1 0 2 0\n", encoding="utf-8"
+        )
 
         report = AUDIT.build_report(images_dir, sparse_dir)
         self.assertEqual(report["summary"]["source_image_count"], 2)
@@ -116,6 +120,13 @@ class ColmapTextParserTests(unittest.TestCase):
         self.assertEqual(report["summary"]["registered_fraction"], 1.0)
         self.assertEqual(report["image_registration"]["source_images_not_registered"], [])
         self.assertEqual(report["image_registration"]["registered_images_missing_from_capture_folder"], [])
+        computed = report["colmap_sparse"]["computed_reprojection_error_px"]
+        self.assertEqual(computed["observation_count"], 2)
+        self.assertAlmostEqual(computed["median"], 0.0, places=6)
+        self.assertEqual(computed["behind_camera_observation_count"], 0)
+        angles = report["colmap_sparse"]["triangulation_angle_degrees"]
+        self.assertEqual(angles["point_count_with_two_or_more_views"], 1)
+        self.assertGreater(angles["median_max_angle"], 0.0)
         self.assertFalse(report["policy"]["automatic_deletion"])
         self.assertFalse(report["policy"]["automatic_retraining"])
 
