@@ -106,7 +106,7 @@ class ColmapTextParserTests(unittest.TestCase):
         (sparse_dir / "images.txt").write_text(
             "1 1 0 0 0 0 0 0 1 one.png\n"
             "16 12 42\n"
-            "2 1 0 0 0 1 0 0 1 two.png\n"
+            "2 1 0 0 0 -1 0 0 1 two.png\n"
             "13 12 42\n",
             encoding="utf-8",
         )
