@@ -2588,84 +2588,24 @@ class ReconstructionWorker:
         self, points3d_bin: Path, camera_centers: dict | None = None
     ) -> np.ndarray:
         """
-        Parse COLMAP binary points3D.bin → (M, 4) float32 array:
-        [x, y, z, confidence_weight]. Confidence combines track support,
-        stored reprojection error, and maximum triangulation angle across
-        camera centres referenced by each point's COLMAP track. It changes
-        Gaussian seed sampling probability only; no point is removed.
-
-        Binary layout (COLMAP's documented points3D.bin format):
-          uint64 num_points
-          per point:
-            uint64 point3D_id
-            double x, y, z
-            uint8  r, g, b
-            double error
-            uint64 track_length
-            track_length * (uint32 image_id, uint32 point2D_idx)
+        Parse COLMAP binary points3D.bin into [x, y, z, confidence_weight]
+        rows. Confidence combines track support, binary-model reprojection
+        error, and triangulation parallax. It changes seed sampling odds only;
+        it never removes low-confidence points.
         """
-        points = []
-        track_lengths = []
-        reprojection_errors = []
-        triangulation_angles = []
-        with open(points3d_bin, 'rb') as f:
-            n = struct.unpack('<Q', f.read(8))[0]
-            for _ in range(n):
-                f.read(8)  # point3D_id — order is sufficient for initialization
-                x, y, z = struct.unpack('<ddd', f.read(24))
-                f.read(3)  # RGB — appearance is initialized separately
-                reprojection_error = struct.unpack('<d', f.read(8))[0]
-                track_length = struct.unpack('<Q', f.read(8))[0]
-                track = [
-                    struct.unpack('<II', f.read(8))
-                    for _track_idx in range(track_length)
-                ]
-                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)
-                        and math.isfinite(reprojection_error) and reprojection_error >= 0):
-                    continue
-                xyz = np.array([x, y, z], dtype=np.float64)
-                observed_centres = [
-                    np.asarray(camera_centers[image_id], dtype=np.float64)
-                    for image_id, _point2d_idx in track
-                    if camera_centers is not None and image_id in camera_centers
-                ]
-                max_angle = 0.0
-                rays = [xyz - centre for centre in observed_centres]
-                for ray_idx, ray_a in enumerate(rays):
-                    norm_a = np.linalg.norm(ray_a)
-                    if norm_a <= 1e-12:
-                        continue
-                    for ray_b in rays[ray_idx + 1:]:
-                        norm_b = np.linalg.norm(ray_b)
-                        if norm_b <= 1e-12:
-                            continue
-                        cosine = np.clip(np.dot(ray_a, ray_b) / (norm_a * norm_b), -1.0, 1.0)
-                        max_angle = max(max_angle, math.degrees(math.acos(float(cosine))))
-                points.append((x, y, z))
-                track_lengths.append(track_length)
-                reprojection_errors.append(reprojection_error)
-                triangulation_angles.append(max_angle)
+        from ai_partner.point_confidence import parse_colmap_points3d_binary
 
-        if not points:
-            return np.empty((0, 4), dtype=np.float32)
-
-        # Confidence affects sampling probability only. No sparse point is
-        # discarded because it has a short track or high reprojection error.
-        from ai_partner.point_confidence import point_confidence_weights
-        weights = point_confidence_weights(
-            track_lengths, reprojection_errors, triangulation_angles
+        packed = parse_colmap_points3d_binary(
+            points3d_bin, camera_centers=camera_centers
         )
-        packed = np.column_stack([
-            np.asarray(points, dtype=np.float32),
-            weights,
-        ]).astype(np.float32)
-        print(
-            f'[NIF] Sparse seed confidence: {len(packed):,} points retained; '
-            f'mean={float(weights.mean()):.3f}, '
-            f'p10={float(np.percentile(weights, 10)):.3f}, '
-            f'p90={float(np.percentile(weights, 90)):.3f}; '
-            f'median max triangulation angle={float(np.median(triangulation_angles)):.2f}deg'
-        )
+        if len(packed):
+            weights = packed[:, 3]
+            print(
+                f'[NIF] Sparse seed confidence: {len(packed):,} points retained; '
+                f'mean={float(weights.mean()):.3f}, '
+                f'p10={float(np.percentile(weights, 10)):.3f}, '
+                f'p90={float(np.percentile(weights, 90)):.3f}'
+            )
         return packed
 
     # ── Training ───────────────────────────────────────────────────────────────
