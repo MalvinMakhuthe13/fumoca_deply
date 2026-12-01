@@ -70,6 +70,38 @@ class ColmapTextParserTests(unittest.TestCase):
     def test_percentile_interpolates(self):
         self.assertAlmostEqual(AUDIT._percentile([0.0, 10.0], 0.25), 2.5)
 
+    def test_build_report_matches_source_images_to_registered_colmap_images(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is required for the image-metric integration test")
+
+        images_dir = self.root / "images"
+        sparse_dir = self.root / "sparse"
+        images_dir.mkdir()
+        sparse_dir.mkdir()
+        Image.new("RGB", (32, 24), (120, 80, 40)).save(images_dir / "one.png")
+        Image.new("RGB", (32, 24), (40, 80, 120)).save(images_dir / "two.png")
+
+        (sparse_dir / "cameras.txt").write_text(
+            "1 PINHOLE 32 24 30 30 16 12\\n", encoding="utf-8"
+        )
+        (sparse_dir / "images.txt").write_text(
+            "1 1 0 0 0 0 0 0 1 one.png\\n\\n"
+            "2 1 0 0 0 1 0 0 1 two.png\\n\\n",
+            encoding="utf-8",
+        )
+        (sparse_dir / "points3D.txt").write_text("", encoding="utf-8")
+
+        report = AUDIT.build_report(images_dir, sparse_dir)
+        self.assertEqual(report["summary"]["source_image_count"], 2)
+        self.assertEqual(report["summary"]["registered_image_count"], 2)
+        self.assertEqual(report["summary"]["registered_fraction"], 1.0)
+        self.assertEqual(report["image_registration"]["source_images_not_registered"], [])
+        self.assertEqual(report["image_registration"]["registered_images_missing_from_capture_folder"], [])
+        self.assertFalse(report["policy"]["automatic_deletion"])
+        self.assertFalse(report["policy"]["automatic_retraining"])
+
     def test_missing_sparse_file_fails_clearly(self):
         with self.assertRaises(FileNotFoundError):
             AUDIT.parse_cameras(self.root / "missing.txt")
