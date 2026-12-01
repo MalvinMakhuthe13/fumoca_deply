@@ -149,7 +149,7 @@ input[type=file]{display:none}
 #viewportTransformHud .hud-hint{margin:7px 2px 0;color:rgba(255,255,255,.4);font-size:9px;line-height:1.4}
 #compareBeforeImage{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:5;pointer-events:none;clip-path:inset(0 50% 0 0);display:none}
 @media(max-width:760px){#viewportTransformHud{left:8px;top:8px;width:198px}#viewportTransformHud .hud-hint{display:none}}
-#viewportCanvas{position:absolute;inset:0}
+#viewportCanvas{position:absolute;inset:0;pointer-events:none}
 
 /* ─── RIGHT PANEL ─── */
 #panelRight{
@@ -1168,6 +1168,16 @@ input[type=range].amber::-webkit-slider-thumb{background:var(--amber);box-shadow
       <button type="button" class="hud-more" data-hud-tab="transform">More transform controls…</button>
       <div class="hud-hint" id="viewportHudHint">Choose a tool, then drag its gizmo on the model.</div>
     </div>
+    <div id="cameraDirectorOverlay" role="group" aria-label="Camera Director viewport controls"
+      style="display:none;position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:14;align-items:center;gap:7px;padding:8px 10px;border:1px solid rgba(75,205,230,.22);border-radius:12px;background:rgba(5,10,15,.88);backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.38);max-width:calc(100% - 28px);">
+      <span style="font-size:9px;font-weight:800;letter-spacing:.12em;color:#6f8793;white-space:nowrap">CAMERA DIRECTOR</span>
+      <button type="button" id="directorPrevView" title="Previous camera view" style="min-width:28px;padding:5px 8px">‹</button>
+      <span id="directorOverlayLabel" style="font-size:11px;color:#edf7fa;min-width:90px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center">No camera selected</span>
+      <button type="button" id="directorNextView" title="Next camera view" style="min-width:28px;padding:5px 8px">›</button>
+      <button type="button" id="directorOverlayPlay" title="Play camera path" style="padding:5px 9px;color:#9cefff">▶</button>
+      <button type="button" id="directorOverlayAdd" title="Add camera view" style="padding:5px 9px;color:#d4ff00">＋</button>
+      <button type="button" id="directorOverlayGuides" title="Hide camera guides" style="padding:5px 9px">Guides</button>
+    </div>
     <img id="compareBeforeImage" alt="Loaded scene before edits">
     <div id="compareSlider">
       <div class="cmp-label-before">BEFORE</div>
@@ -1685,6 +1695,8 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.001, 2000);
 camera.position.set(0, 2.5, 4.5);
 camera.lookAt(0, 0, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.domElement.id = 'fumocaWebGLCanvas';
+renderer.domElement.classList.add('fumoca-webgl-canvas');
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
 
@@ -1732,7 +1744,14 @@ controls.addEventListener('change', () => {
 // causing all dependent modules to receive undefined. Fixed in v76.
 window._fumocaOrbitControls  = controls;
 window._fumocaCamera         = camera;
-// Expose for auto-fix.js and other modules
+// Explicit editor-owned camera references: the viewer bridge may remount a
+// separate viewer camera, but the Studio director must always control this
+// editor viewport camera and its OrbitControls instance.
+window._fumocaStudioCamera = camera;
+window._fumocaStudioControls = controls;
+window._fumocaStudioRenderer = renderer;
+window._fumocaGlRenderer = renderer;
+// Existing cross-module aliases retained for legacy Studio tools.
 window._fumocaViewerCamera = camera;
 window._fumocaViewerControls = controls;
 // rebuildGeometry stub — replaced by real function once main script runs
@@ -2715,8 +2734,16 @@ async function loadFile(file, urlOverride) {
     }
   } catch(e) { /* non-critical */ }
 
-  // Fire event so auto-fix.js and other modules know a file loaded
-  window.dispatchEvent(new CustomEvent('fumoca:fileLoaded', { detail: { count: parsed.count } }));
+  // Publish the actual file identity before notifying dependent modules.
+  // This gives local/imported scenes a stable fallback identity even when a
+  // renderer does not expose a CPU position buffer for geometry fingerprinting.
+  window._fumocaLoadedFile = file;
+  window._fumocaLoadedFormat = S.fileType;
+  const localSceneId = [file.name, file.size, file.lastModified || 0].join(':');
+  window._fumocaSceneIdentity = localSceneId;
+  window.dispatchEvent(new CustomEvent('fumoca:fileLoaded', {
+    detail: { count: parsed.count, file, format:S.fileType, sceneId:localSceneId }
+  }));
 
   // Auto-enable photoreal Gaussian mode on first file load + play reveal
   setTimeout(() => {
@@ -5415,27 +5442,64 @@ function _injectV60Panels() {
     div.id = 'rtab-4d';
     div.style.display = 'none';
     div.innerHTML = `
-      <div class="section">
-        <div class="sec-head">
-          <span class="sec-label">⏳ Camera &amp; Motion Moments</span>
-          <span class="sec-badge">v60</span>
+      <style>
+        #rtab-4d .director-shell{display:grid;gap:10px}
+        #rtab-4d .director-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+        #rtab-4d .director-kicker{font-size:10px;letter-spacing:.14em;color:#9ba5ad;font-weight:800}
+        #rtab-4d .director-title{font-size:15px;font-weight:800;color:#f3f6f7;margin-top:3px}
+        #rtab-4d .director-status{font-size:10px;color:#aab3bb}
+        #rtab-4d .director-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+        #rtab-4d .director-actions button{min-width:0}
+        #rtab-4d .director-list{display:grid;gap:7px;max-height:300px;overflow:auto;padding-right:2px}
+        #rtab-4d .director-card{display:grid;grid-template-columns:88px minmax(0,1fr);gap:9px;padding:7px;border:1px solid rgba(255,255,255,.09);border-radius:10px;background:linear-gradient(135deg,rgba(255,255,255,.045),rgba(255,255,255,.012));}
+        #rtab-4d .director-card.selected{border-color:rgba(255,190,65,.72);background:rgba(255,190,65,.075);box-shadow:0 0 0 1px rgba(255,190,65,.12) inset}
+        #rtab-4d .director-thumb{width:88px;height:64px;object-fit:cover;border-radius:7px;background:radial-gradient(ellipse at 50% 45%,#233943,#080b0f 72%);border:1px solid rgba(255,255,255,.08)}
+        #rtab-4d .director-card-main{min-width:0;display:grid;align-content:center;gap:5px}
+        #rtab-4d .director-card-title{font-size:12px;color:#f2f5f6;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #rtab-4d .director-card-meta{font-size:10px;color:#87939c}
+        #rtab-4d .director-card-actions{display:flex;gap:4px;flex-wrap:wrap}
+        #rtab-4d .director-card-actions button{font-size:10px;padding:4px 7px;min-height:24px}
+        #rtab-4d .director-timeline-wrap{border:1px solid rgba(255,255,255,.09);border-radius:10px;background:#070a0e;padding:8px}
+        #rtab-4d .director-timeline-title{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#a9b4bd;margin-bottom:5px}
+        #directorTimelineCanvas{width:100%;height:82px;display:block;touch-action:none;cursor:crosshair}
+        #rtab-4d .director-inspector{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:9px;background:rgba(255,255,255,.018)}
+        #rtab-4d .director-inspector-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+        #rtab-4d .director-field{display:grid;gap:4px;font-size:10px;color:#8f9ba4}
+        #rtab-4d .director-field input,#rtab-4d .director-field select{width:100%;min-width:0;background:#090d12;color:#f2f5f6;border:1px solid rgba(255,255,255,.14);border-radius:6px;padding:6px;font-size:11px}
+        #rtab-4d .director-empty{padding:18px 10px;text-align:center;border:1px dashed rgba(255,255,255,.14);border-radius:9px;color:#85919a;font-size:11px;line-height:1.6}
+        #rtab-4d .director-pill{font-size:9px;border:1px solid rgba(0,210,240,.24);color:#7ee9fa;border-radius:20px;padding:3px 7px}
+      </style>
+      <div class="director-shell">
+        <div class="director-head">
+          <div><div class="director-kicker">FUMOCA · MOTION SYSTEM</div><div class="director-title">Camera Director</div></div>
+          <span class="director-pill" id="directorCount">0 VIEWS</span>
         </div>
-        <div class="sec-body">
-          <canvas id="motionCanvas" width="280" height="140"
-            style="width:100%;border-radius:10px;background:#0a0a0a;display:block;margin-bottom:10px;"></canvas>
-          <div id="motionStepsList" style="max-height:200px;overflow-y:auto;margin-bottom:10px;"></div>
-          <div class="hint" style="margin-bottom:8px">Playback moves the camera between saved views. Video analysis finds movement moments; it does not yet create animated splat poses or recover articulated actions.</div>
-          <button class="ac-btn lime full" id="v60AddKeyframeBtn">
-            + Add Keyframe at Current View
-          </button>
-          <button class="ac-btn violet full" id="v60AutoGenBtn" style="margin-top:6px;">
-            ✦ AI Auto-Generate Steps from Video
-          </button>
-          <button class="ac-btn cyan full" id="v604DToggleBtn" style="margin-top:6px;">
-            ⏳ Toggle 4D Playback
-          </button>
-          <div class="hint" style="margin-top:8px;">Shift+double-click the canvas to place a hotspot. Use keyframes for real estate room-to-room navigation or product 360° sequences.</div>
+        <div class="director-status" id="directorStatus" role="status">Ready · capture a view to begin</div>
+        <div class="director-actions">
+          <button class="ac-btn lime" id="directorAddView">＋ Add camera view</button>
+          <button class="ac-btn" id="directorPlay">▶ Play path</button>
+          <button class="ac-btn" id="directorToggleGuides">Hide camera guides</button>
+          <button class="ac-btn" id="directorToggleMarkers">Hide scene markers</button>
+          <button class="ac-btn" id="directorExport">↓ Export path</button>
+          <button class="ac-btn" id="directorImport">↑ Import path</button>
         </div>
+        <div class="director-timeline-wrap">
+          <div class="director-timeline-title"><span>CAMERA PATH · DRAG MARKERS TO RETIME</span><span id="directorDuration">00:00</span></div>
+          <canvas id="directorTimelineCanvas" width="640" height="100" aria-label="Camera keyframe timeline. Click to select and drag markers to retime."></canvas>
+          <div style="display:flex;justify-content:space-between;font-size:9px;color:#66727c"><span>START</span><span>SCENE TIME</span><span>END</span></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="director-kicker">CAMERA VIEWS</span><span style="font-size:10px;color:#78848e">Select · Fly · Edit · Remove</span></div>
+        <div id="directorCameraList" class="director-list"><div class="director-empty">No camera views yet.<br>Frame your scene and choose Add camera view.</div></div>
+        <div class="director-inspector" id="directorInspector">
+          <div style="font-size:10px;letter-spacing:.1em;color:#9ba5ad;font-weight:800;margin-bottom:8px">VIEW SETTINGS</div>
+          <div class="director-empty">Select a camera view to edit its name, timing and transition.</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="ac-btn violet" id="v60AutoGenBtn" style="flex:1">✦ AI Generate from video</button>
+          <button class="ac-btn" id="directorUpdateView" style="flex:1" disabled>↻ Update from current view</button>
+        </div>
+        <div class="director-status" id="directorTransferStatus">Camera paths are stored per scene and can be transferred with a JSON sidecar.</div>
+        <input type="file" id="directorImportFile" accept=".json,application/json" hidden>
       </div>`;
     panelRight.appendChild(div);
   }
@@ -5986,9 +6050,8 @@ function _refreshHotspotList() {
 
 // ── 4. Init 4D engine when record loads ───────────────────────────────────────
 window.addEventListener('fumoca:fileLoaded', () => {
-  const rec = window._fumocaCurrentRecord;
-  const renderer = window._fumocaRenderer || window._fumocaViewer;
-  if (rec && window.Fumoca4D) window.Fumoca4D.init(rec, renderer);
+  // Fumoca4D owns this event and restores the session once. Do not call
+  // init() again here: the duplicate async restore can race the module listener.
   // NOTE: Do NOT call FumocaStudio.init() here — it re-runs _wireButtons()
   // which double-registers listeners and triggers AIClean on every file load.
   // Studio is booted once by _boot() only.
@@ -6017,10 +6080,8 @@ window.addEventListener('fumoca:fileLoaded', () => {
 
 // Also handle case where file is already loaded
 window.addEventListener('fumoca:recordLoaded', () => {
-  const rec = window._fumocaCurrentRecord;
-  const renderer = window._fumocaRenderer || window._fumocaViewer;
-  if (rec && window.Fumoca4D) window.Fumoca4D.init(rec, renderer);
-  // NOTE: Do NOT call FumocaStudio.init() here either — same reason as above.
+  // The module-level handler restores once. This listener only refreshes
+  // surrounding Studio panels; it must not launch a second concurrent restore.
   setTimeout(_refreshHotspotList, 800);
 });
 
@@ -6035,15 +6096,19 @@ function _boot() {
   _injectV60Panels();
   _wireButtons();
 
-  // Init studio timeline if canvas already exists after panels injected
-  if (window.FumocaStudio && document.getElementById('motionCanvas')) {
+  // Boot Camera Director after the 4D panel has been injected.
+  if (window.FumocaStudio && document.getElementById('directorTimelineCanvas')) {
     window.FumocaStudio.init();
   }
 
-  // If there's already a record loaded (e.g. re-navigated), init 4D
-  const rec = window._fumocaCurrentRecord;
-  if (rec && window.Fumoca4D) {
-    window.Fumoca4D.init(rec, window._fumocaRenderer || window._fumocaViewer);
+  // The 4D engine owns scene-loaded events. If a URL/file finished loading
+  // before the module attached its listener, perform one guarded boot restore.
+  // getSceneKey() is set synchronously by the module handler before its first
+  // IndexedDB await, so this does not launch a duplicate concurrent restore.
+  const rec = window._fumocaCurrentRecord || null;
+  const hasLocalScene = Boolean(window._fumocaLoadedFile || window.S?.positions?.length);
+  if (window.Fumoca4D && (rec || hasLocalScene) && !window.Fumoca4D.getSceneKey?.()) {
+    window.Fumoca4D.init(rec, window._fumocaStudioRenderer || window._fumocaRenderer || window._fumocaViewer);
   }
 
   // Init camera view panel
