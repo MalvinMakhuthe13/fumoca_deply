@@ -288,6 +288,11 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
         row["focal_px"] for row in cameras.values()
         if row["focal_px"] is not None and row["focal_px"] > 0
     ]
+    normalized_focal = [
+        row["focal_px"] / max(row["width"], row["height"])
+        for row in cameras.values()
+        if row["focal_px"] is not None and row["focal_px"] > 0
+    ]
     tracks = [len(row["track"]) for row in points]
     errors = [row["error"] for row in points if math.isfinite(row["error"])]
     xyz = [row["xyz"] for row in points if all(math.isfinite(v) for v in row["xyz"])]
@@ -332,6 +337,16 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
                 (max(focal) - min(focal)) / statistics.median(focal)
                 if len(focal) > 1 and statistics.median(focal) else None
             ),
+        },
+        "normalized_focal_fraction_of_longest_image_side": {
+            "min": min(normalized_focal) if normalized_focal else None,
+            "median": _median(normalized_focal),
+            "max": max(normalized_focal) if normalized_focal else None,
+            "relative_spread": (
+                (max(normalized_focal) - min(normalized_focal)) / statistics.median(normalized_focal)
+                if len(normalized_focal) > 1 and statistics.median(normalized_focal) else None
+            ),
+            "note": "Normalizes focal pixels by image dimensions so resolution changes are not mistaken for focal changes.",
         },
         "point_count": len(points),
         "track_length": {
