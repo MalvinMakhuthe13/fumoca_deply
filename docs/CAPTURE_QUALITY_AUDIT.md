@@ -30,8 +30,10 @@ the capture folder by filename.
   difference-hash duplicates, relative Laplacian sharpness ranking and exposure
   clipping indicators.
 - `colmap_sparse`: registered cameras/images, camera model/dimension counts,
-  focal-length spread, track-length distribution, reprojection-error summary,
-  finite coordinate count and robust coordinate-outlier candidates.
+  raw and resolution-normalized focal-length spread, track-length distribution,
+  stored and independently recomputed pixel reprojection residuals, per-image
+  residual rankings, triangulation-angle / low-parallax diagnostics, finite
+  coordinate count and robust coordinate-outlier candidates.
 - `image_registration`: source images not registered and COLMAP images that
   cannot be found in the supplied capture folder.
 - `flags`: diagnostic issues with severity and count.
@@ -47,8 +49,13 @@ the capture folder by filename.
   the effective intrinsics.
 - Coordinate outliers are statistical candidates, not points to delete
   automatically.
-- Reprojection error is reported as stored in the COLMAP text export. If all
-  values are zero, verify the source model/export before relying on that metric.
+- Stored COLMAP point errors are reported, but are not trusted alone. For
+  PINHOLE and SIMPLE_PINHOLE models the audit independently recomputes pixel
+  reprojection residuals from 2D observations, camera poses and 3D points.
+  Unsupported camera models are excluded and listed explicitly.
+- Maximum triangulation angle is computed from each point's observing camera
+  centres. Very small angles flag weak depth conditioning, not automatic
+  deletion candidates.
 - Shared-track counts approximate which registered cameras observe common
   reconstructed points. They are not a full image-space overlap or visibility
   computation.
