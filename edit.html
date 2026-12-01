@@ -6080,8 +6080,8 @@ window.addEventListener('fumoca:fileLoaded', () => {
 
 // Also handle case where file is already loaded
 window.addEventListener('fumoca:recordLoaded', () => {
-  // Fumoca4D owns fumoca:recordLoaded; avoid a second concurrent restore.
-  // NOTE: Do NOT call FumocaStudio.init() here either — same reason as above.
+  // The module-level handler restores once. This listener only refreshes
+  // surrounding Studio panels; it must not launch a second concurrent restore.
   setTimeout(_refreshHotspotList, 800);
 });
 
@@ -6101,10 +6101,14 @@ function _boot() {
     window.FumocaStudio.init();
   }
 
-  // If there's already a record loaded (e.g. re-navigated), init 4D
-  const rec = window._fumocaCurrentRecord;
-  if (rec && window.Fumoca4D) {
-    window.Fumoca4D.init(rec, window._fumocaRenderer || window._fumocaViewer);
+  // The 4D engine owns scene-loaded events. If a URL/file finished loading
+  // before the module attached its listener, perform one guarded boot restore.
+  // getSceneKey() is set synchronously by the module handler before its first
+  // IndexedDB await, so this does not launch a duplicate concurrent restore.
+  const rec = window._fumocaCurrentRecord || null;
+  const hasLocalScene = Boolean(window._fumocaLoadedFile || window.S?.positions?.length);
+  if (window.Fumoca4D && (rec || hasLocalScene) && !window.Fumoca4D.getSceneKey?.()) {
+    window.Fumoca4D.init(rec, window._fumocaStudioRenderer || window._fumocaRenderer || window._fumocaViewer);
   }
 
   // Init camera view panel

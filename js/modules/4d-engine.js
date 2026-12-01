@@ -113,19 +113,18 @@ const Fumoca4D = (() => {
         name:String(rec.title || rec.name || fileName || 'FUMOCA scene'),
       };
     }
-    // Prefer the original file identity over a geometry fingerprint for
-    // file-backed imports. Editing/rebuilding the point buffer must not create
-    // a new camera-session key for the same source asset after a reload.
+    // Prefer a stable geometry fingerprint for local scenes so camera
+    // sessions survive file metadata and scene-identity changes.
+    const geometryKey = hashSceneGeometry();
+    if (geometryKey) {
+      return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
+    }
     if (fileName && Number.isFinite(Number(file?.size))) {
       const stamp = Number(file.lastModified || 0);
       return {
         key:`local-file:${fileName.toLowerCase()}:${Number(file.size)}:${stamp}`,
         record:null, format, name:fileName,
       };
-    }
-    const geometryKey = hashSceneGeometry();
-    if (geometryKey) {
-      return { key:`local:${geometryKey}`, record:null, format, name:String(fileName || opened.title || 'Imported scene') };
     }
     const supplied = String(window._fumocaSceneIdentity || '');
     if (supplied) return { key:`local:${supplied}`, record:null, format, name:String(fileName || 'Imported scene') };
@@ -690,7 +689,7 @@ const Fumoca4D = (() => {
       S.initialized = false;
       S.sceneKey = null;
       return init(event.detail?.record || currentRecord(null),
-        window._fumocaRenderer || window._fumocaViewer, { force:true });
+        window._fumocaStudioRenderer || window._fumocaRenderer || window._fumocaViewer, { force:true });
     },
     isActive:()=>S.active,
     dispose:()=>{stopPlayback();S.audioEl?.pause();S.audioCtx?.close();S.audioEl=null;S.audioCtx=null;S.panner=null;},
@@ -717,7 +716,7 @@ window.addEventListener('focus', () => {
 // inside the IIFE; referencing them from this module scope caused ReferenceErrors.
 for (const eventName of ['fumoca:fileLoaded','fumoca:sceneLoaded','fumoca:assetLoaded','fumoca:recordLoaded','fumoca:viewerReady']) {
   window.addEventListener(eventName, event => {
-    Fumoca4D.handleSceneLoaded(event).catch(error =>
+    window.Fumoca4D?.handleSceneLoaded?.(event)?.catch?.(error =>
       console.warn('[4D] Could not restore camera session after scene load:', error));
   });
 }

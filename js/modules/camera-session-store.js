@@ -10,6 +10,16 @@ const STORE_NAME = 'sessions';
 const SIDECAR_SCHEMA = 'fumoca.camera-session';
 const SIDECAR_VERSION = 1;
 
+// Previous releases keyed local sessions by geometry first, then by the
+// supplied scene identity. Keep these candidates available when migrating
+// to the more stable file-backed identity.
+export function legacyCameraSessionKeys({ geometryKey = '', sceneIdentity = '' } = {}) {
+  const keys = [];
+  if (geometryKey) keys.push(`local:${geometryKey}`);
+  if (sceneIdentity) keys.push(`local:${sceneIdentity}`);
+  return [...new Set(keys)];
+}
+
 function openDatabase() {
   if (!globalThis.indexedDB) {
     return Promise.reject(new Error('IndexedDB is unavailable in this browser.'));
