@@ -942,12 +942,11 @@ class GaussianSplatTrainer:
     def __init__(self, n: int = 50_000, init_points: np.ndarray | None = None,
                  device: str | None = None):
         """
-        init_points: optional (M, 3) array of real 3D points (COLMAP's sparse
-        SfM point cloud) to seed self.means from, instead of pure random
-        noise. This is the "geometry-derived Gaussians" step — Gaussians
-        start at positions the reconstructed camera geometry actually
-        observed, instead of a random cloud that has to be optimized into
-        the right shape purely from photometric gradient.
+        init_points: optional (M, 3) or (M, 4) array. The first three
+        columns are COLMAP XYZ. A fourth optional column carries a positive
+        confidence sampling weight derived from track support and COLMAP
+        reprojection error. Weighted sampling changes initialization
+        probability only: it never deletes low-confidence points.
 
         Falls back to the old random-init behavior when init_points is None
         or too sparse to be a meaningful seed (COLMAP can produce very few
@@ -973,11 +972,39 @@ class GaussianSplatTrainer:
         self.device = device if device is not None else DEVICE
         MIN_SEED_POINTS = 200
         if init_points is not None and len(init_points) >= MIN_SEED_POINTS:
-            pts = torch.tensor(init_points, dtype=torch.float32, device=self.device)
-            # Sample n means from the point cloud (with replacement if the
-            # cloud is smaller than n, which is the common case — COLMAP's
-            # sparse cloud is typically far fewer points than n_gaussians).
-            idx = torch.randint(0, len(pts), (n,), device=self.device)
+            init_array = np.asarray(init_points, dtype=np.float32)
+            if init_array.ndim != 2 or init_array.shape[1] < 3:
+                raise ValueError("init_points must have shape (M,3) or (M,4)")
+            pts = torch.tensor(init_array[:, :3], dtype=torch.float32, device=self.device)
+            sample_seed = os.environ.get(
+                'FUMOCA_SEED_SAMPLE_SEED',
+                os.environ.get('FUMOCA_RECON_SEED')
+            )
+            sample_generator = None
+            if sample_seed is not None:
+                sample_generator = torch.Generator(device=self.device)
+                sample_generator.manual_seed(int(sample_seed))
+            if init_array.shape[1] >= 4:
+                seed_weights = torch.tensor(
+                    np.maximum(init_array[:, 3], 0.08),
+                    dtype=torch.float32, device=self.device
+                )
+                if not torch.isfinite(seed_weights).all() or (seed_weights <= 0).any():
+                    raise ValueError("COLMAP seed confidence weights must be finite and positive")
+                idx = torch.multinomial(
+                    seed_weights, n, replacement=True, generator=sample_generator
+                )
+                print(
+                    f'[NIF] Confidence-weighted COLMAP sampling enabled '
+                    f'(mean weight={float(seed_weights.mean()):.3f})'
+                )
+            else:
+                idx = torch.randint(
+                    0, len(pts), (n,), device=self.device,
+                    generator=sample_generator
+                )
+            # With-replacement sampling is retained to support fewer sparse
+            # points than Gaussians; confidence only changes selection odds.
             seeded = pts[idx]
             # Small jitter so Gaussians starting at the exact same COLMAP
             # point (common under with-replacement sampling) aren't fighting
@@ -1656,13 +1683,98 @@ class ReconstructionWorker:
             # when it isn't, instead of spending the full budget optimizing
             # against poses already known to be a synthetic fallback.
             self._tick('processing', 52)
-            n, geo_bytes, eval_psnr = self._train_gaussians(
-                frames,
-                poses,
-                sparse_points,
-                pose_source,
-                object_masks=object_masks
-            )
+            seed_ab_comparison = None
+            if (
+                os.environ.get('FUMOCA_SEED_AB_COMPARE') == '1'
+                and pose_source == 'colmap'
+                and sparse_points is not None
+                and len(sparse_points) >= 200
+            ):
+                # Both variants use the exact same in-memory frames, COLMAP
+                # poses, sparse points, masks, Gaussian count and iteration
+                # budget. _train_gaussians resets RNGs from the same seed on
+                # each call. The baseline remains the NIF output; confidence
+                # is stored separately for inspection, never auto-selected.
+                # A/B mode must be reproducible even when the operator has
+                # not supplied a seed explicitly. This default applies only
+                # to the opt-in comparison path.
+                experiment_seed = os.environ.setdefault('FUMOCA_RECON_SEED', '1337')
+                print(
+                    f'[NIF] Starting opt-in same-job seed A/B experiment '
+                    f'(seed={experiment_seed})'
+                )
+                n, geo_bytes, eval_psnr = self._train_gaussians(
+                    frames, poses, sparse_points, pose_source,
+                    object_masks=object_masks, seed_mode_override='uniform'
+                )
+                confidence_candidate = None
+                confidence_psnr = None
+                confidence_error = None
+                try:
+                    if DEVICE == 'cuda':
+                        torch.cuda.empty_cache()
+                    candidate_n, confidence_candidate, confidence_psnr = self._train_gaussians(
+                        frames, poses, sparse_points, pose_source,
+                        object_masks=object_masks, seed_mode_override='confidence'
+                    )
+                    candidate_key = (
+                        f'experiments/{self.user_id}/{self.job_id}/'
+                        f'confidence-seed-candidate.geo'
+                    )
+                    R2.put_object(
+                        Bucket=OUTPUT_BUCKET,
+                        Key=candidate_key,
+                        Body=confidence_candidate,
+                        ContentType='application/octet-stream',
+                    )
+                    seed_ab_comparison = {
+                        'status': 'complete',
+                        'baseline_mode': 'uniform',
+                        'baseline_gaussians': int(n),
+                        'baseline_heldout_psnr_db': eval_psnr,
+                        'candidate_mode': 'confidence',
+                        'candidate_gaussians': int(candidate_n),
+                        'candidate_heldout_psnr_db': confidence_psnr,
+                        'candidate_geo_r2_key': candidate_key,
+                        'same_frames_poses_sparse_points': True,
+                        'same_experiment_seed': True,
+                        'experiment_seed': int(experiment_seed),
+                        'sampling_seed': int(os.environ.get('FUMOCA_SEED_SAMPLE_SEED', experiment_seed)),
+                        'selected_output': 'uniform_baseline',
+                    }
+                    print(
+                        f'[NIF] Seed A/B complete: uniform PSNR={eval_psnr}; '
+                        f'confidence PSNR={confidence_psnr}; '
+                        f'candidate={candidate_key}. NIF retains uniform baseline.'
+                    )
+                except Exception as experiment_error:
+                    confidence_error = str(experiment_error)
+                    seed_ab_comparison = {
+                        'status': 'candidate_failed',
+                        'baseline_mode': 'uniform',
+                        'baseline_heldout_psnr_db': eval_psnr,
+                        'candidate_mode': 'confidence',
+                        'candidate_error': confidence_error[:1000],
+                        'same_frames_poses_sparse_points': True,
+                        'experiment_seed': int(experiment_seed),
+                        'sampling_seed': int(os.environ.get('FUMOCA_SEED_SAMPLE_SEED', experiment_seed)),
+                        'selected_output': 'uniform_baseline',
+                    }
+                    print(
+                        f'[NIF] Confidence A/B candidate failed (non-fatal); '
+                        f'uniform baseline remains selected: {confidence_error}'
+                    )
+                finally:
+                    if DEVICE == 'cuda':
+                        torch.cuda.empty_cache()
+            else:
+                n, geo_bytes, eval_psnr = self._train_gaussians(
+                    frames,
+                    poses,
+                    sparse_points,
+                    pose_source,
+                    object_masks=object_masks
+                )
 
             # Dequantize for internal use (mesh extraction, layer splitting need
             # the canonical float32 form regardless of which format was written).
@@ -1867,6 +1979,11 @@ class ReconstructionWorker:
                 'thumbnail_r2_key':  thumbnail_r2,
                 'captured_dimensions': captured_dims,
                 'pose_source':       pose_source,  # 'colmap' = real multi-view reconstruction;
+                'gaussian_seed_mode': (
+                    'uniform' if seed_ab_comparison else
+                    os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
+                ) if pose_source == 'colmap' else 'not_applicable',
+                'seed_ab_comparison': seed_ab_comparison,
                                                     # 'synthetic_*' = depth-based pseudo-3D fallback
                 'reconstruction_quality': reconstruction_quality,
                 'has_mesh':          bool(mesh_bytes),  # real triangulated geometry, not just splats
@@ -2453,8 +2570,15 @@ class ReconstructionWorker:
         # frame list. Match poses by the authoritative filename stored in
         # images.bin instead of assuming list indices are identical.
         pose_by_name = {
-            Path(name).name: pose
-            for name, pose in pose_records
+            Path(record[0]).name: record[1]
+            for record in pose_records
+        }
+        # COLMAP's image IDs are the keys used by points3D.bin tracks. Keep
+        # their camera centres so each point's actual triangulation angle can
+        # contribute to its initialization confidence.
+        camera_centers = {
+            record[2]: record[3]
+            for record in pose_records
         }
 
         aligned_frames = []
@@ -2484,7 +2608,9 @@ class ReconstructionWorker:
         try:
             points3d_path = col_dir / 'sparse' / '0' / 'points3D.bin'
             if points3d_path.exists():
-                sparse_points = self._parse_colmap_points3d(points3d_path)
+                sparse_points = self._parse_colmap_points3d(
+                    points3d_path, camera_centers=camera_centers
+                )
                 print(f'[NIF] {len(sparse_points):,} sparse 3D points parsed from COLMAP')
         except Exception as e:
             print(f'[NIF] Failed to parse COLMAP sparse point cloud ({e}) — Gaussian init will use random fallback')
@@ -2525,70 +2651,50 @@ class ReconstructionWorker:
         return poses
 
     def _parse_colmap(self, images_bin: Path) -> list:
-        """Parse COLMAP binary images.bin → list of 4×4 view matrices."""
-        poses = []
-        with open(images_bin, 'rb') as f:
-            n = struct.unpack('<Q', f.read(8))[0]
-            for _ in range(n):
-                img_id = struct.unpack('<I', f.read(4))[0]
-                qw,qx,qy,qz = struct.unpack('<dddd', f.read(32))
-                tx,ty,tz    = struct.unpack('<ddd',  f.read(24))
-                _cam_id     = struct.unpack('<I', f.read(4))[0]
-                _name = b''
-                while True:
-                    c = f.read(1)
-                    if c == b'\x00': break
-                    _name += c
-                _n2d = struct.unpack('<Q', f.read(8))[0]
-                f.read(_n2d * 24)  # skip 2D points
+        """Parse COLMAP images.bin into (name, view_matrix, image_id, centre) records."""
+        from ai_partner.point_confidence import parse_colmap_images_binary
 
-                # Quaternion → rotation matrix
-                R = np.array([
-                    [1-2*(qy*qy+qz*qz), 2*(qx*qy-qw*qz),   2*(qx*qz+qw*qy)],
-                    [2*(qx*qy+qw*qz),   1-2*(qx*qx+qz*qz), 2*(qy*qz-qw*qx)],
-                    [2*(qx*qz-qw*qy),   2*(qy*qz+qw*qx),   1-2*(qx*qx+qy*qy)],
-                ])
-                vm = np.eye(4)
-                vm[:3,:3] = R
-                vm[:3,3]  = [tx, ty, tz]
-                poses.append((os.fsdecode(_name), torch.tensor(vm, dtype=torch.float32)))
-        return poses
+        return [
+            (
+                name,
+                torch.tensor(view_matrix, dtype=torch.float32),
+                image_id,
+                camera_center,
+            )
+            for name, image_id, view_matrix, camera_center
+            in parse_colmap_images_binary(images_bin)
+        ]
 
-    def _parse_colmap_points3d(self, points3d_bin: Path) -> np.ndarray:
+    def _parse_colmap_points3d(
+        self, points3d_bin: Path, camera_centers: dict | None = None
+    ) -> np.ndarray:
         """
-        Parse COLMAP binary points3D.bin → (M, 3) float32 array of sparse
-        SfM point positions, in the same reconstruction-space coordinate
-        frame as the poses from _parse_colmap (both come from the same
-        COLMAP run, so no extra alignment is needed).
-
-        Binary layout (COLMAP's documented points3D.bin format):
-          uint64 num_points
-          per point:
-            uint64 point3D_id
-            double x, y, z
-            uint8  r, g, b
-            double error
-            uint64 track_length
-            track_length * (uint32 image_id, uint32 point2D_idx)
+        Parse COLMAP binary points3D.bin into [x, y, z, confidence_weight]
+        rows. Confidence combines track support, binary-model reprojection
+        error, and triangulation parallax. It changes seed sampling odds only;
+        it never removes low-confidence points.
         """
-        points = []
-        with open(points3d_bin, 'rb') as f:
-            n = struct.unpack('<Q', f.read(8))[0]
-            for _ in range(n):
-                f.read(8)  # point3D_id — unused, order is all we need
-                x, y, z = struct.unpack('<ddd', f.read(24))
-                f.read(3)  # rgb — not needed for geometry seeding
-                f.read(8)  # reprojection error
-                track_length = struct.unpack('<Q', f.read(8))[0]
-                f.read(track_length * 8)  # skip (image_id, point2D_idx) pairs
-                points.append((x, y, z))
-        return np.array(points, dtype=np.float32)
+        from ai_partner.point_confidence import parse_colmap_points3d_binary
+
+        packed = parse_colmap_points3d_binary(
+            points3d_bin, camera_centers=camera_centers
+        )
+        if len(packed):
+            weights = packed[:, 3]
+            print(
+                f'[NIF] Sparse seed confidence: {len(packed):,} points retained; '
+                f'mean={float(weights.mean()):.3f}, '
+                f'p10={float(np.percentile(weights, 10)):.3f}, '
+                f'p90={float(np.percentile(weights, 90)):.3f}'
+            )
+        return packed
 
     # ── Training ───────────────────────────────────────────────────────────────
     def _train_gaussians(self, frames: list, poses: list,
                           sparse_points: np.ndarray | None = None,
                           pose_source: str = 'colmap',
-                          object_masks: list | None = None) -> tuple:
+                          object_masks: list | None = None,
+                          seed_mode_override: str | None = None) -> tuple:
         # Configurable so quality can be dialed back up later without a code
         # change — defaults tuned for fast turnaround during testing rather
         # than final quality. n=50k/3000 iters (the old fixed values) is a
@@ -2596,16 +2702,45 @@ class ReconstructionWorker:
         # halves training wall-clock with a real but acceptable quality hit
         # for "does this work at all" testing.
         n_gaussians = int(os.environ.get('FUMOCA_N_GAUSSIANS', '20000'))
-        # Geometry-derived init: seed from COLMAP's real sparse point cloud
-        # when pose estimation actually succeeded (pose_source == 'colmap').
-        # Deliberately NOT passed when pose_source is a synthetic fallback —
-        # sparse_points is always None in that case anyway (see
-        # _estimate_poses), but the explicit check documents why: synthetic
-        # circular-orbit poses have no COLMAP geometry backing them, so
-        # there's nothing real to seed from.
+
+        # Reproducible A/B runs can set this seed so model initialization,
+        # jitter, and training randomness start from the same RNG state.
+        experiment_seed = os.environ.get('FUMOCA_RECON_SEED')
+        if experiment_seed is not None:
+            experiment_seed = int(experiment_seed)
+            np.random.seed(experiment_seed)
+            torch.manual_seed(experiment_seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(experiment_seed)
+            print(f'[NIF] Reconstruction experiment seed: {experiment_seed}')
+
+        # Confidence-aware seeding is opt-in until same-capture A/B testing
+        # proves it improves held-out views and geometry. The default remains
+        # uniform sampling, preserving the existing production behavior.
+        seed_mode = (
+            seed_mode_override
+            if seed_mode_override is not None
+            else os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
+        ).strip().lower()
+        if seed_mode not in ('uniform', 'confidence'):
+            raise ValueError(
+                "FUMOCA_COLMAP_SEED_MODE must be 'uniform' or 'confidence'"
+            )
+        seed_points = None
+        if pose_source == 'colmap' and sparse_points is not None:
+            sparse_array = np.asarray(sparse_points, dtype=np.float32)
+            if seed_mode == 'confidence' and sparse_array.ndim == 2 and sparse_array.shape[1] >= 4:
+                seed_points = sparse_array
+            else:
+                # Strip the confidence column for the unchanged uniform baseline.
+                seed_points = sparse_array[:, :3]
+        print(
+            f'[NIF] Gaussian seed mode: {seed_mode} '
+            f'({"COLMAP sparse points" if seed_points is not None else "random fallback"})'
+        )
         trainer = GaussianSplatTrainer(
             n=n_gaussians,
-            init_points=sparse_points if pose_source == 'colmap' else None,
+            init_points=seed_points,
             device=DEVICE,
         )
         # No .to(DEVICE) reassignment here — parameters are created directly
