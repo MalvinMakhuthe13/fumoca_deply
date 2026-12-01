@@ -300,6 +300,7 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
     return {
         "camera_count": len(cameras),
         "registered_image_count": len(images),
+        "registered_image_names": [row["name"] for row in images],
         "images_with_unknown_camera_ids": unknown_camera_images,
         "camera_models": dict(Counter(row["model"] for row in cameras.values())),
         "camera_dimensions": dict(Counter(
@@ -368,6 +369,11 @@ def build_report(images_dir: Path, sparse_dir: Path) -> dict[str, Any]:
         sparse_dir / "images.txt",
         sparse_dir / "points3D.txt",
     )
+    source_names = {path.name for path in image_paths}
+    registered_names = set(sparse_report["registered_image_names"])
+    unregistered_source_names = sorted(source_names - registered_names)
+    missing_source_names = sorted(registered_names - source_names)
+    matched_registered_count = len(source_names & registered_names)
     flags = []
     if image_report["unreadable"]:
         flags.append({"severity": "error", "code": "unreadable_images",
@@ -378,6 +384,12 @@ def build_report(images_dir: Path, sparse_dir: Path) -> dict[str, Any]:
     if image_report["sharpness"]["lowest_20_percent_names"]:
         flags.append({"severity": "review", "code": "relative_low_sharpness",
                       "count": len(image_report["sharpness"]["lowest_20_percent_names"])})
+    if unregistered_source_names:
+        flags.append({"severity": "warning", "code": "source_images_not_registered",
+                      "count": len(unregistered_source_names)})
+    if missing_source_names:
+        flags.append({"severity": "error", "code": "registered_images_missing_from_capture_folder",
+                      "count": len(missing_source_names)})
     if sparse_report["images_with_unknown_camera_ids"]:
         flags.append({"severity": "error", "code": "images_reference_missing_cameras",
                       "count": len(sparse_report["images_with_unknown_camera_ids"])})
@@ -397,14 +409,22 @@ def build_report(images_dir: Path, sparse_dir: Path) -> dict[str, Any]:
         "summary": {
             "source_image_count": len(image_paths),
             "registered_image_count": sparse_report["registered_image_count"],
-            "registered_fraction": (
-                sparse_report["registered_image_count"] / len(image_paths)
-            ),
+            "registered_fraction": matched_registered_count / len(image_paths),
+            "source_images_not_registered_count": len(unregistered_source_names),
+            "registered_images_missing_from_capture_folder_count": len(missing_source_names),
             "sparse_point_count": sparse_report["point_count"],
             "flag_count": len(flags),
         },
         "image_quality": image_report,
-        "colmap_sparse": sparse_report,
+        "colmap_sparse": {
+            key: value for key, value in sparse_report.items()
+            if key != "registered_image_names"
+        },
+        "image_registration": {
+            "matched_registered_count": matched_registered_count,
+            "source_images_not_registered": unregistered_source_names,
+            "registered_images_missing_from_capture_folder": missing_source_names,
+        },
         "flags": flags,
         "policy": {
             "automatic_deletion": False,
