@@ -172,7 +172,7 @@ def parse_colmap_images_binary(images_path):
                 char = stream.read(1)
                 if not char:
                     raise ValueError("Truncated COLMAP image name")
-                if char == b"\x00":
+                if char[0] == 0:
                     break
                 name_bytes.extend(char)
             point_count_bytes = stream.read(8)
