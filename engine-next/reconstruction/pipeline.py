@@ -2570,10 +2570,13 @@ class ReconstructionWorker:
 
     def _parse_colmap_points3d(self, points3d_bin: Path) -> np.ndarray:
         """
-        Parse COLMAP binary points3D.bin → (M, 3) float32 array of sparse
-        SfM point positions, in the same reconstruction-space coordinate
-        frame as the poses from _parse_colmap (both come from the same
-        COLMAP run, so no extra alignment is needed).
+        Parse COLMAP binary points3D.bin → (M, 4) float32 array:
+        [x, y, z, confidence_weight]. XYZ is in the same reconstruction-space
+        coordinate frame as poses from _parse_colmap. Confidence is derived
+        from the binary model's track length and stored reprojection error.
+        It changes Gaussian seed sampling probability only; no point is
+        removed. Triangulation-angle weighting remains a separate follow-up
+        because it requires camera-centre geometry for every track observation.
 
         Binary layout (COLMAP's documented points3D.bin format):
           uint64 num_points
