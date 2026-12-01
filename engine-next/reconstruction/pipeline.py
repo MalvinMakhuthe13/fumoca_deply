@@ -1683,13 +1683,86 @@ class ReconstructionWorker:
             # when it isn't, instead of spending the full budget optimizing
             # against poses already known to be a synthetic fallback.
             self._tick('processing', 52)
-            n, geo_bytes, eval_psnr = self._train_gaussians(
-                frames,
-                poses,
-                sparse_points,
-                pose_source,
-                object_masks=object_masks
-            )
+            seed_ab_comparison = None
+            if (
+                os.environ.get('FUMOCA_SEED_AB_COMPARE') == '1'
+                and pose_source == 'colmap'
+                and sparse_points is not None
+                and len(sparse_points) >= 200
+            ):
+                # Both variants use the exact same in-memory frames, COLMAP
+                # poses, sparse points, masks, Gaussian count and iteration
+                # budget. _train_gaussians resets RNGs from the same seed on
+                # each call. The baseline remains the NIF output; confidence
+                # is stored separately for inspection, never auto-selected.
+                print('[NIF] Starting opt-in same-job seed A/B experiment')
+                n, geo_bytes, eval_psnr = self._train_gaussians(
+                    frames, poses, sparse_points, pose_source,
+                    object_masks=object_masks, seed_mode_override='uniform'
+                )
+                confidence_candidate = None
+                confidence_psnr = None
+                confidence_error = None
+                try:
+                    if DEVICE == 'cuda':
+                        torch.cuda.empty_cache()
+                    candidate_n, confidence_candidate, confidence_psnr = self._train_gaussians(
+                        frames, poses, sparse_points, pose_source,
+                        object_masks=object_masks, seed_mode_override='confidence'
+                    )
+                    candidate_key = (
+                        f'experiments/{self.user_id}/{self.job_id}/'
+                        f'confidence-seed-candidate.geo'
+                    )
+                    R2.put_object(
+                        Bucket=OUTPUT_BUCKET,
+                        Key=candidate_key,
+                        Body=confidence_candidate,
+                        ContentType='application/octet-stream',
+                    )
+                    seed_ab_comparison = {
+                        'status': 'complete',
+                        'baseline_mode': 'uniform',
+                        'baseline_gaussians': int(n),
+                        'baseline_heldout_psnr_db': eval_psnr,
+                        'candidate_mode': 'confidence',
+                        'candidate_gaussians': int(candidate_n),
+                        'candidate_heldout_psnr_db': confidence_psnr,
+                        'candidate_geo_r2_key': candidate_key,
+                        'same_frames_poses_sparse_points': True,
+                        'same_experiment_seed': bool(os.environ.get('FUMOCA_RECON_SEED')),
+                        'selected_output': 'uniform_baseline',
+                    }
+                    print(
+                        f'[NIF] Seed A/B complete: uniform PSNR={eval_psnr}; '
+                        f'confidence PSNR={confidence_psnr}; '
+                        f'candidate={candidate_key}. NIF retains uniform baseline.'
+                    )
+                except Exception as experiment_error:
+                    confidence_error = str(experiment_error)
+                    seed_ab_comparison = {
+                        'status': 'candidate_failed',
+                        'baseline_mode': 'uniform',
+                        'baseline_heldout_psnr_db': eval_psnr,
+                        'candidate_mode': 'confidence',
+                        'candidate_error': confidence_error[:1000],
+                        'selected_output': 'uniform_baseline',
+                    }
+                    print(
+                        f'[NIF] Confidence A/B candidate failed (non-fatal); '
+                        f'uniform baseline remains selected: {confidence_error}'
+                    )
+                finally:
+                    if DEVICE == 'cuda':
+                        torch.cuda.empty_cache()
+            else:
+                n, geo_bytes, eval_psnr = self._train_gaussians(
+                    frames,
+                    poses,
+                    sparse_points,
+                    pose_source,
+                    object_masks=object_masks
+                )
 
             # Dequantize for internal use (mesh extraction, layer splitting need
             # the canonical float32 form regardless of which format was written).
@@ -1894,8 +1967,11 @@ class ReconstructionWorker:
                 'thumbnail_r2_key':  thumbnail_r2,
                 'captured_dimensions': captured_dims,
                 'pose_source':       pose_source,  # 'colmap' = real multi-view reconstruction;
-                'gaussian_seed_mode': os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
-                                        if pose_source == 'colmap' else 'not_applicable',
+                'gaussian_seed_mode': (
+                    'uniform' if seed_ab_comparison else
+                    os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
+                ) if pose_source == 'colmap' else 'not_applicable',
+                'seed_ab_comparison': seed_ab_comparison,
                                                     # 'synthetic_*' = depth-based pseudo-3D fallback
                 'reconstruction_quality': reconstruction_quality,
                 'has_mesh':          bool(mesh_bytes),  # real triangulated geometry, not just splats
@@ -2627,7 +2703,8 @@ class ReconstructionWorker:
     def _train_gaussians(self, frames: list, poses: list,
                           sparse_points: np.ndarray | None = None,
                           pose_source: str = 'colmap',
-                          object_masks: list | None = None) -> tuple:
+                          object_masks: list | None = None,
+                          seed_mode_override: str | None = None) -> tuple:
         # Configurable so quality can be dialed back up later without a code
         # change — defaults tuned for fast turnaround during testing rather
         # than final quality. n=50k/3000 iters (the old fixed values) is a
@@ -2650,7 +2727,11 @@ class ReconstructionWorker:
         # Confidence-aware seeding is opt-in until same-capture A/B testing
         # proves it improves held-out views and geometry. The default remains
         # uniform sampling, preserving the existing production behavior.
-        seed_mode = os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform').strip().lower()
+        seed_mode = (
+            seed_mode_override
+            if seed_mode_override is not None
+            else os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
+        ).strip().lower()
         if seed_mode not in ('uniform', 'confidence'):
             raise ValueError(
                 "FUMOCA_COLMAP_SEED_MODE must be 'uniform' or 'confidence'"
