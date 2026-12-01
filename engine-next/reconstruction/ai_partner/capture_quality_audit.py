@@ -216,6 +216,21 @@ def _image_metrics(image_paths: list[Path]) -> dict[str, Any]:
         if "sharpness_laplacian_variance" in row
     ]
     valid = [row for row in records if "width" in row]
+    # Near-duplicate candidates are intentionally conservative: dHash distance
+    # <= 4/64 is a review hint, never an automatic frame-removal instruction.
+    hash_rows = [
+        (row["name"], int(row["dhash64"], 16))
+        for row in valid if "dhash64" in row
+    ]
+    near_duplicate_pairs = []
+    for i, (left_name, left_hash) in enumerate(hash_rows):
+        for right_name, right_hash in hash_rows[i + 1:]:
+            distance = (left_hash ^ right_hash).bit_count()
+            if 0 < distance <= 4:
+                near_duplicate_pairs.append({
+                    "image_a": left_name, "image_b": right_name,
+                    "dhash_hamming_distance": distance,
+                })
     p20 = _percentile(sharp_values, 0.20)
     # Relative flag only: blur thresholds are capture/device dependent.
     soft = [
@@ -255,6 +270,7 @@ def _image_metrics(image_paths: list[Path]) -> dict[str, Any]:
         "identical_dhash_groups": [
             names for names in dhashes.values() if len(names) > 1
         ],
+        "near_duplicate_pairs_hamming_4_or_less": near_duplicate_pairs,
         "records": records,
     }
 
@@ -381,6 +397,9 @@ def build_report(images_dir: Path, sparse_dir: Path) -> dict[str, Any]:
     if image_report["exact_duplicate_groups"]:
         flags.append({"severity": "warning", "code": "exact_duplicate_images",
                       "count": len(image_report["exact_duplicate_groups"])})
+    if image_report["near_duplicate_pairs_hamming_4_or_less"]:
+        flags.append({"severity": "review", "code": "near_duplicate_image_candidates",
+                      "count": len(image_report["near_duplicate_pairs_hamming_4_or_less"])})
     if image_report["sharpness"]["lowest_20_percent_names"]:
         flags.append({"severity": "review", "code": "relative_low_sharpness",
                       "count": len(image_report["sharpness"]["lowest_20_percent_names"])})
