@@ -2620,16 +2620,41 @@ class ReconstructionWorker:
         # halves training wall-clock with a real but acceptable quality hit
         # for "does this work at all" testing.
         n_gaussians = int(os.environ.get('FUMOCA_N_GAUSSIANS', '20000'))
-        # Geometry-derived init: seed from COLMAP's real sparse point cloud
-        # when pose estimation actually succeeded (pose_source == 'colmap').
-        # Deliberately NOT passed when pose_source is a synthetic fallback —
-        # sparse_points is always None in that case anyway (see
-        # _estimate_poses), but the explicit check documents why: synthetic
-        # circular-orbit poses have no COLMAP geometry backing them, so
-        # there's nothing real to seed from.
+
+        # Reproducible A/B runs can set this seed so model initialization,
+        # jitter, and training randomness start from the same RNG state.
+        experiment_seed = os.environ.get('FUMOCA_RECON_SEED')
+        if experiment_seed is not None:
+            experiment_seed = int(experiment_seed)
+            np.random.seed(experiment_seed)
+            torch.manual_seed(experiment_seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(experiment_seed)
+            print(f'[NIF] Reconstruction experiment seed: {experiment_seed}')
+
+        # Confidence-aware seeding is opt-in until same-capture A/B testing
+        # proves it improves held-out views and geometry. The default remains
+        # uniform sampling, preserving the existing production behavior.
+        seed_mode = os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform').strip().lower()
+        if seed_mode not in ('uniform', 'confidence'):
+            raise ValueError(
+                "FUMOCA_COLMAP_SEED_MODE must be 'uniform' or 'confidence'"
+            )
+        seed_points = None
+        if pose_source == 'colmap' and sparse_points is not None:
+            sparse_array = np.asarray(sparse_points, dtype=np.float32)
+            if seed_mode == 'confidence' and sparse_array.ndim == 2 and sparse_array.shape[1] >= 4:
+                seed_points = sparse_array
+            else:
+                # Strip the confidence column for the unchanged uniform baseline.
+                seed_points = sparse_array[:, :3]
+        print(
+            f'[NIF] Gaussian seed mode: {seed_mode} '
+            f'({"COLMAP sparse points" if seed_points is not None else "random fallback"})'
+        )
         trainer = GaussianSplatTrainer(
             n=n_gaussians,
-            init_points=sparse_points if pose_source == 'colmap' else None,
+            init_points=seed_points,
             device=DEVICE,
         )
         # No .to(DEVICE) reassignment here — parameters are created directly
