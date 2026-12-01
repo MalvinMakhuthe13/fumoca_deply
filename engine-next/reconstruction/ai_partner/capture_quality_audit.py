@@ -121,12 +121,14 @@ def parse_images(path: Path) -> list[dict[str, Any]]:
         if len(values) % 3:
             raise ValueError(f"Malformed 2D observations for image {image_id}")
         for offset in range(0, len(values), 3):
+            x, y = float(values[offset]), float(values[offset + 1])
             point_id = int(values[offset + 2])
             if point_id >= 0:
-                observations.append(point_id)
+                observations.append((x, y, point_id))
         images.append({
             "image_id": image_id, "name": name, "camera_id": camera_id,
-            "qvec": qvec, "tvec": tvec, "registered_points": observations,
+            "qvec": qvec, "tvec": tvec, "observations": observations,
+            "registered_points": [row[2] for row in observations],
         })
         index += 1
     return images
