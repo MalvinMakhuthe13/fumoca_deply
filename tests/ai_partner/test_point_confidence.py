@@ -32,7 +32,7 @@ class PointConfidenceTests(unittest.TestCase):
 
     def test_minimum_weight_preserves_weak_points(self):
         weights = CONF.point_confidence_weights([2], [100.0], [0.0])
-        self.assertEqual(float(weights[0]), 0.08)
+        self.assertAlmostEqual(float(weights[0]), 0.08, places=6)
 
     def test_weighted_sampling_is_reproducible_and_prefers_high_weight(self):
         rng = np.random.default_rng(42)
