@@ -134,6 +134,32 @@ def parse_images(path: Path) -> list[dict[str, Any]]:
     return images
 
 
+def _qvec_to_rotation(qvec: list[float]) -> list[list[float]]:
+    qw, qx, qy, qz = qvec
+    return [
+        [1 - 2*qy*qy - 2*qz*qz, 2*qx*qy - 2*qz*qw, 2*qx*qz + 2*qy*qw],
+        [2*qx*qy + 2*qz*qw, 1 - 2*qx*qx - 2*qz*qz, 2*qy*qz - 2*qx*qw],
+        [2*qx*qz - 2*qy*qw, 2*qy*qz + 2*qx*qw, 1 - 2*qx*qx - 2*qy*qy],
+    ]
+
+
+def _camera_center(qvec: list[float], tvec: list[float]) -> list[float]:
+    rotation = _qvec_to_rotation(qvec)
+    return [
+        -sum(rotation[j][i] * tvec[j] for j in range(3))
+        for i in range(3)
+    ]
+
+
+def _parse_projection_intrinsics(camera: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    model, params = camera["model"], camera["params"]
+    if model == "PINHOLE" and len(params) == 4:
+        return params[0], params[1], params[2], params[3]
+    if model == "SIMPLE_PINHOLE" and len(params) == 3:
+        return params[0], params[0], params[1], params[2]
+    return None
+
+
 def parse_points3d(path: Path) -> list[dict[str, Any]]:
     points = []
     for line in _read_data_lines(path):
