@@ -1,6 +1,8 @@
 """Tests for non-destructive COLMAP point confidence scoring."""
 import importlib.util
 import unittest
+import struct
+import tempfile
 from pathlib import Path
 import numpy as np
 
@@ -44,6 +46,31 @@ class PointConfidenceTests(unittest.TestCase):
             CONF.point_confidence_weights([2, 3], [0])
         with self.assertRaises(ValueError):
             CONF.weighted_sample_indices([1, 0], 10)
+
+    def test_binary_colmap_parser_reads_track_error_and_parallax(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "points3D.bin"
+            with path.open("wb") as stream:
+                stream.write(struct.pack("<Q", 1))
+                stream.write(struct.pack("<Q", 123))
+                stream.write(struct.pack("<ddd", 0.0, 0.0, 5.0))
+                stream.write(bytes([120, 130, 140]))
+                stream.write(struct.pack("<d", 0.25))
+                stream.write(struct.pack("<Q", 2))
+                stream.write(struct.pack("<II", 10, 0))
+                stream.write(struct.pack("<II", 11, 1))
+
+            centres = {
+                10: np.array([0.0, 0.0, 0.0]),
+                11: np.array([1.0, 0.0, 0.0]),
+            }
+            rows = CONF.parse_colmap_points3d_binary(path, camera_centers=centres)
+            self.assertEqual(rows.shape, (1, 4))
+            self.assertTrue(np.allclose(rows[0, :3], [0.0, 0.0, 5.0]))
+            expected = CONF.point_confidence_weights(
+                [2], [0.25], [np.degrees(np.arctan(0.2))]
+            )
+            self.assertAlmostEqual(float(rows[0, 3]), float(expected[0]), places=6)
 
 
 if __name__ == "__main__":
