@@ -1894,6 +1894,8 @@ class ReconstructionWorker:
                 'thumbnail_r2_key':  thumbnail_r2,
                 'captured_dimensions': captured_dims,
                 'pose_source':       pose_source,  # 'colmap' = real multi-view reconstruction;
+                'gaussian_seed_mode': os.environ.get('FUMOCA_COLMAP_SEED_MODE', 'uniform')
+                                        if pose_source == 'colmap' else 'not_applicable',
                                                     # 'synthetic_*' = depth-based pseudo-3D fallback
                 'reconstruction_quality': reconstruction_quality,
                 'has_mesh':          bool(mesh_bytes),  # real triangulated geometry, not just splats
