@@ -47,6 +47,26 @@ class PointConfidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             CONF.weighted_sample_indices([1, 0], 10)
 
+    def test_binary_images_parser_recovers_camera_centre(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "images.bin"
+            with path.open("wb") as stream:
+                stream.write(struct.pack("<Q", 1))
+                stream.write(struct.pack("<I", 7))
+                stream.write(struct.pack("<dddd", 1.0, 0.0, 0.0, 0.0))
+                stream.write(struct.pack("<ddd", 1.0, 2.0, 3.0))
+                stream.write(struct.pack("<I", 4))
+                stream.write(b"frame_00000.jpg\\x00")
+                stream.write(struct.pack("<Q", 0))
+
+            records = CONF.parse_colmap_images_binary(path)
+            self.assertEqual(len(records), 1)
+            name, image_id, view, centre = records[0]
+            self.assertEqual(name, "frame_00000.jpg")
+            self.assertEqual(image_id, 7)
+            self.assertTrue(np.allclose(view[:3, 3], [1.0, 2.0, 3.0]))
+            self.assertTrue(np.allclose(centre, [-1.0, -2.0, -3.0]))
+
     def test_binary_colmap_parser_reads_track_error_and_parallax(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "points3D.bin"
