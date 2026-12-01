@@ -74,3 +74,6 @@ measure of surface completeness, fine detail, or shape correctness. This mode
 roughly doubles Gaussian-training work and should be enabled only for a
 deliberate experiment. It does not run when COLMAP geometry is unavailable or
 the sparse point count is below the trainer's 200-point seeding minimum.
+
+
+The comparison resets NumPy and PyTorch RNG state before each training pass. This aligns initialization and stochastic choices as closely as practical, but GPU rasterization/training kernels may still have nondeterministic behavior; the seed is not a promise of bit-identical output across hardware or software versions.
