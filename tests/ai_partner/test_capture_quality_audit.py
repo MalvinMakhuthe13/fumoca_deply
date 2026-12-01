@@ -84,11 +84,11 @@ class ColmapTextParserTests(unittest.TestCase):
         Image.new("RGB", (32, 24), (40, 80, 120)).save(images_dir / "two.png")
 
         (sparse_dir / "cameras.txt").write_text(
-            "1 PINHOLE 32 24 30 30 16 12\\n", encoding="utf-8"
+            "1 PINHOLE 32 24 30 30 16 12\n", encoding="utf-8"
         )
         (sparse_dir / "images.txt").write_text(
-            "1 1 0 0 0 0 0 0 1 one.png\\n\\n"
-            "2 1 0 0 0 1 0 0 1 two.png\\n\\n",
+            "1 1 0 0 0 0 0 0 1 one.png\n\n"
+            "2 1 0 0 0 1 0 0 1 two.png\n\n",
             encoding="utf-8",
         )
         (sparse_dir / "points3D.txt").write_text("", encoding="utf-8")
