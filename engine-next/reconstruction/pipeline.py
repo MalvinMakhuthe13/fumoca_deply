@@ -976,6 +976,14 @@ class GaussianSplatTrainer:
             if init_array.ndim != 2 or init_array.shape[1] < 3:
                 raise ValueError("init_points must have shape (M,3) or (M,4)")
             pts = torch.tensor(init_array[:, :3], dtype=torch.float32, device=self.device)
+            sample_seed = os.environ.get(
+                'FUMOCA_SEED_SAMPLE_SEED',
+                os.environ.get('FUMOCA_RECON_SEED')
+            )
+            sample_generator = None
+            if sample_seed is not None:
+                sample_generator = torch.Generator(device=self.device)
+                sample_generator.manual_seed(int(sample_seed))
             if init_array.shape[1] >= 4:
                 seed_weights = torch.tensor(
                     np.maximum(init_array[:, 3], 0.08),
@@ -983,13 +991,18 @@ class GaussianSplatTrainer:
                 )
                 if not torch.isfinite(seed_weights).all() or (seed_weights <= 0).any():
                     raise ValueError("COLMAP seed confidence weights must be finite and positive")
-                idx = torch.multinomial(seed_weights, n, replacement=True)
+                idx = torch.multinomial(
+                    seed_weights, n, replacement=True, generator=sample_generator
+                )
                 print(
                     f'[NIF] Confidence-weighted COLMAP sampling enabled '
                     f'(mean weight={float(seed_weights.mean()):.3f})'
                 )
             else:
-                idx = torch.randint(0, len(pts), (n,), device=self.device)
+                idx = torch.randint(
+                    0, len(pts), (n,), device=self.device,
+                    generator=sample_generator
+                )
             # With-replacement sampling is retained to support fewer sparse
             # points than Gaussians; confidence only changes selection odds.
             seeded = pts[idx]
