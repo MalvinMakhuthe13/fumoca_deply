@@ -32,3 +32,22 @@ A short track or small triangulation angle is evidence of uncertain depth, not p
 5. Do not enable as a production default until the A/B result is repeatable.
 
 The text-export audit previously supplied for the cap has zero stored points3D reprojection errors. The production parser intentionally reads the binary COLMAP model's error field, not that text export, and computes triangulation angles from the binary model's camera centres. These two inputs must not be conflated.
+
+
+## A/B experiment controls
+
+The feature is opt-in. Production behavior remains uniform unless the operator
+sets:
+
+- `FUMOCA_COLMAP_SEED_MODE=uniform` — baseline uniform sparse-point sampling
+  (default).
+- `FUMOCA_COLMAP_SEED_MODE=confidence` — confidence-weighted sparse-point
+  sampling.
+- `FUMOCA_RECON_SEED=1234` — optional common RNG seed for repeatable runs.
+- `FUMOCA_SEED_SAMPLE_SEED=1234` — optional isolated sampling RNG seed; when
+  omitted, FUMOCA_RECON_SEED is reused.
+
+Both modes write the selected mode to reconstruction metadata as
+`gaussian_seed_mode`. Run the same capture twice with the same seed, frame
+sequence, GPU, software versions, Gaussian count, and iteration budget. Only
+change the seed mode. Compare the resulting artifacts and held-out metrics.
