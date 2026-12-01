@@ -56,7 +56,7 @@ class PointConfidenceTests(unittest.TestCase):
                 stream.write(struct.pack("<dddd", 1.0, 0.0, 0.0, 0.0))
                 stream.write(struct.pack("<ddd", 1.0, 2.0, 3.0))
                 stream.write(struct.pack("<I", 4))
-                stream.write(b"frame_00000.jpg\\x00")
+                stream.write(b"frame_00000.jpg\x00")
                 stream.write(struct.pack("<Q", 0))
 
             records = CONF.parse_colmap_images_binary(path)
