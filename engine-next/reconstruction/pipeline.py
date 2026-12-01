@@ -1739,6 +1739,7 @@ class ReconstructionWorker:
                         'same_frames_poses_sparse_points': True,
                         'same_experiment_seed': True,
                         'experiment_seed': int(experiment_seed),
+                        'sampling_seed': int(os.environ.get('FUMOCA_SEED_SAMPLE_SEED', experiment_seed)),
                         'selected_output': 'uniform_baseline',
                     }
                     print(
@@ -1756,6 +1757,7 @@ class ReconstructionWorker:
                         'candidate_error': confidence_error[:1000],
                         'same_frames_poses_sparse_points': True,
                         'experiment_seed': int(experiment_seed),
+                        'sampling_seed': int(os.environ.get('FUMOCA_SEED_SAMPLE_SEED', experiment_seed)),
                         'selected_output': 'uniform_baseline',
                     }
                     print(
