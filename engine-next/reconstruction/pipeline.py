@@ -2650,40 +2650,18 @@ class ReconstructionWorker:
 
     def _parse_colmap(self, images_bin: Path) -> list:
         """Parse COLMAP images.bin into (name, view_matrix, image_id, centre) records."""
-        poses = []
-        with open(images_bin, 'rb') as f:
-            n = struct.unpack('<Q', f.read(8))[0]
-            for _ in range(n):
-                img_id = struct.unpack('<I', f.read(4))[0]
-                qw,qx,qy,qz = struct.unpack('<dddd', f.read(32))
-                tx,ty,tz    = struct.unpack('<ddd',  f.read(24))
-                _cam_id     = struct.unpack('<I', f.read(4))[0]
-                _name = b''
-                while True:
-                    c = f.read(1)
-                    if c == b'\x00': break
-                    _name += c
-                _n2d = struct.unpack('<Q', f.read(8))[0]
-                f.read(_n2d * 24)  # skip 2D points
+        from ai_partner.point_confidence import parse_colmap_images_binary
 
-                # Quaternion → rotation matrix
-                R = np.array([
-                    [1-2*(qy*qy+qz*qz), 2*(qx*qy-qw*qz),   2*(qx*qz+qw*qy)],
-                    [2*(qx*qy+qw*qz),   1-2*(qx*qx+qz*qz), 2*(qy*qz-qw*qx)],
-                    [2*(qx*qz-qw*qy),   2*(qy*qz+qw*qx),   1-2*(qx*qx+qy*qy)],
-                ])
-                vm = np.eye(4)
-                translation = np.array([tx, ty, tz], dtype=np.float64)
-                camera_center = -R.T @ translation
-                vm[:3,:3] = R
-                vm[:3,3]  = translation
-                poses.append((
-                    os.fsdecode(_name),
-                    torch.tensor(vm, dtype=torch.float32),
-                    img_id,
-                    camera_center,
-                ))
-        return poses
+        return [
+            (
+                name,
+                torch.tensor(view_matrix, dtype=torch.float32),
+                image_id,
+                camera_center,
+            )
+            for name, image_id, view_matrix, camera_center
+            in parse_colmap_images_binary(images_bin)
+        ]
 
     def _parse_colmap_points3d(
         self, points3d_bin: Path, camera_centers: dict | None = None
