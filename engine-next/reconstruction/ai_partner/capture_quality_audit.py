@@ -90,7 +90,15 @@ def parse_cameras(path: Path) -> dict[int, dict[str, Any]]:
 
 
 def parse_images(path: Path) -> list[dict[str, Any]]:
-    lines = _read_data_lines(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"COLMAP text model is missing: {path}")
+    # Unlike cameras.txt and points3D.txt, images.txt is a two-line record
+    # format. Its observation line may be intentionally empty, so preserve
+    # blank lines while removing only comments.
+    lines = [
+        line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    ]
     images: list[dict[str, Any]] = []
     index = 0
     while index < len(lines):
@@ -106,15 +114,16 @@ def parse_images(path: Path) -> list[dict[str, Any]]:
             raise ValueError(f"Invalid pose for COLMAP image {image_id}")
         # The following line contains x, y, POINT3D_ID triples. Empty is valid.
         index += 1
+        if index >= len(lines):
+            raise ValueError(f"Missing 2D observation line for image {image_id}")
         observations = []
-        if index < len(lines):
-            values = lines[index].split()
-            if len(values) % 3:
-                raise ValueError(f"Malformed 2D observations for image {image_id}")
-            for offset in range(0, len(values), 3):
-                point_id = int(values[offset + 2])
-                if point_id >= 0:
-                    observations.append(point_id)
+        values = lines[index].split()
+        if len(values) % 3:
+            raise ValueError(f"Malformed 2D observations for image {image_id}")
+        for offset in range(0, len(values), 3):
+            point_id = int(values[offset + 2])
+            if point_id >= 0:
+                observations.append(point_id)
         images.append({
             "image_id": image_id, "name": name, "camera_id": camera_id,
             "qvec": qvec, "tvec": tvec, "registered_points": observations,
