@@ -942,12 +942,11 @@ class GaussianSplatTrainer:
     def __init__(self, n: int = 50_000, init_points: np.ndarray | None = None,
                  device: str | None = None):
         """
-        init_points: optional (M, 3) array of real 3D points (COLMAP's sparse
-        SfM point cloud) to seed self.means from, instead of pure random
-        noise. This is the "geometry-derived Gaussians" step — Gaussians
-        start at positions the reconstructed camera geometry actually
-        observed, instead of a random cloud that has to be optimized into
-        the right shape purely from photometric gradient.
+        init_points: optional (M, 3) or (M, 4) array. The first three
+        columns are COLMAP XYZ. A fourth optional column carries a positive
+        confidence sampling weight derived from track support and COLMAP
+        reprojection error. Weighted sampling changes initialization
+        probability only: it never deletes low-confidence points.
 
         Falls back to the old random-init behavior when init_points is None
         or too sparse to be a meaningful seed (COLMAP can produce very few
@@ -973,11 +972,26 @@ class GaussianSplatTrainer:
         self.device = device if device is not None else DEVICE
         MIN_SEED_POINTS = 200
         if init_points is not None and len(init_points) >= MIN_SEED_POINTS:
-            pts = torch.tensor(init_points, dtype=torch.float32, device=self.device)
-            # Sample n means from the point cloud (with replacement if the
-            # cloud is smaller than n, which is the common case — COLMAP's
-            # sparse cloud is typically far fewer points than n_gaussians).
-            idx = torch.randint(0, len(pts), (n,), device=self.device)
+            init_array = np.asarray(init_points, dtype=np.float32)
+            if init_array.ndim != 2 or init_array.shape[1] < 3:
+                raise ValueError("init_points must have shape (M,3) or (M,4)")
+            pts = torch.tensor(init_array[:, :3], dtype=torch.float32, device=self.device)
+            if init_array.shape[1] >= 4:
+                seed_weights = torch.tensor(
+                    np.maximum(init_array[:, 3], 0.08),
+                    dtype=torch.float32, device=self.device
+                )
+                if not torch.isfinite(seed_weights).all() or (seed_weights <= 0).any():
+                    raise ValueError("COLMAP seed confidence weights must be finite and positive")
+                idx = torch.multinomial(seed_weights, n, replacement=True)
+                print(
+                    f'[NIF] Confidence-weighted COLMAP sampling enabled '
+                    f'(mean weight={float(seed_weights.mean()):.3f})'
+                )
+            else:
+                idx = torch.randint(0, len(pts), (n,), device=self.device)
+            # With-replacement sampling is retained to support fewer sparse
+            # points than Gaussians; confidence only changes selection odds.
             seeded = pts[idx]
             # Small jitter so Gaussians starting at the exact same COLMAP
             # point (common under with-replacement sampling) aren't fighting
@@ -2572,17 +2586,42 @@ class ReconstructionWorker:
             track_length * (uint32 image_id, uint32 point2D_idx)
         """
         points = []
+        track_lengths = []
+        reprojection_errors = []
         with open(points3d_bin, 'rb') as f:
             n = struct.unpack('<Q', f.read(8))[0]
             for _ in range(n):
-                f.read(8)  # point3D_id — unused, order is all we need
+                f.read(8)  # point3D_id — order is sufficient for initialization
                 x, y, z = struct.unpack('<ddd', f.read(24))
-                f.read(3)  # rgb — not needed for geometry seeding
-                f.read(8)  # reprojection error
+                f.read(3)  # RGB — appearance is initialized separately
+                reprojection_error = struct.unpack('<d', f.read(8))[0]
                 track_length = struct.unpack('<Q', f.read(8))[0]
-                f.read(track_length * 8)  # skip (image_id, point2D_idx) pairs
+                f.read(track_length * 8)  # (image_id, point2D_idx) pairs
+                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)
+                        and math.isfinite(reprojection_error) and reprojection_error >= 0):
+                    continue
                 points.append((x, y, z))
-        return np.array(points, dtype=np.float32)
+                track_lengths.append(track_length)
+                reprojection_errors.append(reprojection_error)
+
+        if not points:
+            return np.empty((0, 4), dtype=np.float32)
+
+        # Confidence affects sampling probability only. No sparse point is
+        # discarded because it has a short track or high reprojection error.
+        from ai_partner.point_confidence import point_confidence_weights
+        weights = point_confidence_weights(track_lengths, reprojection_errors)
+        packed = np.column_stack([
+            np.asarray(points, dtype=np.float32),
+            weights,
+        ]).astype(np.float32)
+        print(
+            f'[NIF] Sparse seed confidence: {len(packed):,} points retained; '
+            f'mean={float(weights.mean()):.3f}, '
+            f'p10={float(np.percentile(weights, 10)):.3f}, '
+            f'p90={float(np.percentile(weights, 90)):.3f}'
+        )
+        return packed
 
     # ── Training ───────────────────────────────────────────────────────────────
     def _train_gaussians(self, frames: list, poses: list,
