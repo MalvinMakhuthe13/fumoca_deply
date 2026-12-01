@@ -77,3 +77,24 @@ the sparse point count is below the trainer's 200-point seeding minimum.
 
 
 The comparison resets NumPy and PyTorch RNG state before each training pass. This aligns initialization and stochastic choices as closely as practical, but GPU rasterization/training kernels may still have nondeterministic behavior; the seed is not a promise of bit-identical output across hardware or software versions.
+
+
+## CPU-only sparse-model audit
+
+Before starting any Gaussian training, inspect a COLMAP binary sparse model
+using the standalone audit command. It requires Python and NumPy only; it does
+not import PyTorch, gsplat, CUDA, or the training pipeline.
+
+From `engine-next/reconstruction`:
+
+```bash
+python -m ai_partner.audit_colmap_sparse /path/to/sparse/0 --json sparse-audit.json
+```
+
+The report includes registered camera count, camera-centre bounds, sparse XYZ
+bounds and robust percentiles, confidence-weight distribution, and a diagnostic
+robust radial-outlier count. Outliers are reported, never deleted. The report
+explicitly records that no GPU was used and no training was performed.
+
+Use this first to catch broken or wildly distributed sparse geometry cheaply.
+It does not prove that the dense reconstruction or final splat is correct.
