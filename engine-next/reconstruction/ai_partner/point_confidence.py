@@ -137,3 +137,66 @@ def parse_colmap_points3d_binary(points3d_path, camera_centers=None) -> np.ndarr
     return np.column_stack([
         np.asarray(points, dtype=np.float32), weights
     ]).astype(np.float32)
+
+
+
+def parse_colmap_images_binary(images_path):
+    """Parse COLMAP images.bin into (name, image_id, view_matrix, centre) records."""
+    import struct
+
+    records = []
+    with open(images_path, "rb") as stream:
+        header = stream.read(8)
+        if len(header) != 8:
+            raise ValueError("Invalid COLMAP images.bin header")
+        image_count = struct.unpack("<Q", header)[0]
+        for _ in range(image_count):
+            image_id_bytes = stream.read(4)
+            quaternion_bytes = stream.read(32)
+            translation_bytes = stream.read(24)
+            camera_id_bytes = stream.read(4)
+            if any(len(part) != expected for part, expected in (
+                (image_id_bytes, 4), (quaternion_bytes, 32),
+                (translation_bytes, 24), (camera_id_bytes, 4)
+            )):
+                raise ValueError("Truncated COLMAP image record")
+            image_id = struct.unpack("<I", image_id_bytes)[0]
+            qw, qx, qy, qz = struct.unpack("<dddd", quaternion_bytes)
+            tx, ty, tz = struct.unpack("<ddd", translation_bytes)
+            # Camera ID is part of the binary record; the camera model itself
+            # is parsed elsewhere, but consume and validate the field here.
+            struct.unpack("<I", camera_id_bytes)
+
+            name_bytes = bytearray()
+            while True:
+                char = stream.read(1)
+                if not char:
+                    raise ValueError("Truncated COLMAP image name")
+                if char == b"\\x00":
+                    break
+                name_bytes.extend(char)
+            point_count_bytes = stream.read(8)
+            if len(point_count_bytes) != 8:
+                raise ValueError("Truncated COLMAP image 2D-point count")
+            point_count = struct.unpack("<Q", point_count_bytes)[0]
+            point_bytes = stream.read(point_count * 24)
+            if len(point_bytes) != point_count * 24:
+                raise ValueError("Truncated COLMAP image 2D-point observations")
+
+            rotation = np.array([
+                [1 - 2 * (qy*qy + qz*qz), 2 * (qx*qy - qw*qz), 2 * (qx*qz + qw*qy)],
+                [2 * (qx*qy + qw*qz), 1 - 2 * (qx*qx + qz*qz), 2 * (qy*qz - qw*qx)],
+                [2 * (qx*qz - qw*qy), 2 * (qy*qz + qw*qx), 1 - 2 * (qx*qx + qy*qy)],
+            ], dtype=np.float64)
+            translation = np.array([tx, ty, tz], dtype=np.float64)
+            view_matrix = np.eye(4, dtype=np.float64)
+            view_matrix[:3, :3] = rotation
+            view_matrix[:3, 3] = translation
+            camera_center = -rotation.T @ translation
+            records.append((
+                name_bytes.decode("utf-8", errors="surrogateescape"),
+                image_id,
+                view_matrix,
+                camera_center,
+            ))
+    return records
