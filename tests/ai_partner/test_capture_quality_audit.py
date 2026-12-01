@@ -1,0 +1,79 @@
+"""Regression tests for the read-only FUMOCA capture-quality audit."""
+from __future__ import annotations
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+MODULE_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "engine-next" / "reconstruction" / "ai_partner"
+    / "capture_quality_audit.py"
+)
+SPEC = importlib.util.spec_from_file_location("capture_quality_audit", MODULE_PATH)
+AUDIT = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(AUDIT)
+
+
+class ColmapTextParserTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, name: str, content: str) -> Path:
+        path = self.root / name
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_parse_images_preserves_empty_observation_line(self):
+        path = self.write(
+            "images.txt",
+            "# Image list\n"
+            "1 1 0 0 0 0 0 0 7 first image.jpg\n"
+            "\n"
+            "2 1 0 0 0 1 0 0 7 second.jpg\n"
+            "10 20 42\n",
+        )
+        rows = AUDIT.parse_images(path)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["name"], "first image.jpg")
+        self.assertEqual(rows[0]["registered_points"], [])
+        self.assertEqual(rows[1]["registered_points"], [42])
+
+    def test_parse_cameras_extracts_focal_length_for_pinhole_models(self):
+        path = self.write(
+            "cameras.txt",
+            "# Camera list\n"
+            "7 PINHOLE 1920 1080 1200 1180 960 540\n"
+            "8 SIMPLE_RADIAL 1280 720 900 640 360 0.01\n",
+        )
+        cameras = AUDIT.parse_cameras(path)
+        self.assertEqual(cameras[7]["focal_px"], 1190)
+        self.assertEqual(cameras[8]["focal_px"], 900)
+
+    def test_parse_points3d_reads_error_and_track(self):
+        path = self.write(
+            "points3D.txt",
+            "# 3D point list\n"
+            "42 1.0 2.0 3.0 255 128 0 0.75 1 4 2 9\n",
+        )
+        points = AUDIT.parse_points3d(path)
+        self.assertEqual(points[0]["point_id"], 42)
+        self.assertEqual(points[0]["error"], 0.75)
+        self.assertEqual(points[0]["track"], [(1, 4), (2, 9)])
+
+    def test_percentile_interpolates(self):
+        self.assertAlmostEqual(AUDIT._percentile([0.0, 10.0], 0.25), 2.5)
+
+    def test_missing_sparse_file_fails_clearly(self):
+        with self.assertRaises(FileNotFoundError):
+            AUDIT.parse_cameras(self.root / "missing.txt")
+
+
+if __name__ == "__main__":
+    unittest.main()
