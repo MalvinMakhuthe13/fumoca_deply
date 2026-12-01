@@ -347,6 +347,89 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
             for right in ids[i + 1:]:
                 pair_counts[(left, right)] += 1
 
+    # Independently recompute image-space residuals; do not trust a stored
+    # points3D error field if the export has zeroed it.
+    point_by_id = {row["point_id"]: row for row in points}
+    camera_centres = {
+        row["image_id"]: _camera_center(row["qvec"], row["tvec"])
+        for row in images
+    }
+    reprojection_errors: list[float] = []
+    per_image_errors: dict[str, list[float]] = defaultdict(list)
+    unsupported_projection_models = Counter()
+    behind_camera_observations = 0
+    for image in images:
+        camera = cameras[image["camera_id"]]
+        intrinsics = _parse_projection_intrinsics(camera)
+        if intrinsics is None:
+            unsupported_projection_models[camera["model"]] += len(image["observations"])
+            continue
+        fx, fy, cx, cy = intrinsics
+        rotation = _qvec_to_rotation(image["qvec"])
+        tx, ty, tz = image["tvec"]
+        for observed_x, observed_y, point_id in image["observations"]:
+            point = point_by_id.get(point_id)
+            if point is None or not all(math.isfinite(v) for v in point["xyz"]):
+                continue
+            x, y, z = point["xyz"]
+            xc = rotation[0][0]*x + rotation[0][1]*y + rotation[0][2]*z + tx
+            yc = rotation[1][0]*x + rotation[1][1]*y + rotation[1][2]*z + ty
+            zc = rotation[2][0]*x + rotation[2][1]*y + rotation[2][2]*z + tz
+            if zc <= 1e-9:
+                behind_camera_observations += 1
+                continue
+            projected_x = fx * xc / zc + cx
+            projected_y = fy * yc / zc + cy
+            residual = math.hypot(observed_x - projected_x, observed_y - projected_y)
+            if math.isfinite(residual):
+                reprojection_errors.append(residual)
+                per_image_errors[image["name"]].append(residual)
+
+    per_image_reprojection = [
+        {
+            "image": name,
+            "observation_count": len(values),
+            "median_px": _median(values),
+            "p95_px": _percentile(values, 0.95),
+        }
+        for name, values in per_image_errors.items()
+    ]
+    per_image_reprojection.sort(
+        key=lambda row: (row["p95_px"] or 0.0, row["median_px"] or 0.0),
+        reverse=True,
+    )
+
+    # Maximum triangulation angle across cameras observing each 3D point.
+    # Small angles indicate weak depth conditioning; they are review candidates.
+    max_angles: list[float] = []
+    low_parallax_counts = {0.1: 0, 0.25: 0, 0.5: 0, 1.0: 0, 2.0: 0}
+    for point in points:
+        xyz = point["xyz"]
+        if not all(math.isfinite(v) for v in xyz):
+            continue
+        centres = [
+            camera_centres[image_id]
+            for image_id, _ in point["track"] if image_id in camera_centres
+        ]
+        max_angle = 0.0
+        for left in range(len(centres)):
+            a = [xyz[i] - centres[left][i] for i in range(3)]
+            na = math.sqrt(sum(v*v for v in a))
+            if na <= 1e-12:
+                continue
+            for right in range(left + 1, len(centres)):
+                b = [xyz[i] - centres[right][i] for i in range(3)]
+                nb = math.sqrt(sum(v*v for v in b))
+                if nb <= 1e-12:
+                    continue
+                cosine = max(-1.0, min(1.0, sum(a[i]*b[i] for i in range(3))/(na*nb)))
+                max_angle = max(max_angle, math.degrees(math.acos(cosine)))
+        if len(centres) >= 2:
+            max_angles.append(max_angle)
+            for threshold in low_parallax_counts:
+                if max_angle <= threshold:
+                    low_parallax_counts[threshold] += 1
+
     zero_errors = sum(abs(value) <= 1e-12 for value in errors)
     return {
         "camera_count": len(cameras),
