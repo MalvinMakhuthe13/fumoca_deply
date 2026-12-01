@@ -44,6 +44,7 @@ class ColmapTextParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["name"], "first image.jpg")
         self.assertEqual(rows[0]["registered_points"], [])
         self.assertEqual(rows[1]["registered_points"], [42])
+        self.assertEqual(rows[1]["observations"], [(10.0, 20.0, 42)])
 
     def test_parse_cameras_extracts_focal_length_for_pinhole_models(self):
         path = self.write(
@@ -66,6 +67,22 @@ class ColmapTextParserTests(unittest.TestCase):
         self.assertEqual(points[0]["point_id"], 42)
         self.assertEqual(points[0]["error"], 0.75)
         self.assertEqual(points[0]["track"], [(1, 4), (2, 9)])
+
+    def test_colmap_pose_and_projection_helpers(self):
+        identity = AUDIT._qvec_to_rotation([1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(identity, [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ])
+        self.assertEqual(
+            AUDIT._camera_center([1.0, 0.0, 0.0, 0.0], [1.0, 2.0, 3.0]),
+            [-1.0, -2.0, -3.0],
+        )
+        intrinsics = AUDIT._parse_projection_intrinsics({
+            "model": "PINHOLE", "params": [100.0, 110.0, 50.0, 40.0]
+        })
+        self.assertEqual(intrinsics, (100.0, 110.0, 50.0, 40.0))
 
     def test_percentile_interpolates(self):
         self.assertAlmostEqual(AUDIT._percentile([0.0, 10.0], 0.25), 2.5)
