@@ -1695,7 +1695,14 @@ class ReconstructionWorker:
                 # budget. _train_gaussians resets RNGs from the same seed on
                 # each call. The baseline remains the NIF output; confidence
                 # is stored separately for inspection, never auto-selected.
-                print('[NIF] Starting opt-in same-job seed A/B experiment')
+                # A/B mode must be reproducible even when the operator has
+                # not supplied a seed explicitly. This default applies only
+                # to the opt-in comparison path.
+                experiment_seed = os.environ.setdefault('FUMOCA_RECON_SEED', '1337')
+                print(
+                    f'[NIF] Starting opt-in same-job seed A/B experiment '
+                    f'(seed={experiment_seed})'
+                )
                 n, geo_bytes, eval_psnr = self._train_gaussians(
                     frames, poses, sparse_points, pose_source,
                     object_masks=object_masks, seed_mode_override='uniform'
@@ -1730,7 +1737,8 @@ class ReconstructionWorker:
                         'candidate_heldout_psnr_db': confidence_psnr,
                         'candidate_geo_r2_key': candidate_key,
                         'same_frames_poses_sparse_points': True,
-                        'same_experiment_seed': bool(os.environ.get('FUMOCA_RECON_SEED')),
+                        'same_experiment_seed': True,
+                        'experiment_seed': int(experiment_seed),
                         'selected_output': 'uniform_baseline',
                     }
                     print(
@@ -1746,6 +1754,8 @@ class ReconstructionWorker:
                         'baseline_heldout_psnr_db': eval_psnr,
                         'candidate_mode': 'confidence',
                         'candidate_error': confidence_error[:1000],
+                        'same_frames_poses_sparse_points': True,
+                        'experiment_seed': int(experiment_seed),
                         'selected_output': 'uniform_baseline',
                     }
                     print(
