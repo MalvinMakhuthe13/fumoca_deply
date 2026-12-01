@@ -51,3 +51,26 @@ Both modes write the selected mode to reconstruction metadata as
 `gaussian_seed_mode`. Run the same capture twice with the same seed, frame
 sequence, GPU, software versions, Gaussian count, and iteration budget. Only
 change the seed mode. Compare the resulting artifacts and held-out metrics.
+
+
+## Same-job A/B mode
+
+For a controlled comparison, set `FUMOCA_SEED_AB_COMPARE=1` on a COLMAP
+reconstruction job. The worker then:
+
+1. Trains the uniform baseline.
+2. Resets the same RNG seed (defaults to 1337 if
+   `FUMOCA_RECON_SEED` is unset).
+3. Trains the confidence-weighted candidate using the exact same in-memory
+   frames, poses, sparse points, masks, Gaussian count and iteration budget.
+4. Stores the confidence candidate's packed geometry separately in R2 at
+   `experiments/{user_id}/{job_id}/confidence-seed-candidate.geo`.
+5. Records both held-out PSNR values, Gaussian counts, candidate key, and seed
+   in the reconstruction job metadata.
+
+The normal NIF continues to contain the uniform baseline. The worker does not
+automatically choose the higher-PSNR candidate: PSNR alone is not a sufficient
+measure of surface completeness, fine detail, or shape correctness. This mode
+roughly doubles Gaussian-training work and should be enabled only for a
+deliberate experiment. It does not run when COLMAP geometry is unavailable or
+the sparse point count is below the trainer's 200-point seeding minimum.
