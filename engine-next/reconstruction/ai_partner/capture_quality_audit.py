@@ -466,6 +466,29 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
             "seen_in_3_or_more_images": sum(value >= 3 for value in tracks),
             "seen_in_1_image": sum(value == 1 for value in tracks),
         },
+        "computed_reprojection_error_px": {
+            "observation_count": len(reprojection_errors),
+            "median": _median(reprojection_errors),
+            "p90": _percentile(reprojection_errors, 0.90),
+            "p95": _percentile(reprojection_errors, 0.95),
+            "p99": _percentile(reprojection_errors, 0.99),
+            "max": max(reprojection_errors) if reprojection_errors else None,
+            "above_1px_count": sum(value > 1.0 for value in reprojection_errors),
+            "above_2px_count": sum(value > 2.0 for value in reprojection_errors),
+            "behind_camera_observation_count": behind_camera_observations,
+            "unsupported_camera_models": dict(unsupported_projection_models),
+            "worst_images_by_p95": per_image_reprojection[:20],
+            "note": "Recomputed from PINHOLE/SIMPLE_PINHOLE intrinsics, COLMAP poses and 2D observations; unsupported camera models are excluded.",
+        },
+        "triangulation_angle_degrees": {
+            "point_count_with_two_or_more_views": len(max_angles),
+            "median_max_angle": _median(max_angles),
+            "p10_max_angle": _percentile(max_angles, 0.10),
+            "points_at_or_below_threshold_degrees": {
+                str(threshold): count for threshold, count in low_parallax_counts.items()
+            },
+            "note": "Maximum viewing-ray angle across a point's observing cameras; low angles indicate weak depth conditioning, not automatic invalidity.",
+        },
         "reprojection_error_px": {
             "min": min(errors) if errors else None,
             "median": _median(errors),
@@ -474,8 +497,7 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
             "zero_count": zero_errors,
             "zero_fraction": zero_errors / len(errors) if errors else None,
             "warning": (
-                "All exported errors are zero; verify COLMAP export/parser semantics "
-                "before treating this field as a quality metric."
+                "All stored points3D error values are zero; use the independently recomputed pixel residuals above instead."
                 if errors and zero_errors == len(errors) else None
             ),
         },
