@@ -296,9 +296,11 @@ def _sparse_metrics(cameras_path: Path, images_path: Path,
         # Robust radial outlier screen around coordinate-wise medians.
         med = [statistics.median(p[i] for p in xyz) for i in range(3)]
         radii = [math.sqrt(sum((p[i] - med[i]) ** 2 for i in range(3))) for p in xyz]
-        radius_med = statistics.median(radii)
-        mad = statistics.median(abs(value - radius_med) for value in radii)
-        threshold = radius_med + 8.0 * max(1.4826 * mad, 1e-9)
+        radius_q1 = _percentile(radii, 0.25) or 0.0
+        radius_q3 = _percentile(radii, 0.75) or 0.0
+        # Tukey outer fence is less prone than a zero-MAD threshold to
+        # flagging ordinary points in highly quantized/clustered captures.
+        threshold = radius_q3 + 3.0 * max(radius_q3 - radius_q1, 1e-9)
         coordinate_outliers = [
             row["point_id"] for row in points
             if all(math.isfinite(v) for v in row["xyz"]) and
