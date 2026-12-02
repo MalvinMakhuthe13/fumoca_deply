@@ -54,3 +54,16 @@ assert.equal(await AutoFix.run(window._fumocaCurrentRecord), true);
 assert.deepEqual(controls.target.toArray(), [2, 3, 4], 'real bounds are used');
 
 console.log('auto-fix: stand-in bounds never aim the camera or get saved; real bounds still frame');
+
+// The published Spark viewer aims at the subject, not at a box inflated by stray splats.
+const { subjectFrame } = await import('../js/modules/subject-frame.js');
+const pts = [];
+for (let i = 0; i < 5000; i++) pts.push(-1 + Math.random() * 0.4, 1.5 + Math.random() * 0.3, 4 + Math.random() * 0.5);   // the shoe
+for (let i = 0; i < 40; i++) pts.push(200 + i, -150, 90);                                                                // stray far splats
+const f = subjectFrame(new Float32Array(pts));
+assert.ok(f.robust, 'stray splats detected');
+assert.ok(Math.abs(f.center[0] + 0.8) < 0.1 && Math.abs(f.center[1] - 1.65) < 0.1 && Math.abs(f.center[2] - 4.25) < 0.1, 'centred on the shoe');
+assert.ok(f.radius < 1, 'radius of the shoe, not of the strays');
+const clean = subjectFrame(new Float32Array(pts.slice(0, 15000)));
+assert.equal(clean.robust, false, 'a clean scan keeps its full box');
+console.log('subject-frame: aims at the subject, ignores stray far-away splats');

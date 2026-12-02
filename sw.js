@@ -11,7 +11,7 @@
  * and potentially failing because of service-worker routing.
  */
 
-const CACHE_NAME = 'fumoca-v131';
+const CACHE_NAME = 'fumoca-v132';
 
 const PLAYER_ASSETS = [
   '/sdk/fumoc-player.js',

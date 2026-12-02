@@ -9,6 +9,7 @@ import { triggerRevealForViewer } from './reveal-hook.js';
 import FumocDecoder from './fumoc-decoder.js';
 import { decodeNif, geometryToSplatRows } from './nif-format.js?v=20261024-realscale';
 import { readNifInteractiveManifest } from './nif-interactive-loader.js';
+import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
 import './adaptive-presentation.js';
 import './poster-composer.js';
@@ -2136,8 +2137,13 @@ async function mountPublishedSparkPly(url) {
   window.addEventListener('fumoca:posterChange', _posterSubjectChangeHandler);
   syncPosterSubjects();
 
-  _plyCamera.position.set(center.x, center.y + radius * 0.35, center.z + radius * 2.3);
-  _plyCamera.lookAt(center);
+  // Aim at the subject itself: stray far-away splats would otherwise push the
+  // camera so far back that the object is a speck.
+  const subject = subjectFrame(position.array);
+  const aim = subject ? new THREE.Vector3(...subject.center) : center;
+  const aimRadius = subject ? subject.radius : radius;
+  _plyCamera.position.set(aim.x, aim.y + aimRadius * 0.35, aim.z + aimRadius * 2.3);
+  _plyCamera.lookAt(aim);
   _plyControls = new TrackballControls(_plyCamera, _plyRenderer.domElement);
   _plyControls.rotateSpeed = 3.15; _plyControls.zoomSpeed = 1.5; _plyControls.panSpeed = 0;
   _plyControls.noPan = true; _plyControls.noRoll = false; _plyControls.staticMoving = false;
@@ -2149,8 +2155,8 @@ async function mountPublishedSparkPly(url) {
   _plyCamera.near = 0.000001;
   _plyCamera.far = 1e9;
   _plyCamera.updateProjectionMatrix();
-  _plyControls.target.copy(center); _plyControls.update();
-  window.FumocaPresentation?.fitSphere?.(center, radius, { padding: 1.18 });
+  _plyControls.target.copy(aim); _plyControls.update();
+  window.FumocaPresentation?.fitSphere?.(aim, aimRadius, { padding: 1.18 });
   // Framed from the scan's own positions: AutoFix must not refit it (it has
   // no positions for this path and would aim the camera at the origin).
   window._fumocaCameraFitted = true;
