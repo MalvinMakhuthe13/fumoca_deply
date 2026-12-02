@@ -17,6 +17,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Check recovered Studio geometry modules
+        run: |
+          node --input-type=module --check < js/modules/auto-level.js
+          node --input-type=module --check < js/modules/gaussian-ply-edit.js
+          node --input-type=module --check < js/modules/support-plane.js
+      - name: Test recovered Auto Level plane estimation
+        run: node --test tests/auto-level.test.mjs
+      - name: Test recovered support-plane fit and non-destructive trim preview
+        run: node --test tests/support-plane.test.mjs
+      - name: Test high-fidelity Gaussian PLY editing and attribute preservation
+        run: node --test tests/gaussian-ply-edit.test.mjs
       - name: Install animation runtime dependencies
         run: npm install --no-save --no-package-lock three@0.180.0 @dimforge/rapier3d-compat@0.21.0
       - name: Check 4D Gaussian sequence module syntax
