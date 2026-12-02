@@ -8,12 +8,13 @@ import { supabase } from '../supabaseClient.js';
 import { triggerRevealForViewer } from './reveal-hook.js';
 import FumocDecoder from './fumoc-decoder.js';
 import { decodeNif, geometryToSplatRows } from './nif-format.js?v=20261024-realscale';
+import { inspectGaussianPly } from './gaussian-ply.js';
 import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
 import './adaptive-presentation.js';
 import './poster-composer.js';
-import './poster-viewport.js?v=20261127-remount01';
+import './poster-viewport.js?v=20261202-layering01';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { advancePosterMotionPhase, applyPosterLiveTransform, applyPosterMotionRotation, posterMotionSpeed } from './poster-live-transform.js';
 let _fumocaPosterStateCache = null;
@@ -2004,6 +2005,15 @@ async function mountPublishedSparkPly(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error('Published Gaussian source returned HTTP ' + response.status);
   const bytes = new Uint8Array(await response.arrayBuffer());
+  // Publishes before 27 Nov 2026 could store raw .splat rows under a
+  // view_*.ply key. Spark only reports "Invalid PLY file"; name the real
+  // problem and let the caller fall back to the canonical NIF.
+  const companionCheck = inspectGaussianPly(bytes);
+  if (!companionCheck.ok) {
+    const error = new Error('Published Gaussian companion is not a valid Gaussian PLY: ' + companionCheck.reason);
+    error.companionKind = companionCheck.kind;
+    throw error;
+  }
   _fumocaPosterStateCache = window.FumocaPoster?.getState?.() || null;
   const { SplatMesh, SparkRenderer } = await import('@sparkjsdev/spark');
   _plyScene = new THREE.Scene();
@@ -2768,7 +2778,9 @@ async function boot() {
         return;
       }
     } catch (err) {
-      console.error('[FUMOCA Viewer] Spark companion failed; falling back to NIF renderer:', err);
+      // A known-bad legacy companion is expected; the NIF holds the same data.
+      if (err?.companionKind) console.warn('[FUMOCA Viewer] ' + err.message + ' Rendering the canonical NIF instead.');
+      else console.error('[FUMOCA Viewer] Spark companion failed; falling back to NIF renderer:', err);
       destroyPlyViewer();
     }
   }
