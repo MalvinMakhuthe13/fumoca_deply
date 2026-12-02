@@ -8,6 +8,14 @@
  * Production and all non-preview hosts continue to require a signed-in user
  * whose email is in FUMOCA_FOUNDER_EMAILS.
  */
+/**
+ * OFF by owner decision (3 Dec 2026): no founder restrictions anywhere until
+ * the owner explicitly asks for them. While false, Studio, the founder page and
+ * Publish are open to every visitor and the gate never contacts the worker.
+ * Turning this on again is a deliberate owner decision, not a cleanup.
+ */
+export const FOUNDER_GATE_ENABLED = false;
+
 const FumocaFounderGate = (() => {
   function isPreviewTestingHost() {
     const hostname = window.location?.hostname?.toLowerCase() || '';
@@ -35,6 +43,7 @@ const FumocaFounderGate = (() => {
   }
 
   async function isFounder() {
+    if (!FOUNDER_GATE_ENABLED) return { ok: true, reason: 'gate_disabled', email: null };
     // Preview-only bypass must happen before Supabase user lookup so anonymous
     // testers can use Studio. This does not change worker-side publish checks.
     if (isPreviewTestingHost()) {
@@ -63,8 +72,8 @@ const FumocaFounderGate = (() => {
     return result;
   }
 
-  return { isFounder, requireFounder, allowlist };
+  return { isFounder, requireFounder, allowlist, enabled: () => FOUNDER_GATE_ENABLED };
 })();
 
-window.FumocaFounderGate = FumocaFounderGate;
+if (typeof window !== 'undefined') window.FumocaFounderGate = FumocaFounderGate;
 export default FumocaFounderGate;

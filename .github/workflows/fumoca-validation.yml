@@ -200,6 +200,8 @@ jobs:
         run: node --experimental-default-type=module tests/publish-spark-companion.test.mjs
       - name: Test Gaussian companion validity, opacity preservation and poster layering
         run: node --experimental-default-type=module tests/gaussian-companion.test.mjs
+      - name: Founder restrictions stay off until the owner enables them
+        run: node --experimental-default-type=module tests/founder-gate-off.test.mjs
       - name: Test 4D legacy keyframes keep the camera off its target
         run: node --experimental-default-type=module tests/4d-legacy-anchor.test.mjs
       - name: Test PLY conversion fidelity disclosure
