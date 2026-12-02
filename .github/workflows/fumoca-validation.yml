@@ -238,6 +238,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test manual Gaussian Lab end-to-end in Chromium
         run: node --experimental-default-type=module tests/browser/manual-gaussian-lab.browser.mjs
+      - name: Built site in a real browser - viewer starts, every script served as a script
+        run: node tests/browser/built-site-viewer.browser.mjs
       - name: Test free 3D poster trackball interactions in Chromium
         run: node tests/browser/poster-trackball.browser.mjs
       - name: Test poster asset interactions in Chromium
