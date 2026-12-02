@@ -374,3 +374,8 @@ setTimeout(_boot, 2000);
 export default {
   isolate: window._fumocaIsolateMainSubject,
 };
+
+// Device Preview / Experience Simulator — isolated published-viewer frame.
+import('./device-preview.js').then((m) => m.mountDevicePreviewFab?.()).catch((error) => {
+  console.warn('[StudioBridge] Device Preview failed to mount', error);
+});

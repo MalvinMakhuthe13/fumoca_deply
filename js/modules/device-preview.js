@@ -719,11 +719,10 @@ export function mountDevicePreviewFab() {
   return getDevicePreview();
 }
 
-const isStudio =
-  /\/edit(?:\.html)?\/?$/i.test(location.pathname) ||
-  document.body?.dataset?.fumocaStudio === '1' ||
-  /\/edit(?:\.html)?/i.test(location.pathname);
-if (typeof window !== 'undefined' && isStudio) {
+const isStudio = typeof window !== 'undefined' && typeof document !== 'undefined' && (
+  /\/edit(?:\.html)?/i.test(location.pathname) ||
+  document.body?.dataset?.fumocaStudio === '1');
+if (isStudio) {
   const boot = () => { try { mountDevicePreviewFab(); } catch (e) { console.warn('[DevicePreview]', e); } };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot, { once: true });
