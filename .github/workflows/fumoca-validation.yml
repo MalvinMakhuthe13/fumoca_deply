@@ -121,7 +121,8 @@ jobs:
           grep -q "from('nif_files')" js/modules/splat-edit-engine.js
           ! grep -nE "from\\('(splats)'\\)" js/modules/hotspot-persist.js js/modules/motion-states.js
           grep -q "from('nif_files')" js/modules/hotspot-persist.js
-          grep -q "from('nif_files')" js/modules/motion-states.js
+          grep -q "from('nif_files')" js/modules/motion-state-persistence.js
+          grep -q "persistMotionStates(_record, states, sb)" js/modules/motion-states.js
           grep -q "fumoca:motionStateSaveFailed" js/modules/motion-states.js
           ! grep -nE "from\\('(processing_jobs)'\\)" js/modules/notifications.js
           grep -q "from('reconstruction_jobs')" js/modules/notifications.js
