@@ -67,17 +67,19 @@ const KNOWN_MISSING = new Set(['/icons/icon-192.png', '/icons/icon-512.png']);
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
 const srv = http.createServer(async (req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
-  if (SCANS[url]) { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end(SCANS[url]); return; }
+  // Content-Length as Cloudflare and R2 send it (progressive loading needs it)
+  if (SCANS[url]) { res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': SCANS[url].length }); res.end(SCANS[url]); return; }
   const path = normalize(join(SITE, extname(url) ? url : `${url.replace(/\/$/, '') || '/index'}.html`));
   if (!path.startsWith(SITE)) { res.writeHead(403); res.end(); return; }
   try {
     const body = await readFile(path);
-    res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream' }); res.end(body);
+    res.writeHead(200, { 'content-type': TYPES[extname(path)] || 'application/octet-stream', 'content-length': body.length }); res.end(body);
   } catch {
     // Cloudflare Pages: an unknown path gets the HTML page with 200.
     // A missing file that is not a page (script, style, data, image) is a broken site.
     if (extname(url) && !/\.html?$/.test(url)) missingFiles.push(url);
-    res.writeHead(200, { 'content-type': 'text/html' }); res.end(await readFile(join(SITE, 'index.html')));
+    const page = await readFile(join(SITE, 'index.html'));
+    res.writeHead(200, { 'content-type': 'text/html', 'content-length': page.length }); res.end(page);
   }
 });
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
