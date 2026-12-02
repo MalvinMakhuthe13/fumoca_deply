@@ -3,6 +3,43 @@
  * Full camera pose capture + real playback interpolation + clean loop.
  * Backward compatible with legacy viewport_anchor-only keyframes.
  */
+/**
+ * Pure pose helpers (no DOM; unit-tested in Node).
+ *
+ * Legacy keyframes (before pose capture, e.g. cap.edited (1), 22 Nov 2026)
+ * store only viewport_anchor.wx/wy/wz: the point the camera LOOKED AT. They
+ * never stored where the camera stood. Treating that point as the camera
+ * position parked the camera on its own target (distance 0), so the published
+ * scan opened as a blurry close-up from inside the splats.
+ */
+export function poseFromMotionState(state) {
+  if (!state) return null;
+  const va = state.viewport_anchor || {};
+  if (va.pose && va.pose.version >= 1 && va.pose.position) return va.pose;
+  if (va.wx != null || va.wy != null || va.wz != null) {
+    const pt = { x: Number(va.wx) || 0, y: Number(va.wy) || 0, z: Number(va.wz) || 0 };
+    // Target only: keep the viewer's own camera distance and direction.
+    return { version: 0, position: null, quaternion: null, target: pt, fov: null, zoom: null, legacy: true };
+  }
+  return null;
+}
+
+/**
+ * Where the camera should stand for a pose. Full poses use their stored
+ * position. Target-only poses keep the current camera offset from the
+ * current target, so the orbit distance and the visitor's angle survive.
+ */
+export function resolveCameraPosition(pose, cameraPosition, currentTarget) {
+  if (!pose) return null;
+  if (pose.position) return { x: pose.position.x, y: pose.position.y, z: pose.position.z };
+  if (!pose.target || !cameraPosition || !currentTarget) return null;
+  return {
+    x: pose.target.x + (cameraPosition.x - currentTarget.x),
+    y: pose.target.y + (cameraPosition.y - currentTarget.y),
+    z: pose.target.z + (cameraPosition.z - currentTarget.z),
+  };
+}
+
 const Fumoca4D = (() => {
   function safeMediaUrl(value) {
     try {
@@ -57,16 +94,7 @@ const Fumoca4D = (() => {
     };
   }
 
-  function getPoseFromState(state) {
-    if (!state) return null;
-    const va = state.viewport_anchor || {};
-    if (va.pose && va.pose.version >= 1 && va.pose.position) return va.pose;
-    if (va.wx != null || va.wy != null || va.wz != null) {
-      const pt = { x: Number(va.wx) || 0, y: Number(va.wy) || 0, z: Number(va.wz) || 0 };
-      return { version: 0, position: pt, quaternion: null, target: pt, fov: 60, zoom: 1, legacy: true };
-    }
-    return null;
-  }
+  const getPoseFromState = poseFromMotionState;
 
   function _lerpVec(a, b, t) {
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
@@ -181,7 +209,15 @@ const Fumoca4D = (() => {
     const cam = _getCamera();
     const ctrls = _getControls();
 
-    if (cam && pose1 && pose2 && pose1.position && pose2.position) {
+    if (cam && pose1 && pose2 && !(pose1.position && pose2.position) && pose1.target && pose2.target && ctrls?.target) {
+      // Target-only (legacy) keyframes: move what the camera looks at and
+      // carry the camera with it, never onto it.
+      const tgt = _lerpVec(pose1.target, pose2.target, t);
+      const pos = resolveCameraPosition({ target: tgt }, cam.position, ctrls.target);
+      if (pos) cam.position.set(pos.x, pos.y, pos.z);
+      ctrls.target.set(tgt.x, tgt.y, tgt.z);
+      ctrls.update();
+    } else if (cam && pose1 && pose2 && pose1.position && pose2.position) {
       const pos = _lerpVec(pose1.position, pose2.position, t);
       cam.position.set(pos.x, pos.y, pos.z);
       if (ctrls?.target && pose1.target && pose2.target) {
@@ -367,5 +403,5 @@ const Fumoca4D = (() => {
   };
 })();
 
-window.Fumoca4D = Fumoca4D;
+if (typeof window !== 'undefined') window.Fumoca4D = Fumoca4D;
 export default Fumoca4D;

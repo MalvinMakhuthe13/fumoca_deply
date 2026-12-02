@@ -99,12 +99,19 @@ const FumocaStudio = (() => {
       document.documentElement.style.setProperty('--focus-x', `${st.viewport_anchor.x || 50}%`);
       document.documentElement.style.setProperty('--focus-y', `${st.viewport_anchor.y || 42}%`);
     }
-    if (!cam || !pose || !pose.position || typeof THREE === 'undefined') return;
+    if (!cam || !pose || !(pose.position || (pose.target && ctrls?.target)) || typeof THREE === 'undefined') return;
     if (_flyToAnim) cancelAnimationFrame(_flyToAnim);
     const startPos = cam.position.clone();
     const startTarget = ctrls?.target?.clone?.() || startPos.clone();
     const startQuat = cam.quaternion.clone();
-    const endPos = new THREE.Vector3(pose.position.x, pose.position.y, pose.position.z);
+    // Legacy keyframes store only a look-at point: keep the current camera
+    // offset instead of flying the camera onto that point.
+    const endPosition = pose.position || {
+      x: pose.target.x + (startPos.x - startTarget.x),
+      y: pose.target.y + (startPos.y - startTarget.y),
+      z: pose.target.z + (startPos.z - startTarget.z),
+    };
+    const endPos = new THREE.Vector3(endPosition.x, endPosition.y, endPosition.z);
     const endTarget = new THREE.Vector3(pose.target.x, pose.target.y, pose.target.z);
     const endQuat = pose.quaternion ? new THREE.Quaternion(pose.quaternion.x, pose.quaternion.y, pose.quaternion.z, pose.quaternion.w) : null;
     const duration = 800, startTs = performance.now();
