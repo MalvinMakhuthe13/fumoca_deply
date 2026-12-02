@@ -12,7 +12,7 @@ import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
 import './adaptive-presentation.js';
 import './poster-composer.js';
-import './poster-viewport.js?v=20261127-remount01';
+import './poster-viewport.js?v=20261127-devices01';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { advancePosterMotionPhase, applyPosterLiveTransform, applyPosterMotionRotation, posterMotionSpeed } from './poster-live-transform.js';
 let _fumocaPosterStateCache = null;
@@ -772,6 +772,8 @@ function _validnifUrl(url) {
   return url;
 }
 function _isPlyUrl(url) {
+  // Studio's device preview hands over a blob: URL and says it is a PLY
+  if (String(url || '').startsWith('blob:') && params.get('fileType') === 'ply') return true;
   return String(url || '').split('?')[0].toLowerCase().endsWith('.ply');
 }
 function resolvenifUrl(record) {

@@ -468,6 +468,10 @@ async function loadHotspots(externalList = null) {
     list = Array.isArray(meta.hotspots) ? meta.hotspots
          : (Array.isArray(meta.interactions?.hotspots) ? meta.interactions.hotspots : null);
   }
+  // Studio's device preview: show the hotspots being edited right now
+  if (!list && new URLSearchParams(location.search).get('studioPreview')) {
+    try { const h = window.parent !== window ? window.parent.__FUMOCA_STUDIO_PREVIEW_HOTSPOTS__ : null; if (Array.isArray(h)) list = h; } catch (_) {}
+  }
   if (!list && Array.isArray(window._fumocaHotspots) && window._fumocaHotspots.length) {
     list = window._fumocaHotspots;
   }

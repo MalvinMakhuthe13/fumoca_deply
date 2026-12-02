@@ -486,7 +486,11 @@ export function mountPosterViewport() {
     }
     const activeCamera = getCamera();
     if (activeCamera) {
-      activeCamera.aspect = layout.aspectRatio;
+      // The published page draws on the real canvas: its shape must be the
+      // camera's, or the subject stretches on screens unlike the poster
+      // (a portrait newspaper on a laptop). Studio's canvas IS the poster.
+      const cw = rendererCanvas?.clientWidth || 0, ch = rendererCanvas?.clientHeight || 0;
+      activeCamera.aspect = !isStudioEditor && cw > 2 && ch > 2 ? cw / ch : layout.aspectRatio;
       const framingZoom = Math.max(0.5, Math.min(2.5, Number(state.composition?.framing?.zoom) || 1));
       const baseZoom = cameraBaseZoom.get(activeCamera);
       activeCamera.zoom = (Number.isFinite(baseZoom) ? baseZoom : 1) * framingZoom;

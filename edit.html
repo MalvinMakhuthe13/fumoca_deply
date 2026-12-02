@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261127-free01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261127-devices01"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -4677,6 +4677,8 @@ for (const [name, fn] of Object.entries({ setStatus, showToast, pushHistory, fmt
 
 window.FumocaStudioHooks = {
   pushHistory: (label) => pushHistory(label),
+  /** The scan as it is now (edits included) for the device preview. */
+  previewPly: () => { if (!S.alive?.length) return null; const idx = []; for (let i = 0; i < S.alive.length; i++) if (S.alive[i]) idx.push(i); return _encodeGaussianPly(idx); },
   setMode: (mode) => { try { setMode(mode); } catch (_) {} },
   /**
    * Turn Photoreal (Spark) on if it is off — lighting, parts and the rig work
@@ -8408,7 +8410,7 @@ if (!window._fumocaBooted) {
   // Lighting, shadow and viewer settings.
   const lookRoot = document.getElementById('tab-look');
   if (lookRoot) {
-    import('./js/modules/look-panel.js?v=20261127-depth01')
+    import('./js/modules/look-panel.js?v=20261127-devices01')
       .then((m) => m.mountLookPanel(lookRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] look panel', e));
   }

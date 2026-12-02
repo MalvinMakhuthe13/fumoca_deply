@@ -1,7 +1,10 @@
 /**
  * FUMOCA Device Preview / Experience Simulator
  *
- * Two modes:
+ * Modes:
+ *  0) Visitor view — the real public viewer page in an iframe, fed Studio's
+ *     unsaved work (scan with edits, poster, text, steps, hotspots, parts,
+ *     laces, zoom limits and locks). Exactly what a visitor gets, before saving.
  *  1) Published — iframe of the public viewer (saved NIF / share URL)
  *  2) Studio live — letterbox the live Studio viewport to a device aspect and
  *     apply Look-tab view settings (zoom limits, locks, spin) so you can test
@@ -232,6 +235,7 @@ class DevicePreviewController {
         <span class="dp-title">Device Preview</span>
         <select data-dp="mode" title="Preview source">
           <option value="auto">Auto</option>
+          <option value="visitor">Visitor view (unsaved)</option>
           <option value="local">Local PLY</option>
           <option value="studio">Live Studio</option>
           <option value="published">Published</option>
@@ -313,11 +317,15 @@ class DevicePreviewController {
     this.frame.style.width = fit.width + 'px';
     this.frame.style.height = fit.height + 'px';
     if (this.iframe) {
-      this.iframe.style.width = '100%';
-      this.iframe.style.height = '100%';
+      // The page inside must see the real device size (its text, layout and
+      // breakpoints depend on it), then it is scaled down to fit the screen.
+      Object.assign(this.iframe.style, {
+        width: size.width + 'px', height: size.height + 'px', right: 'auto', bottom: 'auto',
+        transform: `scale(${fit.width / size.width})`, transformOrigin: '0 0',
+      });
     }
     if (this.meta) {
-      this.meta.textContent = `${size.width} × ${size.height} · ${fit.scalePct}% · ${this.landscape ? 'landscape' : 'portrait'}${this.mode === 'studio' ? ' · live' : ''}`;
+      this.meta.textContent = `${size.width} × ${size.height} · ${fit.scalePct}% · ${this.landscape ? 'landscape' : 'portrait'}${this.mode === 'studio' ? ' · live' : this.mode === 'visitor' ? ' · visitor view' : ''}`;
     }
     if (this.mode === 'studio') this.resizeStudioRenderer(fit);
     return fit;
@@ -431,6 +439,41 @@ class DevicePreviewController {
     }
   }
 
+  /** The real visitor page, with Studio's unsaved work handed over (same origin). */
+  async enterVisitorFrame() {
+    this.exitStudioFrame();
+    this.exitLocalFrame();
+    if (this.empty) this.empty.style.display = 'none';
+    if (this.warn) this.warn.classList.remove('is-on');
+    this.mode = 'visitor';
+    this.layout();
+    // latest present data (poster, text, steps, parts, laces, look/view settings)
+    try { window.dispatchEvent(new CustomEvent('fumoca:beforePublish')); } catch (_) {}
+    window.__FUMOCA_STUDIO_PREVIEW__ = window.__FUMOCA_PRESENT__ || window._fumocaCurrentRecord?.meta?.present || null;
+    window.__FUMOCA_STUDIO_PREVIEW_HOTSPOTS__ = Array.isArray(window._fumocaHotspots) ? window._fumocaHotspots : null;
+    let blob = null;
+    try { blob = await window.FumocaStudioHooks.previewPly(); } catch (error) { console.warn('[DevicePreview] visitor scan', error); }
+    if (this.mode !== 'visitor' || !this.root?.classList.contains('is-open')) return null;
+    if (!blob) {
+      if (this.info) { this.info.textContent = 'Could not prepare this scan for the visitor view — try Local PLY or Live Studio.'; this.info.classList.add('is-on'); }
+      return null;
+    }
+    if (this._visitorBlobUrl) URL.revokeObjectURL(this._visitorBlobUrl);
+    this._visitorBlobUrl = URL.createObjectURL(blob);
+    const u = new URL('viewer.html', location.href);
+    u.searchParams.set('public', '1');
+    u.searchParams.set('studioPreview', '1');
+    u.searchParams.set('fileType', 'ply');
+    u.searchParams.set('file', this._visitorBlobUrl);
+    if (this.info) {
+      this.info.textContent = 'Visitor view — the real public page with your unsaved changes: start view, zoom limits & locks, poster, text, steps, hotspots, parts and laces. Nothing is uploaded.';
+      this.info.classList.add('is-on');
+    }
+    if (this.iframe) { this.iframe.style.display = 'block'; this.iframe.setAttribute('src', u.toString()); }
+    this.layout();
+    return u.toString();
+  }
+
   enterStudioFrame() {
     this.exitLocalFrame();
     if (this.empty) this.empty.style.display = 'none';
@@ -533,14 +576,18 @@ class DevicePreviewController {
     const selectMode = async () => {
       const source = await chooseLocalSource();
       const wanted = this.requestedMode || 'auto';
-      const target = wanted === 'auto' ? (source ? 'local' : url ? 'published' : 'studio') : wanted;
+      const canVisitor = typeof window.FumocaStudioHooks?.previewPly === 'function' && !!window.S?.alive?.length;
+      const target = wanted === 'auto' ? (canVisitor ? 'visitor' : source ? 'local' : url ? 'published' : 'studio') : wanted;
       if (this.modeSelect) {
         const localOption = this.modeSelect.querySelector('option[value="local"]');
         const publishedOption = this.modeSelect.querySelector('option[value="published"]');
         if (localOption) localOption.disabled = !source;
         if (publishedOption) publishedOption.disabled = !url;
+        const visitorOption = this.modeSelect.querySelector('option[value="visitor"]');
+        if (visitorOption) visitorOption.disabled = !canVisitor;
         this.modeSelect.value = target;
       }
+      if (target === 'visitor' && canVisitor) return this.enterVisitorFrame();
       if (target === 'published') {
         if (!url) {
           this.exitLocalFrame();
@@ -622,6 +669,7 @@ class DevicePreviewController {
       this.iframe.removeAttribute('src');
       this.iframe.style.display = 'none';
     }
+    if (this._visitorBlobUrl) { URL.revokeObjectURL(this._visitorBlobUrl); this._visitorBlobUrl = null; }
     window.dispatchEvent(new CustomEvent('fumoca:devicePreview', { detail: { open: false } }));
   }
 
@@ -666,6 +714,7 @@ export function mountDevicePreviewFab() {
     isStudioDirty,
     computeFrameLayout,
     resolveDeviceSize,
+    get controller() { return getDevicePreview(); },
   };
   return getDevicePreview();
 }

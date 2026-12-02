@@ -27,6 +27,10 @@ function resolvePresent() {
     if (d) return d;
   }
   if (window.__FUMOCA_PRESENT__) return window.__FUMOCA_PRESENT__;
+  // Studio's device preview: the page in the frame shows Studio's unsaved work
+  if (q.get('studioPreview')) {
+    try { const d = window.parent !== window ? window.parent.__FUMOCA_STUDIO_PREVIEW__ : null; if (d) return d; } catch (_) {}
+  }
   const rec = window._fumocaCurrentRecord;
   const meta = { ...(rec?.metadata || {}), ...(rec?.meta || {}) };
   if (meta.present) return meta.present;

@@ -18,14 +18,14 @@ const vec = (v) => (Array.isArray(v) && v.length === 3 && v.every(Number.isFinit
 
 export const DEFAULT_VIEW = Object.freeze({
   version: 1, startView: null, zoomMin: 0.35, zoomMax: 3, lockZoom: false, lockRotate: false,
-  allowPan: false, fixed: false, spin: 0,
+  allowPan: false, fixed: false, spin: 0, fitScreens: true,
 });
 
 export function normalizeViewSettings(input) {
   if (!input || typeof input !== 'object') return null;
   const sv = input.startView;
   const startView = sv && vec(sv.position) && vec(sv.target)
-    ? { position: vec(sv.position), target: vec(sv.target), up: vec(sv.up) || [0, 1, 0], fov: num(sv.fov, 10, 120, null) }
+    ? { position: vec(sv.position), target: vec(sv.target), up: vec(sv.up) || [0, 1, 0], fov: num(sv.fov, 10, 120, null), aspect: num(sv.aspect, 0.2, 5, null) }
     : null;
   let zoomMin = num(input.zoomMin, 0.02, 1, DEFAULT_VIEW.zoomMin);
   let zoomMax = num(input.zoomMax, 1, 50, DEFAULT_VIEW.zoomMax);
@@ -34,7 +34,18 @@ export function normalizeViewSettings(input) {
     version: 1, startView, zoomMin, zoomMax,
     lockZoom: !!input.lockZoom, lockRotate: !!input.lockRotate, allowPan: !!input.allowPan,
     fixed: !!input.fixed, spin: num(input.spin, -180, 180, 0),
+    fitScreens: input.fitScreens !== false,
   };
+}
+
+/**
+ * How much farther back the camera goes on a narrower screen (a phone held
+ * upright) so the subject still fits side to side, as it did where it was
+ * framed. Wider screens keep the framing (they just show more around it).
+ */
+export function fitFactor(framedAspect, screenAspect) {
+  if (!(framedAspect > 0) || !(screenAspect > 0)) return 1;
+  return Math.max(1, framedAspect / screenAspect);
 }
 
 /** Embed / website overrides from the page URL. */
@@ -62,6 +73,7 @@ export function captureView(camera, controls) {
     target: [t.x, t.y, t.z],
     up: [camera.up.x, camera.up.y, camera.up.z],
     fov: camera.fov,
+    aspect: camera.aspect || null,   // the screen shape it was framed on
   };
 }
 
@@ -101,6 +113,9 @@ export class ViewController {
       camera.lookAt(new THREE.Vector3(...s.startView.target));
     }
     const target = controls.target || new THREE.Vector3();
+    this._fit = s.fitScreens && s.startView?.aspect ? fitFactor(s.startView.aspect, camera.aspect) : 1;
+    if (this._fit !== 1) camera.position.sub(target).multiplyScalar(this._fit).add(target);
+    this._aspect = camera.aspect;
     const dist = camera.position.distanceTo(target) || 1;
     this.startDistance = dist;
     controls.minDistance = dist * s.zoomMin;
@@ -129,24 +144,40 @@ export class ViewController {
     const c = this.controls, s = this.s;
     if (!c || !this.startDistance) return false;
     let changed = false;
-    const zoomOn = !(s.lockZoom || s.fixed), rotateOn = !(s.lockRotate || s.fixed), panOn = s.allowPan && !s.fixed;
-    const want = { enableZoom: zoomOn, enableRotate: rotateOn, enablePan: panOn, noZoom: !zoomOn, noRotate: !rotateOn, noPan: !panOn, noRoll: !rotateOn };
-    for (const [k, v] of Object.entries(want)) if (k in c && c[k] !== v) { c[k] = v; changed = true; }
-    const lo = this.startDistance * s.zoomMin, hi = this.startDistance * s.zoomMax;
-    if ('minDistance' in c && c.minDistance !== lo) { c.minDistance = lo; changed = true; }
-    if ('maxDistance' in c && c.maxDistance !== hi) { c.maxDistance = hi; changed = true; }
-    // something moved the camera past the limits (a fly-to, a re-fit): bring it back inside
-    const t = c.target;
-    if (t && this.camera?.position) {
-      const d = this.camera.position.distanceTo(t);
-      if (d > 1e-9 && (d < lo * 0.999 || d > hi * 1.001)) {
-        const k = Math.min(hi, Math.max(lo, d)) / d;
-        this.camera.position.sub(t).multiplyScalar(k).add(t);
+    // the screen changed shape (phone turned, window resized): keep it fitting
+    if (s.fitScreens && s.startView?.aspect && this.camera?.aspect && this.camera.aspect !== this._aspect) {
+      const f = fitFactor(s.startView.aspect, this.camera.aspect), k = f / (this._fit || 1);
+      this._aspect = this.camera.aspect;
+      if (Math.abs(k - 1) > 1e-6 && c.target) {
+        this.startDistance *= k; this._fit = f;
+        this.camera.position.sub(c.target).multiplyScalar(k).add(c.target);
         changed = true;
       }
     }
+    const zoomOn = !(s.lockZoom || s.fixed), rotateOn = !(s.lockRotate || s.fixed), panOn = s.allowPan && !s.fixed;
+    const want = { enableZoom: zoomOn, enableRotate: rotateOn, enablePan: panOn, noZoom: !zoomOn, noRotate: !rotateOn, noPan: !panOn, noRoll: !rotateOn };
+    for (const [k, v] of Object.entries(want)) if (k in c && c[k] !== v) { c[k] = v; changed = true; }
+    // The owner's own steps, hotspots and tours may fly closer or farther than
+    // the visitor's zoom range: a camera move made while nobody is touching
+    // the screen is kept, and the range widens to hold it (otherwise the
+    // controls would snap it back and the steps could never arrive).
+    this._watch(c);
+    let lo = this.startDistance * s.zoomMin, hi = this.startDistance * s.zoomMax;
+    const d = c.target && this.camera?.position ? this.camera.position.distanceTo(c.target) : NaN;
+    if (!this._touching && Number.isFinite(d) && (d < lo * 0.999 || d > hi * 1.001)) this._flown = d;
+    if (Number.isFinite(this._flown)) { lo = Math.min(lo, this._flown); hi = Math.max(hi, this._flown); }
+    if ('minDistance' in c && c.minDistance !== lo) { c.minDistance = lo; changed = true; }
+    if ('maxDistance' in c && c.maxDistance !== hi) { c.maxDistance = hi; changed = true; }
     if (changed) c.update?.();
     return changed;
+  }
+
+  /** Know when a visitor is touching the controls (vs. a scripted camera move). */
+  _watch(c) {
+    if (this._watched === c || typeof c.addEventListener !== 'function') return;
+    this._watched = c;
+    c.addEventListener('start', () => { this._touching = true; });
+    c.addEventListener('end', () => { this._touching = false; });
   }
 
   startGuard() {
