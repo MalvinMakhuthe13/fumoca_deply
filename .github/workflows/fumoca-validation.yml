@@ -233,15 +233,13 @@ jobs:
       - name: Test stable poster zoom and scene framing
         run: node tests/poster-viewport.mjs
       - name: Install browser test runner
-        run: npm install --no-save playwright@1.58.2
+        run: npm install --no-save playwright@1.58.2 @mkkellogg/gaussian-splats-3d@0.4.7
       - name: Install Chromium for browser tests
         run: npx playwright install --with-deps chromium
       - name: Test manual Gaussian Lab end-to-end in Chromium
         run: node --experimental-default-type=module tests/browser/manual-gaussian-lab.browser.mjs
       - name: Built site in a real browser - viewer starts on PLY, SPLAT and NIF, every script served as a script
-        run: |
-          npm install --no-save @mkkellogg/gaussian-splats-3d@0.4.7
-          REQUIRE_GSPLATS=1 node tests/browser/built-site-viewer.browser.mjs
+        run: REQUIRE_GSPLATS=1 node tests/browser/built-site-viewer.browser.mjs
       - name: Test free 3D poster trackball interactions in Chromium
         run: node tests/browser/poster-trackball.browser.mjs
       - name: Test poster asset interactions in Chromium
