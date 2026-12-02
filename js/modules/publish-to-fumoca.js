@@ -1,5 +1,6 @@
 import r2 from '../r2Client.js';
 import { encodeNif } from './nif-format.js';
+import { inspectGaussianPly } from './gaussian-ply.js';
 import { NIFReader, CHUNK, decodeGaussianAnimationChunk, encodeGaussianAnimationChunk } from '../../engine-next/format/NIFSpec.js';
 import { remapGaussianAnimation } from './gaussian-animation-remap.js';
 /**
@@ -306,6 +307,13 @@ const FumocaPublish = (() => {
     // Only genuine Gaussian PLY companions belong at view_ply_r2_key. A
     // generic point/mesh PLY is not a Gaussian PLY and must use the NIF path.
     if (sourcePlyBytes && (isGaussianPly || isLegacySplat)) {
+      // Never store anything but a real Gaussian PLY at view_*.ply. Older
+      // builds uploaded raw .splat rows here, which Spark cannot open.
+      const companionCheck = inspectGaussianPly(sourcePlyBytes);
+      if (!companionCheck.ok) {
+        console.error('[Publish] Spark companion failed validation; refusing a degraded publish:', companionCheck.reason);
+        throw new Error('High-fidelity publish stopped: the Spark companion is not a valid Gaussian PLY (' + companionCheck.reason + ') Nothing was uploaded or registered.');
+      }
       const viewPath = `${assetPath}/view_${timestamp}.ply`;
       const viewBlob = new Blob([sourcePlyBytes], { type: 'application/octet-stream' });
       const { fileKey: companionKey, error: companionError } = await r2

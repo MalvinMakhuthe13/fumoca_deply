@@ -14,7 +14,7 @@ import {
   stopsFromHotspots, exportStops, importStops,
 } from './present-nav.js';
 import './poster-composer.js?v=20261127-layouts01';
-import { mountPosterViewport } from './poster-viewport.js?v=20261127-remount01';
+import { mountPosterViewport } from './poster-viewport.js?v=20261202-layering01';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { mountPosterEditorOverlay as createPosterEditorOverlay } from './poster-editor-overlay.js?v=20261108-splatpick01';
 import { mountPosterSceneManager } from './poster-scene-manager.js?v=20261108-multisubject02';
