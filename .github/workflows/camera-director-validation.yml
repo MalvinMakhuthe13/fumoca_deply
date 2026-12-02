@@ -40,7 +40,7 @@ jobs:
           const html = fs.readFileSync('edit.html', 'utf8');
           const engine = fs.readFileSync('js/modules/4d-engine.js', 'utf8');
           const gizmos = fs.readFileSync('js/modules/camera-keyframe-gizmos.js', 'utf8');
-          const gizmoImport = engine.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/camera-keyframe-gizmos\.js['"]/s)?.[1] || '';
+          const gizmoImport = engine.match(/import\s*\{([^}]+)\}\s*from\s*['"]\.\/camera-keyframe-gizmos\.js(?:\?v=[\w.-]+)?['"]/s)?.[1] || '';
           const required = [
             'directorTimelineCanvas',
             'directorCameraList',

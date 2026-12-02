@@ -9,7 +9,7 @@ import { captureCameraState, interpolateCameraState } from './camera-keyframe-ut
 import {
   renderCameraKeyframeGizmos, setCameraKeyframeGizmosVisible,
   areCameraKeyframeGizmosVisible, bindCameraKeyframePicking,
-} from './camera-keyframe-gizmos.js';
+} from './camera-keyframe-gizmos.js?v=20261203-director03';
 import { persistMotionStates } from './motion-state-persistence.js';
 import { safeMediaUrl, normalizeCameraKeyframe } from './camera-keyframe-compat.js';
 export { safeMediaUrl, normalizeCameraKeyframe };

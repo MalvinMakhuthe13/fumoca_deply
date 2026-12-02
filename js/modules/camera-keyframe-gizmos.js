@@ -16,7 +16,27 @@ let pickCallback = null;
 let lastStates = [];
 let lastRenderOptions = {};
 let selectedIndex = -1;
+let proximityEntries = [];
+const hookedScenes = new WeakSet();
 const pickRaycaster = new THREE.Raycaster();
+
+// While the viewport camera stands at (or inside the frustum of) a saved
+// view, that view's own guide would fill the screen. Hide just that guide,
+// every frame, and show it again as soon as the camera moves away.
+function hookProximity(scene) {
+  if (!scene || hookedScenes.has(scene)) return;
+  hookedScenes.add(scene);
+  const previous = scene.onBeforeRender;
+  scene.onBeforeRender = function (renderer, sceneArg, camera, ...rest) {
+    if (typeof previous === 'function') previous.call(this, renderer, sceneArg, camera, ...rest);
+    const eye = camera?.position;
+    if (!eye) return;
+    for (const entry of proximityEntries) {
+      const near = eye.distanceTo(entry.position) < entry.radius;
+      for (const object of entry.objects) object.visible = !near;
+    }
+  };
+}
 pickRaycaster.params.Line.threshold = 0.12;
 
 function clear(scene) {
@@ -29,6 +49,7 @@ function clear(scene) {
     });
   }
   objects = [];
+  proximityEntries = [];
   pickTargets = [];
   pickEntries = [];
   if (pathLine) {
@@ -64,6 +85,7 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
   lastRenderOptions = { ...options };
   selectedIndex = Number.isInteger(options.selectedIndex) ? options.selectedIndex : selectedIndex;
   clear(scene);
+  hookProximity(scene);
   if (!enabled) return { rendered: 0, hidden: true };
 
   const valid = states.map((state,originalIndex)=>({state,originalIndex})).filter(({state}) =>
@@ -205,6 +227,7 @@ export function renderCameraKeyframeGizmos(states = [], options = {}) {
     helper.renderOrder = 99;
     scene.add(helper);
     objects.push(helper);
+    proximityEntries.push({ position:camera.position.clone(), radius:Math.max(markerRadius * 6, far * 0.35), objects:[group, helper] });
     points.push(camera.position.clone());
   });
 
