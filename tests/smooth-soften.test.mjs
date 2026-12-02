@@ -120,7 +120,7 @@ function assertSame(a, b, label) {
     scale[i] = 0.02;
     rotation[i * 4] = 1;
   }
-  // Pick a point and its neighbours in a small ball â€” normal should point roughly radial
+  // Pick a point and its neighbours in a small ball — normal should point roughly radial
   // Densier local patch around equator point
   const centre = 210;
   const neigh = [];
@@ -192,7 +192,7 @@ function assertSame(a, b, label) {
 
 // --- surface-aligned elongated Gaussians protected at moderate strength ---
 {
-  // Flat sheet in XZ, normal â‰ˆ Y. Long axis along X (tangent) via dominant=0.
+  // Flat sheet in XZ, normal ≈ Y. Long axis along X (tangent) via dominant=0.
   const cloud = makeGridCloud(1728);
   // Flatten to a plane y=0
   for (let i = 0; i < cloud.count; i++) {

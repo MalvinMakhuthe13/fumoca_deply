@@ -1,5 +1,5 @@
 /**
- * Smooth Soften â€” pure logic (Studio Clean optional pass).
+ * Smooth Soften — pure logic (Studio Clean optional pass).
  * Default: zero deletion. Strength 0 is a true no-op.
  * Orientation scores surface-aligned vs protruding streaks; never deletes by orientation.
  */
@@ -28,7 +28,7 @@ export function syncIsotropicScale(scale, scaleXYZ, i) {
   );
 }
 
-/** Normalize quaternion [w,x,y,z]; invalid/zero â†’ identity. */
+/** Normalize quaternion [w,x,y,z]; invalid/zero → identity. */
 export function safeQuat(rotation, i) {
   if (!rotation || i * 4 + 3 >= rotation.length) return [1, 0, 0, 0];
   let w = rotation[i * 4], x = rotation[i * 4 + 1], y = rotation[i * 4 + 2], z = rotation[i * 4 + 3];
@@ -148,7 +148,7 @@ export function localScaleEstimate(neighbourIdxs, maxAxis, maxSamples = 24) {
 }
 
 /**
- * Soften blend factor in [0,1]. Strength 0 â†’ 0 (true no-op on apply).
+ * Soften blend factor in [0,1]. Strength 0 → 0 (true no-op on apply).
  */
 export function softenBlend(strength01) {
   const s = Math.max(0, Math.min(1, strength01));
@@ -276,7 +276,7 @@ export function planSmoothSoften(state, opts = {}) {
 }
 
 /**
- * Apply plan. Strength 0 â†’ modified 0, no writes.
+ * Apply plan. Strength 0 → modified 0, no writes.
  * Only mutates scaleXYZ/scale (and alive if removeOutliers).
  */
 export function applySmoothSoften(state, plan, opts = {}) {

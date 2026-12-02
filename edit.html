@@ -1244,7 +1244,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
               <button class="ac-btn" id="beautifyPreviewBtn" type="button">Preview</button>
               <button class="ac-btn lime" id="beautifyApplyBtn" type="button">Apply Soften</button>
             </div>
-            <div class="hint" id="beautifyReport" style="font-size:11px;opacity:.75;margin-top:6px">Preview highlights only â€” Apply uses Undo.</div>
+            <div class="hint" id="beautifyReport" style="font-size:11px;opacity:.75;margin-top:6px">Preview highlights only — Apply uses Undo.</div>
           </div>
         </div>
       </div>
@@ -4525,7 +4525,7 @@ function _beautifyClearPreviewSession() {
   _beautifyPrePreviewSelected = null;
 }
 
-/** Preview: temporary highlight only â€” does not push history or mutate gaussian attrs. */
+/** Preview: temporary highlight only — does not push history or mutate gaussian attrs. */
 function beautifyPreview() {
   if (!S?.alive || !S.positions) { showToast('Smooth Soften', 'Load a splat first', 'warn'); return; }
   _beautifySavePrePreviewSelection();
@@ -4542,10 +4542,10 @@ function beautifyPreview() {
   rebuildGeometry();
   const msg = `Preview: ${fmt(plan.stats.softenCount)} streak candidates` +
     (removeOutliers ? `, ${fmt(plan.stats.removeCount)} optional outliers` : ' (deletion off)') +
-    ` Â· ${plan.ms} ms Â· strength ${plan.stats.strength}%`;
+    ` · ${plan.ms} ms · strength ${plan.stats.strength}%`;
   setStatus(msg);
   const report = $('beautifyReport');
-  if (report) report.textContent = msg + ' â€” Apply Soften to commit.';
+  if (report) report.textContent = msg + ' — Apply Soften to commit.';
   showToast('Smooth Soften preview', msg, 'lime');
   console.info('[Smooth Soften] preview', plan.stats, plan.ms + 'ms');
 }
@@ -4560,7 +4560,7 @@ function beautifyApply() {
   const strength = Number($('beautifyStrength')?.value ?? 40);
   const removeOutliers = !!$('beautifyRemoveOutliers')?.checked;
   if (strength <= 0 && !removeOutliers) {
-    showToast('Smooth Soften', 'Strength 0 â€” nothing to apply', 'warn');
+    showToast('Smooth Soften', 'Strength 0 — nothing to apply', 'warn');
     return;
   }
   // Restore authored selection before baseline capture
@@ -4580,10 +4580,10 @@ function beautifyApply() {
   if (S.selected) S.selected.fill(0);
   _beautifyClearPreviewSession();
   rebuildGeometry();
-  const msg = `Modified ${fmt(result.modified)} elongated Gaussians, removed ${fmt(result.removed)} Â· plan ${plan.ms} ms Â· strength ${plan.stats.strength}%`;
+  const msg = `Modified ${fmt(result.modified)} elongated Gaussians, removed ${fmt(result.removed)} · plan ${plan.ms} ms · strength ${plan.stats.strength}%`;
   setStatus('Smooth Soften: ' + msg, 'ok');
   const report = $('beautifyReport');
-  if (report) report.textContent = msg + ' â€” Undo restores pre-preview selection and scales.';
+  if (report) report.textContent = msg + ' — Undo restores pre-preview selection and scales.';
   showToast('Smooth Soften', msg, 'ok');
   console.info('[Smooth Soften] apply', result, plan.stats);
 }
