@@ -5,8 +5,12 @@
  * for anonymous feature testing. This is a client-side preview convenience,
  * not an authorization boundary for private data or cloud publishing.
  *
- * Production and all non-preview hosts continue to require a signed-in user
- * whose email is in FUMOCA_FOUNDER_EMAILS.
+ * Production and all non-preview hosts require a signed-in founder. The R2
+ * worker is the source of truth: GET /founder/me validates the Supabase token
+ * and checks the user id against its FUMOCA_FOUNDER_IDS secret (the same check
+ * that guards Publish). FUMOCA_FOUNDER_EMAILS is only a fallback for when the
+ * worker cannot be reached. Before this, nothing set that email list, so
+ * Studio on fumoca.co.za refused every account.
  */
 const FumocaFounderGate = (() => {
   function isPreviewTestingHost() {
@@ -34,6 +38,31 @@ const FumocaFounderGate = (() => {
     return data?.user || null;
   }
 
+  function workerUrl() {
+    const config = window.FUMOCA_RUNTIME_CONFIG || window.FUMOCA_CONFIG || {};
+    return String(config.r2WorkerUrl || '').replace(/\/$/, '');
+  }
+
+  /** @returns {Promise<{ok:boolean, reason:string}|null>} null = worker unavailable */
+  async function serverFounderCheck() {
+    const worker = workerUrl();
+    const sb = window._fumocaSupabase || window.supabase;
+    if (!worker || !sb?.auth?.getSession || typeof fetch !== 'function') return null;
+    let token = '';
+    try { token = (await sb.auth.getSession())?.data?.session?.access_token || ''; } catch (_) {}
+    if (!token) return null;
+    try {
+      const res = await fetch(worker + '/founder/me', { headers: { Authorization: 'Bearer ' + token } });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.ok === true) return { ok: true, reason: 'founder' };
+      // A definite answer from the worker is final; anything else falls back.
+      if (res.status === 401 || res.status === 403) return { ok: false, reason: body.reason || 'not_founder' };
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function isFounder() {
     // Preview-only bypass must happen before Supabase user lookup so anonymous
     // testers can use Studio. This does not change worker-side publish checks.
@@ -44,6 +73,9 @@ const FumocaFounderGate = (() => {
     const user = await currentUser();
     if (!user) return { ok: false, reason: 'unauthenticated' };
     const email = (user.email || '').toLowerCase();
+
+    const server = await serverFounderCheck();
+    if (server) return { ...server, email };
 
     const list = allowlist();
     if (!list.length) return { ok: false, reason: 'allowlist_empty' };
@@ -63,8 +95,8 @@ const FumocaFounderGate = (() => {
     return result;
   }
 
-  return { isFounder, requireFounder, allowlist };
+  return { isFounder, requireFounder, allowlist, serverFounderCheck };
 })();
 
-window.FumocaFounderGate = FumocaFounderGate;
+if (typeof window !== 'undefined') window.FumocaFounderGate = FumocaFounderGate;
 export default FumocaFounderGate;
