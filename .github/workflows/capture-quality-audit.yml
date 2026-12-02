@@ -1,0 +1,32 @@
+name: Capture quality audit validation
+
+on:
+  push:
+    branches:
+      - feat/reconstruction-capture-quality-audit-2026-12-01
+      - feat/capture-quality-audit-mainline-2026-12-02
+  pull_request:
+    paths:
+      - "engine-next/reconstruction/ai_partner/**"
+      - "tests/ai_partner/**"
+      - ".github/workflows/capture-quality-audit.yml"
+
+jobs:
+  python-tests:
+    name: Validate read-only capture audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install audit dependencies
+        run: python -m pip install --upgrade pip pillow numpy
+      - name: Compile audit module and tests
+        run: |
+          python -m py_compile engine-next/reconstruction/ai_partner/capture_quality_audit.py
+          python -m py_compile tests/ai_partner/test_capture_quality_audit.py
+      - name: Run parser and regression tests
+        run: python -m unittest discover -s tests/ai_partner -p "test_*.py" -v
