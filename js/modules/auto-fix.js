@@ -69,6 +69,9 @@ const FumocaAutoFix = (() => {
     };
   }
 
+  // A stand-in when nothing real is known. It is never used to aim the
+  // camera and never saved: earlier versions saved it to nif_files.meta, so
+  // records now carry it as if it were the scan's real box.
   function _defaultBounds() {
     return {
       center: new THREE.Vector3(0, 0, 0),
@@ -76,7 +79,15 @@ const FumocaAutoFix = (() => {
       size: new THREE.Vector3(3, 3, 3),
       min: { x: -1.5, y: -1.5, z: -1.5 },
       max: { x: 1.5, y: 1.5, z: 1.5 },
+      placeholder: true,
     };
+  }
+
+  /** The stand-in box as it was saved to records (center 0, radius 1.5). */
+  function _isPlaceholderBox(bb) {
+    const c = bb?.center, r = Number(bb?.radius);
+    return !!c && Math.abs(c.x) < 1e-9 && Math.abs(c.y) < 1e-9 && Math.abs(c.z) < 1e-9 && Math.abs(r - 1.5) < 1e-9 &&
+      (!bb.min || (bb.min.x === -1.5 && bb.min.y === -1.5 && bb.min.z === -1.5));
   }
 
   function getLiveBounds() {
@@ -113,7 +124,7 @@ const FumocaAutoFix = (() => {
       }
       const rec = window._fumocaCurrentRecord;
       const bb = rec?.meta?.bounding_box || rec?.bounding_box;
-      if (bb?.center) {
+      if (bb?.center && !_isPlaceholderBox(bb)) {
         return {
           min: bb.min || { x: -1, y: -1, z: -1 },
           max: bb.max || { x: 1, y: 1, z: 1 },
@@ -171,6 +182,12 @@ const FumocaAutoFix = (() => {
       _setStatus('No camera/controls — load a splat first');
       return false;
     }
+    // Nothing real to frame: leave the viewer's own framing alone rather
+    // than pointing the camera at an empty origin.
+    if (bounds.placeholder) {
+      _setStatus('No scan bounds yet — kept the current view');
+      return false;
+    }
     const center = bounds.center.clone ? bounds.center.clone() : new THREE.Vector3(bounds.center.x, bounds.center.y, bounds.center.z);
     const radius = Math.max(0.4, Number(bounds.radius) || 1.5);
     const dist = radius * 2.6;
@@ -202,7 +219,7 @@ const FumocaAutoFix = (() => {
     if (window._fumocaCameraFitted) return false;
     const ok = forceFitCamera(bounds);
     // Persist bounds into meta when possible
-    if (ok && splatRecord?.id && bounds?.center && window._fumocaSupabase) {
+    if (ok && splatRecord?.id && bounds?.center && !bounds.placeholder && window._fumocaSupabase) {
       try {
         const bounding_box = {
           min: bounds.min,

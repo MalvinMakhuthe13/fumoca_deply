@@ -2151,6 +2151,9 @@ async function mountPublishedSparkPly(url) {
   _plyCamera.updateProjectionMatrix();
   _plyControls.target.copy(center); _plyControls.update();
   window.FumocaPresentation?.fitSphere?.(center, radius, { padding: 1.18 });
+  // Framed from the scan's own positions: AutoFix must not refit it (it has
+  // no positions for this path and would aim the camera at the origin).
+  window._fumocaCameraFitted = true;
   const resize = () => {
     if (!_plyRenderer || !_plyCamera) return;
     const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
