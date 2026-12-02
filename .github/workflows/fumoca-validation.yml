@@ -200,6 +200,8 @@ jobs:
         run: node --experimental-default-type=module tests/publish-spark-companion.test.mjs
       - name: Test Gaussian companion validity, opacity preservation and poster layering
         run: node --experimental-default-type=module tests/gaussian-companion.test.mjs
+      - name: Founder restrictions stay off until the owner enables them
+        run: node --experimental-default-type=module tests/founder-gate-off.test.mjs
       - name: Test PLY conversion fidelity disclosure
         run: |
           node --input-type=module --check < js/modules/ply-conversion-metadata.js

@@ -1,5 +1,6 @@
 import r2 from '../r2Client.js';
 import { encodeNif } from './nif-format.js';
+import { FOUNDER_GATE_ENABLED } from './founder-gate.js';
 import { inspectGaussianPly } from './gaussian-ply.js';
 import { NIFReader, CHUNK, decodeGaussianAnimationChunk, encodeGaussianAnimationChunk } from '../../engine-next/format/NIFSpec.js';
 import { remapGaussianAnimation } from './gaussian-animation-remap.js';
@@ -624,6 +625,8 @@ const FumocaPublish = (() => {
   }
 
   async function assertFounderPublish(sb, user) {
+    // Founder restrictions are off by owner decision; see founder-gate.js.
+    if (!FOUNDER_GATE_ENABLED) return { via: 'gate_disabled', userId: user?.id || null };
     const worker = String(window.FUMOCA_RUNTIME_CONFIG?.r2WorkerUrl || window.FUMOCA_CONFIG?.r2WorkerUrl || '').replace(/\/$/, '');
     const { data: sessionData } = await sb.auth.getSession();
     const token = sessionData?.session?.access_token;
