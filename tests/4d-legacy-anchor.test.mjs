@@ -42,5 +42,6 @@ assert.match(engine, /S\.audioEl=new Audio\(audioUrl\)/);
 assert.doesNotMatch(engine, /new Audio\(record\.ambient_audio_url\)/);
 assert.doesNotMatch(engine, /position\.set\([^)]*\bwx\b/, 'camera position is never set from a look-at anchor');
 assert.match(engine, /FumocaStudioInit\.pause\(\)/);
+assert.match(engine, /states\.forEach\(\(state, index\) => \{ states\[index\] = normalizeCameraKeyframe/, 'saved views keep viewport_anchor.pose in memory too');
 assert.match(engine, /persistMotionStates\(S\.record,states,window\._fumocaSupabase,\{ key:CAMERA_STATES_FIELD \}\)/);
 console.log('Camera Director keyframes: legacy look-at rows stay target-only, Nov-22 poses become editable views, Director views feed the master timeline, unsafe media URLs blocked.');

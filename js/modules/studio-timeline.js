@@ -464,6 +464,10 @@ const FumocaStudio = (() => {
     _renderInspector();
     _renderTimeline();
     _syncTransport();
+    // Keep the bottom Studio timeline's keyframe track in step after restores,
+    // imports and removals, not only after "+ Keyframe".
+    const clip=$('timelineKeyframeClip');
+    if(clip) clip.textContent=all.length ? all.length+' camera view'+(all.length===1?'':'s') : 'Add a keyframe to start';
     if(!all.length) status('Ready · add your first camera view');
     else if(!$('directorStatus')?.textContent || $('directorStatus').textContent==='Ready · capture a view to begin') status(all.length+' camera view(s) ready');
   }

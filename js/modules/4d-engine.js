@@ -566,7 +566,11 @@ const Fumoca4D = (() => {
     S.record = resolved.record;
     // Write the local durable copy first. Never report a save as successful
     // until IndexedDB confirms its transaction.
-    S.states = states.map(state=>normalizeCameraKeyframe({...state}));
+    // Normalise the caller's array in place too: callers assign it back to
+    // S.states after this resolves, and every copy must carry the master
+    // timeline's viewport_anchor.pose.
+    states.forEach((state, index) => { states[index] = normalizeCameraKeyframe({ ...state }); });
+    S.states = states.map(state=>({...state}));
     S.cloudSyncPending = Boolean(S.record?.id);
     syncMasterCameraTrack();
     await saveCameraSession({
