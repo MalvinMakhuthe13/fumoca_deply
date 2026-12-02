@@ -5,6 +5,7 @@
  * camera aspect and pointer surface all share the poster's actual dimensions.
  * The surrounding viewer page remains untouched.
  */
+import { liftLiveCanvasesAboveBackground } from './poster-layering.js';
 export function calculatePosterViewport(posterState, width, height) {
   if (!posterState?.enabled || !posterState?.composition) return null;
   const w = Math.max(0, Number(width) || 0);
@@ -294,6 +295,10 @@ export function mountPosterViewport() {
       }
       return;
     }
+    // Public viewer: the opaque poster background (z-index 0) must never
+    // cover the live renderer. Run before the unchanged-signature early return
+    // because the legacy NIF/.splat canvas mounts after the first layout pass.
+    if (!isStudioEditor) liftLiveCanvasesAboveBackground(host, { extra: rendererCanvas });
     const signature = JSON.stringify({
       width: layout.width, height: layout.height, left: layout.left, top: layout.top,
       background: layout.background, assets: layout.assets, title: layout.title,
