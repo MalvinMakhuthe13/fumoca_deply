@@ -7,6 +7,14 @@
  * events (entry → performance → closeup), any motion arc.
  */
 
+import r2 from '../r2Client.js';
+import {
+  resolveMotionStateAssetKind,
+  persistMotionStates,
+} from './motion-state-persistence.js';
+
+export { resolveMotionStateAssetKind, persistMotionStates };
+
 const MS = (() => {
 
   // ─── State ─────────────────────────────────────────────────────────────────
@@ -165,26 +173,16 @@ const MS = (() => {
   // ─── Persist to Supabase record metadata ──────────────────────────────────
   async function _persistStates() {
     if (!_record?.id) return;
+    const sb = window._fumocaSupabase;
+    const states = _states.map(state => ({ ...state }));
     try {
-      const sb = window._fumocaSupabase;
-      if (!sb) return;
-      const { data: row, error: readError } = await sb
-        .from('nif_files')
-        .select('meta')
-        .eq('id', _record.id)
-        .maybeSingle();
-      if (readError) throw readError;
-      if (!row) throw new Error(`NIF ${_record.id} was not found in nif_files`);
-      const previous = row.meta && typeof row.meta === 'object' && !Array.isArray(row.meta) ? row.meta : {};
-      const { error: writeError } = await sb.from('nif_files')
-        .update({ meta: { ...previous, motion_states: _states } })
-        .eq('id', _record.id);
-      if (writeError) throw writeError;
-      _record = { ..._record, meta: { ...previous, motion_states: _states } };
+      await persistMotionStates(_record, states, sb);
     } catch (e) {
-      console.error('[MotionStates] persist failed:', e);
+      const message = e?.message || String(e);
+      const assetKind = resolveMotionStateAssetKind(_record) || 'unknown';
+      console.error('[MotionStates] persist failed:', message);
       window.dispatchEvent(new CustomEvent('fumoca:motionStateSaveFailed', {
-        detail: { recordId: _record?.id, message: e?.message || String(e) }
+        detail: { assetId: _record.id, assetKind, message },
       }));
     }
   }

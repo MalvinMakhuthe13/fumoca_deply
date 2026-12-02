@@ -6,7 +6,7 @@
  */
 
 import MA from './motion-analyzer.js';
-import MS from './motion-states.js';
+import MS from './motion-states.js?v=20261203-director01';
 import MT from './motion-tracking.js';
 import r2 from '../r2Client.js';
 import { build4DCaptureJobs, createMotionSequenceId } from './fourd-job-contract.js';
