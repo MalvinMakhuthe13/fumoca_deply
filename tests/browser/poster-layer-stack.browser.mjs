@@ -118,6 +118,38 @@ try{
     await page.close();
   }
   console.log('Browser test passed at desktop, tablet and mobile sizes: poster framing, background, supporting image and editorial layer stacking are preserved.');
+
+  // Real paint check (cap.edited, 2 Dec 2026): the legacy NIF/.splat renderer
+  // appends an unstyled (position:static) canvas AFTER the poster mounts. An
+  // opaque solid poster background must not paint over it.
+  {
+    const page=await browser.newPage({viewport:{width:1000,height:800}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${port}/viewer.html`);
+    await page.waitForFunction(()=>window.__layersReady&&document.querySelector('#stageHost').dataset.fumocaPosterViewport==='1');
+    await page.evaluate(()=>window.FumocaPoster.updateComposition({background:{type:'solid',value:'#10131a'}}));
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    const point=await page.evaluate(()=>{
+      const host=document.querySelector('#stageHost');
+      const canvas=document.createElement('canvas');           // what gaussian-splats-3d mounts
+      canvas.width=host.clientWidth; canvas.height=host.clientHeight;
+      canvas.style.display='block';
+      const ctx=canvas.getContext('2d'); ctx.fillStyle='#ff0000'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      host.appendChild(canvas);
+      window.dispatchEvent(new CustomEvent('fumoca:viewerReady',{detail:{}}));
+      const r=host.getBoundingClientRect();
+      return {x:Math.round(r.x+r.width*0.25),y:Math.round(r.y+r.height*0.75)};
+    });
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+    const shot=await page.screenshot({clip:{x:point.x,y:point.y,width:1,height:1}});
+    const rgb=await page.evaluate(async b64=>{const img=new Image();img.src='data:image/png;base64,'+b64;await img.decode();const c=document.createElement('canvas');c.width=c.height=1;const x=c.getContext('2d');x.drawImage(img,0,0);return Array.from(x.getImageData(0,0,1,1).data.slice(0,3));},shot.toString('base64'));
+    const style=await page.evaluate(()=>{const c=document.querySelector('#stageHost > canvas');return {position:c.style.position,zIndex:c.style.zIndex};});
+    assert.deepEqual(errors,[],'browser errors in renderer paint check');
+    assert.ok(rgb[0]>200&&rgb[1]<40&&rgb[2]<40,`legacy renderer canvas must paint above the poster background; saw rgb(${rgb.join(',')}) with ${JSON.stringify(style)}`);
+    console.log(`renderer paint check: poster pixel rgb(${rgb.join(',')}), canvas ${JSON.stringify(style)}`);
+    await page.close();
+  }
 }finally{
   if(browser)await browser.close();
   await new Promise(resolve=>server.close(resolve));

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { encodeNif, decodeNif } from '../js/modules/nif-format.js';
 import { inspectGaussianPly, nifGaussiansToPly, readGaussianPly, SH_C0 } from '../js/modules/gaussian-ply.js';
-import { liftCanvasAboveBackground, liftLiveCanvasesAboveBackground } from '../js/modules/poster-layering.js';
+import { liftCanvasAboveBackground, liftLiveCanvasesAboveBackground } from '../js/modules/poster-viewport.js';
 
 const b64 = await readFile(new URL('./fixtures/cap-edited-b7b019fd-64rows.splat.b64', import.meta.url), 'utf8');
 const splat = new Uint8Array(Buffer.from(b64.replace(/\s+/g, ''), 'base64'));
