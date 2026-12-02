@@ -332,6 +332,8 @@ jobs:
         run: node --experimental-default-type=module tests/food-pick.test.mjs
       - name: Mesh clean-up test
         run: node --experimental-default-type=module tests/mesh-cleanup.test.mjs
+      - name: AutoFix never aims the camera at its stand-in box
+        run: node --experimental-default-type=module tests/auto-fix-placeholder.test.mjs
       - name: Website build includes the 3D libraries
         run: node scripts/build-pages.js && test -f dist-site/vendor/sparkjsdev-spark/2.4.0/dist/spark.module.js && test -f dist-site/photo-to-3d.html && test -f dist-site/js/modules/photo-to-3d-page.js && test -f dist-site/engine-next/format/NIFInteractiveSpec.js && rm -rf dist-site
       - name: Parts move only their own area; selection stops at the front surface
