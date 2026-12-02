@@ -1,6 +1,6 @@
 import r2 from '../r2Client.js';
 import { encodeNif } from './nif-format.js';
-import { FOUNDER_GATE_ENABLED } from './founder-gate.js';
+import { FOUNDER_GATE_ENABLED } from './founder-gate.js?v=20261203-off01';
 import { inspectGaussianPly } from './gaussian-ply.js';
 import { NIFReader, CHUNK, decodeGaussianAnimationChunk, encodeGaussianAnimationChunk } from '../../engine-next/format/NIFSpec.js';
 import { remapGaussianAnimation } from './gaussian-animation-remap.js';
