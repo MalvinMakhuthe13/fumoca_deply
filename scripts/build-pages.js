@@ -126,5 +126,54 @@ for (const [source, relativeDestination] of requiredEngineFiles) {
   console.log(`Included engine module: ${relativeDestination}`);
 }
 
+// Every module the site imports must be on the site. Folders such as
+// engine-next/ are left out as a whole, so follow the import graph of every
+// published page and script and bring in what it needs (a missing module
+// makes the browser drop the whole page script: the viewer then never loads).
+const IMPORT_RE = /(?:^|[;\s}])import\s*(?:[\w*{}\s,$]+\s*from\s*)?['"](\.{1,2}\/[^'"\n]+)['"]|(?:^|[;\s}])export\s*[\w*{}\s,$]*\s*from\s*['"](\.{1,2}\/[^'"\n]+)['"]|import\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)/g;
+function importsOf(file) {
+  // comments can show example imports: leave them out
+  const text = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const out = [];
+  for (const m of text.matchAll(IMPORT_RE)) {
+    const spec = (m[1] || m[2] || m[3]).split(/[?#]/)[0];
+    if (/\.(m?js)$/i.test(spec)) out.push({ spec, dynamic: !!m[3] });
+  }
+  return out;
+}
+function walkFiles(dir, list = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) { if (dir !== output || entry.name !== "tests") walkFiles(p, list); }
+    else if (/\.(m?js|html)$/i.test(entry.name) && !p.includes(`${path.sep}vendor${path.sep}`)) list.push(p);
+  }
+  return list;
+}
+const queue = walkFiles(output), seen = new Set(queue), pulledIn = [], missing = [];
+while (queue.length) {
+  const file = queue.pop();
+  for (const { spec, dynamic } of importsOf(file)) {
+    const target = path.resolve(path.dirname(file), spec);
+    if (!target.startsWith(output + path.sep)) continue;
+    if (fs.existsSync(target)) {
+      if (!seen.has(target)) { seen.add(target); queue.push(target); }
+      continue;
+    }
+    const source = path.join(root, path.relative(output, target));
+    if (fs.existsSync(source) && fs.statSync(source).size <= MAX_BYTES) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(source, target);
+      pulledIn.push(path.relative(output, target));
+      seen.add(target); queue.push(target);
+    } else if (!dynamic) {
+      missing.push(`${path.relative(output, file)} → ${spec}`);
+    }
+  }
+}
+for (const f of pulledIn) console.log(`Included imported module: ${f}`);
+if (missing.length) {
+  throw new Error(`Published pages import modules that do not exist:\n  ${missing.join("\n  ")}`);
+}
+
 console.log(`Pages output prepared: ${output}`);
 
