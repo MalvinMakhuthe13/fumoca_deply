@@ -13,7 +13,7 @@ await import('../js/modules/poster-composer.js');
 
 const poster = window.FumocaPoster;
 assert.ok(poster, 'Poster Composer API should be exposed');
-assert.equal(poster.version, '0.2.1');
+assert.equal(poster.version, '0.3.0');
 
 const presets = poster.getPresets();
 assert.deepEqual(presets.map((item) => item.name), ['product', 'story', 'editorial', 'newspaper', 'tabloid', 'billboard', 'polaroid', 'vintage', 'street', 'landscape']);

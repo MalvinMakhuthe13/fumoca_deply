@@ -5,6 +5,7 @@
  * camera aspect and pointer surface all share the poster's actual dimensions.
  * The surrounding viewer page remains untouched.
  */
+import { mountReveal } from './poster-reveal.js?v=20261203-effects01';
 // ── Public viewer layering ────────────────────────────────────────────────
 // The poster background is position:absolute; z-index:0 inside the viewer
 // host. CSS paints positioned z-index:0 layers ABOVE in-flow content, so a
@@ -321,6 +322,7 @@ export function mountPosterViewport() {
     backgroundNode.style.width = '100%'; backgroundNode.style.height = '100%';
     title?.remove();
     title = null;
+    host.querySelectorAll('[data-fumoca-poster-reveal]').forEach((node) => node.remove());
     // Keep the background layer mounted so disabling and re-enabling poster
     // composition does not leave the renderer without its background element.
     if (backgroundNode) backgroundNode.style.display = 'none';
@@ -351,7 +353,7 @@ export function mountPosterViewport() {
     if (!isStudioEditor) liftLiveCanvasesAboveBackground(host, { extra: rendererCanvas });
     const signature = JSON.stringify({
       width: layout.width, height: layout.height, left: layout.left, top: layout.top,
-      background: layout.background, assets: layout.assets, title: layout.title,
+      background: layout.background, assets: layout.assets, title: layout.title, reveal: layout.reveal,
       framing: state.composition?.framing,
       motion: state.composition?.motion,
     });
@@ -573,6 +575,12 @@ export function mountPosterViewport() {
       title?.remove();
       title = null;
     }
+    // Reveal: the splat through a crack / glass / tear / scar / patch / hole.
+    // It covers the 3D canvas inside the poster, under the headline and text.
+    try {
+      mountReveal(isStudioEditor ? posterCanvas : host, layout.reveal, layout.width, layout.height,
+        layout.background, isStudioEditor ? '2' : '3');
+    } catch (error) { console.warn('[FUMOCA Poster] reveal', error); }
     // The renderer canvas deliberately remains full-size in Studio. Updating
     // poster framing must not broadcast a global resize: the main editor's
     // resize listeners can rebuild camera/scene state and cause the viewer to
