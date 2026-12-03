@@ -3,6 +3,8 @@
  * Reconstruct). Works on Studio's mesh: { vertices Float32 xyz, triangles
  * Uint32, colours Uint8 rgb per vertex }. CPU only, no AI.
  *
+ *   evenSurface        bilateral normal filtering: flat areas become truly
+ *                      flat, real edges and corners stay sharp (no rounding)
  *   smoothSurface      Taubin smoothing: removes lumps / bumpiness without
  *                      shrinking the object; edges of open surfaces stay put
  *   removeSpikes       drops stretched "webbing" triangles (very long edges)
@@ -85,6 +87,94 @@ export function smoothSurface(mesh, { strength = 0.5, keepEdges = true } = {}) {
   let moved = 0;
   for (let i = 0; i < v.length; i++) moved = Math.max(moved, Math.abs(P[i] - v[i]));
   return { mesh: { ...mesh, vertices: P }, iterations, maxMove: moved };
+}
+
+/**
+ * Even surface — feature-preserving (bilateral normal filtering + vertex
+ * update). Each face normal is averaged with its neighbours' normals, but only
+ * those pointing roughly the same way count; then vertices are moved so the
+ * faces match the filtered normals. Flat parts become truly flat, curves stay
+ * smooth, and real edges/corners are kept sharp (plain smoothing rounds them).
+ */
+export function evenSurface(mesh, { strength = 0.6, keepEdges = true } = {}) {
+  const v = vtx(mesh), t = tri(mesh), nv = v.length / 3, nf = t.length / 3;
+  if (!nf) return { mesh, iterations: 0, maxMove: 0 };
+  const s = Math.max(0, Math.min(1, Number(strength) || 0));
+  const normalIters = Math.round(3 + s * 9), vertexIters = Math.round(5 + s * 15);
+  const sigmaR = 0.25 + s * 0.08;                      // normal difference that still counts (small = edges kept)
+  const fixed = keepEdges ? boundaryVertices(nv, t) : new Uint8Array(nv);
+  // faces around each vertex
+  const deg = new Uint32Array(nv); for (let i = 0; i < t.length; i++) deg[t[i]]++;
+  const vs = new Uint32Array(nv + 1); for (let i = 0; i < nv; i++) vs[i + 1] = vs[i] + deg[i];
+  const vf = new Uint32Array(vs[nv]); const fill = vs.slice(0, nv);
+  for (let f = 0; f < nf; f++) for (let k = 0; k < 3; k++) { const a = t[f * 3 + k]; vf[fill[a]++] = f; }
+  let P = Float32Array.from(v);
+  const N = new Float32Array(nf * 3), C = new Float32Array(nf * 3), A = new Float32Array(nf);
+  const faceGeom = () => {
+    for (let f = 0; f < nf; f++) {
+      const a = t[f * 3] * 3, b = t[f * 3 + 1] * 3, c = t[f * 3 + 2] * 3;
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+      const wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+      let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const l = Math.hypot(nx, ny, nz); A[f] = l / 2;
+      if (l > 0) { nx /= l; ny /= l; nz /= l; }
+      N[f * 3] = nx; N[f * 3 + 1] = ny; N[f * 3 + 2] = nz;
+      C[f * 3] = (P[a] + P[b] + P[c]) / 3; C[f * 3 + 1] = (P[a + 1] + P[b + 1] + P[c + 1]) / 3; C[f * 3 + 2] = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+    }
+  };
+  faceGeom();
+  // spatial scale: mean distance between neighbouring face centres
+  let dsum = 0, dn = 0;
+  for (let f = 0; f < nf; f += Math.max(1, Math.floor(nf / 4000))) {
+    const a = t[f * 3]; for (let j = vs[a]; j < vs[a + 1]; j++) { const g = vf[j]; if (g === f) continue; dsum += Math.hypot(C[f * 3] - C[g * 3], C[f * 3 + 1] - C[g * 3 + 1], C[f * 3 + 2] - C[g * 3 + 2]); dn++; }
+  }
+  const sigmaS = (dn ? dsum / dn : 1) * 1.2;
+  const NF = new Float32Array(nf * 3);
+  let Nw = Float32Array.from(N);
+  const seen = new Int32Array(nf).fill(-1);
+  for (let it = 0; it < normalIters; it++) {
+    for (let f = 0; f < nf; f++) {
+      let sx = 0, sy = 0, sz = 0;
+      const nfx = Nw[f * 3], nfy = Nw[f * 3 + 1], nfz = Nw[f * 3 + 2];
+      for (let k = 0; k < 3; k++) {
+        const a = t[f * 3 + k];
+        for (let j = vs[a]; j < vs[a + 1]; j++) {
+          const g = vf[j]; if (seen[g] === f) continue; seen[g] = f;
+          const dx = C[f * 3] - C[g * 3], dy = C[f * 3 + 1] - C[g * 3 + 1], dz = C[f * 3 + 2] - C[g * 3 + 2];
+          const ws = Math.exp(-(dx * dx + dy * dy + dz * dz) / (2 * sigmaS * sigmaS));
+          const ex = nfx - Nw[g * 3], ey = nfy - Nw[g * 3 + 1], ez = nfz - Nw[g * 3 + 2];
+          const wr = Math.exp(-(ex * ex + ey * ey + ez * ez) / (2 * sigmaR * sigmaR));
+          const w = A[g] * ws * wr;
+          sx += w * Nw[g * 3]; sy += w * Nw[g * 3 + 1]; sz += w * Nw[g * 3 + 2];
+        }
+      }
+      const l = Math.hypot(sx, sy, sz) || 1;
+      NF[f * 3] = sx / l; NF[f * 3 + 1] = sy / l; NF[f * 3 + 2] = sz / l;
+    }
+    Nw = Float32Array.from(NF);
+  }
+  // move vertices so faces agree with the filtered normals
+  const Q = new Float32Array(P.length);
+  for (let it = 0; it < vertexIters; it++) {
+    for (let i = 0; i < nv; i++) {
+      const s0 = vs[i], e0 = vs[i + 1];
+      if (fixed[i] || s0 === e0) { Q[i * 3] = P[i * 3]; Q[i * 3 + 1] = P[i * 3 + 1]; Q[i * 3 + 2] = P[i * 3 + 2]; continue; }
+      let dx = 0, dy = 0, dz = 0;
+      for (let j = s0; j < e0; j++) {
+        const f = vf[j];
+        const nx = Nw[f * 3], ny = Nw[f * 3 + 1], nz = Nw[f * 3 + 2];
+        const d = nx * (C[f * 3] - P[i * 3]) + ny * (C[f * 3 + 1] - P[i * 3 + 1]) + nz * (C[f * 3 + 2] - P[i * 3 + 2]);
+        dx += nx * d; dy += ny * d; dz += nz * d;
+      }
+      const c = e0 - s0;
+      Q[i * 3] = P[i * 3] + dx / c; Q[i * 3 + 1] = P[i * 3 + 1] + dy / c; Q[i * 3 + 2] = P[i * 3 + 2] + dz / c;
+    }
+    [P] = [Float32Array.from(Q)];
+    faceGeom();
+  }
+  let moved = 0;
+  for (let i = 0; i < v.length; i++) moved = Math.max(moved, Math.abs(P[i] - v[i]));
+  return { mesh: { ...mesh, vertices: P }, iterations: normalIters, maxMove: moved };
 }
 
 /** Median edge length (sampled). */
@@ -197,7 +287,9 @@ export function autoClean(mesh, { smooth = 0.4, spikes = 4, rings = 1, colours =
   let m = mesh, r;
   r = removeSpikes(m, { factor: spikes }); m = r.mesh; if (r.removedTriangles) log.push(`${r.removedTriangles} stretched faces removed`);
   r = trimRaggedEdges(m, { rings }); m = r.mesh; if (r.removedTriangles) log.push(`${r.removedTriangles} frayed edge faces trimmed`);
-  r = smoothSurface(m, { strength: smooth }); m = r.mesh; log.push('surface smoothed');
+  // even (keeps edges) first, then a light Taubin pass for the voxel steps
+  r = evenSurface(m, { strength: Math.min(1, smooth + 0.3) }); m = r.mesh; log.push('surface evened (edges kept)');
+  r = smoothSurface(m, { strength: smooth * 0.5 }); m = r.mesh; log.push('surface smoothed');
   if (colours) { r = evenColours(m); m = r.mesh; if (r.changed) log.push('colour speckle evened'); }
   return { mesh: m, log };
 }
