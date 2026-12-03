@@ -1117,18 +1117,26 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
     <!-- TAB: CLEAN -->
     <div class="panel-body" id="tab-clean" style="display:none">
       <div class="section" id="despikeSection">
-        <div class="sec-head"><span class="sec-label">✨ Clean spikes</span><span class="sec-badge">NEW</span></div>
+        <div class="sec-head"><span class="sec-label">✨ Clean &amp; flatten</span><span class="sec-badge">NEW</span></div>
         <div class="sec-body">
-          <div class="hint">Removes the sharp needles, streaks and blown-up halos that make a scan look scratchy. Real surfaces (flat splats) are kept; nothing is blurred. Preview first, Apply, Undo any time.</div>
-          <div class="ctrl-row"><span class="ctrl-label">How clean</span><span class="ctrl-val" id="despikeVal">60%</span></div>
-          <input type="range" id="despikeStrength" min="0" max="100" value="60">
+          <div class="hint">Makes the scan clean and flat: each splat is laid flat on the surface it belongs to and pulled onto it (no more spikes standing out or bumpy surfaces), then needles, streaks and blown-up halos are trimmed. Corners and edges are left alone. Preview first, Apply, Undo any time.</div>
+          <div class="ctrl-row"><span class="ctrl-label">How clean</span><span class="ctrl-val" id="despikeVal">75%</span></div>
+          <input type="range" id="despikeStrength" min="0" max="100" value="75">
+          <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-size:11px;cursor:pointer;opacity:.9">
+            <input type="checkbox" id="despikeFlatten" checked style="width:14px;height:14px">
+            Flatten surfaces (lay splats flat, smooth bumps)
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;margin:2px 0 2px;font-size:11px;cursor:pointer;opacity:.9">
+            <input type="checkbox" id="despikeSelOnly" style="width:14px;height:14px">
+            Only the selected points
+          </label>
           <label style="display:flex;align-items:center;gap:8px;margin:8px 0 6px;font-size:11px;cursor:pointer;opacity:.9">
             <input type="checkbox" id="despikeRemove" style="width:14px;height:14px">
             Also delete loose spikes and faint haze
           </label>
           <div class="btn-grid col2" style="margin-top:6px">
             <button class="ac-btn" id="despikePreviewBtn" type="button">Preview</button>
-            <button class="ac-btn lime" id="despikeApplyBtn" type="button">✨ Clean spikes</button>
+            <button class="ac-btn lime" id="despikeApplyBtn" type="button">✨ Clean &amp; flatten</button>
           </div>
           <div class="hint" id="despikeReport" style="font-size:11px;opacity:.75;margin-top:6px">Preview highlights what will change.</div>
         </div>
@@ -1951,6 +1959,7 @@ import { decodeNif, encodeNif, geometryToSplatRows, downloadNif } from './js/mod
 import { createDocumentModel, allocateGaussianIds, compactDocumentModel, syncDocumentComponentsFromMesh, UnifiedEditHistory } from './js/modules/document-model.js';
 import { planSmoothSoften, applySmoothSoften } from './js/modules/smooth-soften.js?v=20261203-devices02';
 import { planDespike, applyDespike } from './js/modules/despike.js?v=20261203-clean01';
+import { planFlatten, applyFlatten } from './js/modules/flatten-surface.js?v=20261203-flat01';
 import { normalizeMeshComponents } from './js/modules/mesh-component-contract.js';
 import { assignGaussianMemberships } from './js/modules/gaussian-component-membership.js';
 
@@ -4637,41 +4646,74 @@ function _markAttrEditedUnion(edited) {
   _markAttrEdited(edited);
 }
 function _despikeState() {
-  return { positions: S.positions, alive: S.alive, scaleXYZ: S.scaleXYZ, scale: S.scale, opacity: S.opacity, selected: S.selected };
+  return { positions: S.positions, alive: S.alive, scaleXYZ: S.scaleXYZ, scale: S.scale, opacity: S.opacity, rotation: S.rotation, selected: S.selected };
+}
+function _despikeOpts() {
+  const strength = Number($('despikeStrength').value);
+  const only = $('despikeSelOnly')?.checked && S.selected?.some?.(v => v) ? Uint8Array.from(S.selected) : null;
+  return { strength, removeLoose: $('despikeRemove').checked, flatten: $('despikeFlatten')?.checked !== false, only };
+}
+/** Plan both passes: flatten (on a scratch copy) then trim spikes on the flattened result. */
+function _planCleanFlatten(state, o) {
+  let flat = null, work = state;
+  if (o.flatten) {
+    flat = planFlatten(state, { strength: o.strength, only: o.only });
+    if (!flat.ok) return { ok: false, error: flat.error };
+    // despike must see the flattened sizes: plan it on copies
+    work = { ...state, positions: Float32Array.from(state.positions), scaleXYZ: Float32Array.from(state.scaleXYZ), rotation: state.rotation ? Float32Array.from(state.rotation) : null, scale: null, selected: null };
+    applyFlatten(work, flat);
+  }
+  const spikes = planDespike(work, { strength: o.strength, removeLoose: o.removeLoose });
+  if (!spikes.ok) return { ok: false, error: spikes.error };
+  if (o.only) {
+    for (const i of [...spikes.edits.keys()]) if (!o.only[i]) spikes.edits.delete(i);
+    spikes.remove = spikes.remove.filter(i => o.only[i]);
+  }
+  return { ok: true, flat, spikes };
 }
 let _despikePreSel = null;
 function despikePreview() {
-  if (!S?.alive || !S.positions) { showToast('Clean spikes', 'Load a splat first', 'warn'); return; }
-  const plan = planDespike(_despikeState(), { strength: Number($('despikeStrength').value), removeLoose: $('despikeRemove').checked });
-  if (!plan.ok) { showToast('Clean spikes', plan.error, 'warn'); return; }
+  if (!S?.alive || !S.positions) { showToast('Clean & flatten', 'Load a splat first', 'warn'); return; }
+  const o = _despikeOpts();
+  const t0 = performance.now();
+  const plan = _planCleanFlatten(_despikeState(), o);
+  if (!plan.ok) { showToast('Clean & flatten', plan.error, 'warn'); return; }
   if (S.selected) {
     if (!_despikePreSel) _despikePreSel = Uint8Array.from(S.selected);
     S.selected.fill(0);
-    for (const i of plan.edits.keys()) S.selected[i] = 1;
-    for (const i of plan.remove) S.selected[i] = 1;
+    if (plan.flat) for (const i of plan.flat.rot.keys()) S.selected[i] = 1;
+    for (const i of plan.spikes.edits.keys()) S.selected[i] = 1;
+    for (const i of plan.spikes.remove) S.selected[i] = 1;
   }
   rebuildGeometry();
-  const st = plan.stats;
-  const msg = `${fmt(st.needles)} needles, ${fmt(st.oversized)} oversized` + ($('despikeRemove').checked ? `, ${fmt(st.removed)} to delete` : '') + ` · ${st.ms} ms`;
+  const st = plan.spikes.stats;
+  const msg = (plan.flat ? `${fmt(plan.flat.stats.flattened)} laid flat, ` : '') + `${fmt(st.needles)} needles, ${fmt(st.oversized)} oversized` + (o.removeLoose ? `, ${fmt(st.removed)} to delete` : '') + ` · ${Math.round(performance.now() - t0)} ms`;
   $('despikeReport').textContent = 'Preview: ' + msg + ' (highlighted). Apply to clean.';
-  setStatus('Clean spikes preview: ' + msg);
+  setStatus('Clean & flatten preview: ' + msg);
 }
 function despikeApply() {
-  if (!S?.alive || !S.positions) { showToast('Clean spikes', 'Load a splat first', 'warn'); return; }
+  if (!S?.alive || !S.positions) { showToast('Clean & flatten', 'Load a splat first', 'warn'); return; }
   if (_despikePreSel && S.selected && _despikePreSel.length === S.selected.length) S.selected.set(_despikePreSel);
   _despikePreSel = null;
+  const o = _despikeOpts();
   const state = _despikeState();
-  const plan = planDespike(state, { strength: Number($('despikeStrength').value), removeLoose: $('despikeRemove').checked });
-  if (!plan.ok) { showToast('Clean spikes', plan.error, 'warn'); return; }
-  if (!plan.edits.size && !plan.remove.length) { rebuildGeometry(); showToast('Clean spikes', 'Already clean at this strength'); return; }
-  pushHistory('clean spikes');
-  const r = applyDespike(state, plan);
-  _markAttrEditedUnion(r.edited);
+  const plan = _planCleanFlatten(state, o);
+  if (!plan.ok) { showToast('Clean & flatten', plan.error, 'warn'); return; }
+  const nothing = (!plan.flat || !plan.flat.rot.size) && !plan.spikes.edits.size && !plan.spikes.remove.length;
+  if (nothing) { rebuildGeometry(); showToast('Clean & flatten', 'Already clean at this strength'); return; }
+  pushHistory('clean & flatten');
+  const edited = new Uint8Array(S.alive.length);
+  let flatCount = 0;
+  if (plan.flat) { const f = applyFlatten(state, plan.flat); flatCount = f.turned; for (let i = 0; i < edited.length; i++) if (f.edited[i]) edited[i] = 1; }
+  const r = applyDespike(state, plan.spikes);
+  for (let i = 0; i < edited.length; i++) if (r.edited[i]) edited[i] = 1;
+  _markAttrEditedUnion(edited);
+  window.FumocaGaussianRenderer?.invalidateSort?.();
   rebuildGeometry();
-  const msg = `Cleaned ${fmt(r.changed)} spikes` + (r.removed ? `, deleted ${fmt(r.removed)}` : '');
+  const msg = (flatCount ? `Laid ${fmt(flatCount)} splats flat, ` : '') + `trimmed ${fmt(r.changed)} spikes` + (r.removed ? `, deleted ${fmt(r.removed)}` : '');
   $('despikeReport').textContent = msg + ' — Undo restores them.';
-  setStatus('Clean spikes: ' + msg, 'ok');
-  showToast('Clean spikes', msg + '. Publish to update the shared scan.', 'ok');
+  setStatus('Clean & flatten: ' + msg, 'ok');
+  showToast('Clean & flatten', msg + '. Publish to update the shared scan.', 'ok');
 }
 
 function selectLargeScale() {
