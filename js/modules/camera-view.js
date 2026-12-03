@@ -101,3 +101,8 @@ const FumocaCameraView = (() => {
 
 window.FumocaCameraView = FumocaCameraView;
 export default FumocaCameraView;
+
+// Device Preview / Experience Simulator
+try {
+  import('./device-preview.js?v=20261203-devices03').then((m) => m.mountDevicePreviewFab?.()).catch((e) => console.warn('[DevicePreview]', e));
+} catch (_) {}

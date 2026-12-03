@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { SplatLighting, normalizeLighting, DEFAULT_LIGHTING, MOODS, moodSettings } from './splat-lighting.js';
-import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js';
+import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261203-devices02';
 import { LIGHT_MOTIONS, motionFromPreset, normalizeLightMotion, LightAnimator, directionToAngles, raySphere } from './light-motion.js';
 
 const row = (id, label, min, max, step, value, fmt = (v) => v) =>
@@ -101,9 +101,11 @@ export function mountLookPanel(container, { onStatus } = {}) {
         ${check('vwLockRot', 'Lock rotation')}
         ${check('vwPan', 'Allow panning')}
         ${check('vwFixed', 'Steady view — nothing moves except the spin')}
+        ${check('vwFit', 'Fit on every screen — phones upright step back so it never gets cut off', true)}
         ${row('vwSpin', 'Spin speed', -60, 60, 1, V.spin, v => (+v === 0 ? 'off' : Math.round(v) + '°/s'))}
         <div style="display:flex;gap:6px;margin-top:8px">
           <button type="button" class="ac-btn" id="vwPreview" style="flex:1">▶ Preview here</button>
+          <button type="button" class="ac-btn lime" id="vwDevices" style="flex:1" title="See the real published page on a phone, tablet, laptop and desktop">📱 Preview on devices</button>
         </div>
         <div class="hint" style="margin-top:8px">Embed overrides: add <code>?spin=12&amp;lock=1&amp;zoomMin=0.6&amp;zoomMax=2.5&amp;fixed=1</code> to the viewer link.</div>
       </div>
@@ -184,7 +186,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
   const viewState = () => normalizeViewSettings({
     startView, zoomMin: +q('#vwMin').value, zoomMax: +q('#vwMax').value,
     lockZoom: q('#vwLockZoom').checked, lockRotate: q('#vwLockRot').checked, allowPan: q('#vwPan').checked,
-    fixed: q('#vwFixed').checked, spin: +q('#vwSpin').value,
+    fixed: q('#vwFixed').checked, spin: +q('#vwSpin').value, fitScreens: q('#vwFit').checked,
   });
 
   // ── lighting ──
@@ -465,7 +467,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
     for (const [id, f] of Object.entries(fmt)) { const el = q('#' + id + 'Val'); if (el) el.textContent = f(+q('#' + id).value); }
     q('#vwStart').textContent = startView ? 'Start view: saved from Studio' : 'Start view: auto-framed';
   }
-  ['vwMin', 'vwMax', 'vwLockZoom', 'vwLockRot', 'vwPan', 'vwFixed', 'vwSpin'].forEach(id => {
+  ['vwMin', 'vwMax', 'vwLockZoom', 'vwLockRot', 'vwPan', 'vwFixed', 'vwFit', 'vwSpin'].forEach(id => {
     q('#' + id).addEventListener('input', () => { syncLabels(); if (preview) preview.update(viewState()); });
     q('#' + id).addEventListener('change', () => window.dispatchEvent(new CustomEvent('fumoca:lookChange')));
   });
@@ -477,6 +479,10 @@ export function mountLookPanel(container, { onStatus } = {}) {
   });
   q('#vwClear').addEventListener('click', () => { startView = null; syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); status('Start view: auto-framed.'); });
 
+  q('#vwDevices').addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
+    import('./device-preview.js?v=20261203-devices03').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => status('Device preview failed: ' + e.message));
+  });
   let saved = null;
   q('#vwPreview').addEventListener('click', () => {
     if (preview) {
@@ -513,7 +519,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
     } else { q('#lkOn').checked = false; loadMotion(null); }
     if (vs) {
       startView = vs.startView; q('#vwMin').value = vs.zoomMin; q('#vwMax').value = vs.zoomMax; q('#vwLockZoom').checked = vs.lockZoom;
-      q('#vwLockRot').checked = vs.lockRotate; q('#vwPan').checked = vs.allowPan; q('#vwFixed').checked = vs.fixed; q('#vwSpin').value = vs.spin;
+      q('#vwLockRot').checked = vs.lockRotate; q('#vwPan').checked = vs.allowPan; q('#vwFixed').checked = vs.fixed; q('#vwFit').checked = vs.fitScreens !== false; q('#vwSpin').value = vs.spin;
     } else startView = null;
     syncLabels();
   });

@@ -12,11 +12,16 @@ vc.apply();
 assert.equal(orbit.enableZoom, false); assert.equal(orbit.enableRotate, false); assert.equal(orbit.enablePan, false);
 assert.equal(orbit.minDistance, 2); assert.equal(orbit.maxDistance, 8);
 // a re-fit / poster / camera-mode button unlocks and throws the camera away
-orbit.enableZoom = true; orbit.enableRotate = true; orbit.minDistance = 0; orbit.maxDistance = Infinity; cam.position.set(0, 0, 40);
+orbit.enableZoom = true; orbit.enableRotate = true; orbit.minDistance = 0; orbit.maxDistance = Infinity;
 assert.equal(vc.enforce(), true);
 assert.equal(orbit.enableZoom, false); assert.equal(orbit.enableRotate, false);
-assert.equal(orbit.maxDistance, 8); assert.ok(Math.abs(cam.position.z - 8) < 1e-9, 'camera brought back inside the zoom limit');
+assert.equal(orbit.minDistance, 2); assert.equal(orbit.maxDistance, 8);
 assert.equal(vc.enforce(), false, 'nothing to do when it already holds');
+// the owner's step / hotspot flies in closer than the visitor may zoom: it arrives and stays
+cam.position.set(0, 0, 1.2); vc.enforce();
+assert.ok(Math.abs(cam.position.z - 1.2) < 1e-9, 'scripted fly-in is kept');
+assert.equal(orbit.minDistance, 1.2, 'range widens to hold it, so the controls do not snap it back');
+assert.equal(orbit.enableZoom, false, 'zoom stays locked for the visitor');
 // the viewer swaps orbit → trackball: the new controls get the same locks
 const tb = { target: new THREE.Vector3(), noZoom: false, noRotate: false, noPan: false, noRoll: false, minDistance: 0, maxDistance: Infinity, update() {} };
 current = tb; vc.enforce();
