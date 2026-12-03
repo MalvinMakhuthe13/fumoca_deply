@@ -290,7 +290,10 @@ export function planFlatten(state, opts = {}) {
     let L = s0, M = Math.max(s1, s0 / set.ratio);
     if (L > M * set.ratio) L = M * set.ratio;
     // when only partly turned, keep the original axis assignment's sizes
-    const T = Math.min(s2, M * set.thin);
+    // Precise keeps each splat's thickness (never thinner than it was, and at
+    // least a third of its width): razor-thin splats look crisp but leave gaps
+    // in the density a mesh is built from (measured: more broken pieces).
+    const T = opts.precise ? Math.max(s2, M * 0.35) : Math.min(s2, M * set.thin);
     if (turned === flat) {
       rot.set(i, flat);
       scl.set(i, [L, M, Math.max(1e-7, T)]);
