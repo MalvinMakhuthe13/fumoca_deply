@@ -1267,7 +1267,9 @@ function renderHotspots() {
   if (!hotspotLayer) return;
   hotspotLayer.innerHTML = '';
   hotspotLayer.style.display = state.markersVisible ? '' : 'none';
-  hotspotLayer.style.pointerEvents = state.markersVisible ? 'auto' : 'none';
+  // The layer covers the whole screen: it must never take touches/drags from
+  // the 3D view. Each marker button takes its own clicks (pointer-events:auto).
+  hotspotLayer.style.pointerEvents = 'none';
   for (const h of state.hotspots) {
     const pos = getRenderPosition(h);
     const el = document.createElement('button');
