@@ -27,7 +27,7 @@ export function flattenSettings(strengthPct) {
     turn: lerp(0, 1, Math.min(1, s * 1.4)),  // how much to lay flat (full from ~70 %)
     ratio: lerp(8, 2.5, s),          // long ÷ middle allowed
     thin: lerp(0.6, 0.12, s),        // thin ÷ middle allowed
-    planar: lerp(0.10, 0.22, s),     // how flat the neighbourhood must be (thickness ÷ spread)
+    planar: lerp(0.18, 0.5, s),      // how flat the neighbourhood must be (thickness ÷ spread)
   };
 }
 
@@ -158,16 +158,32 @@ export function planFlatten(state, opts = {}) {
   }
   sizes.sort((a, b) => a - b);
   const median = sizes.length ? sizes[sizes.length >> 1] : 0.01;
-  const radius = Math.max(median * 3.2, 1e-6);
-  const grid = makeGrid(positions, alive, ok, radius / 1.5);
-  const nb = [];
-  let flattened = 0, skipped = 0;
+  const radius = Math.max(median * 3, 1e-6);
+  const grid = makeGrid(positions, alive, ok, radius);
+  const nb = [], nbd = [];
+  let flattened = 0, skipped = 0, sparse = 0, notFlat = 0;
+  // nearest ~20 neighbours: grow the search until there are enough (scans
+  // are denser in some places than others)
+  const nearest = (i) => {
+    for (const mul of [1, 2, 4]) {
+      neighbours(i, positions, grid, radius * mul, nb, 64);
+      if (nb.length >= 12) break;
+    }
+    if (nb.length > 24) {
+      const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      nbd.length = 0;
+      for (const j of nb) { const dx = positions[j * 3] - x, dy = positions[j * 3 + 1] - y, dz = positions[j * 3 + 2] - z; nbd.push([dx * dx + dy * dy + dz * dz, j]); }
+      nbd.sort((a, b) => a[0] - b[0]);
+      nb.length = 0; for (let k = 0; k < 24; k++) nb.push(nbd[k][1]);
+    }
+    return nb;
+  };
   const only = opts.only || null;   // optional mask: only these splats (e.g. a selection)
 
   for (let i = 0; i < n; i++) {
     if (!ok[i] || (only && !only[i])) continue;
-    neighbours(i, positions, grid, radius, nb);
-    if (nb.length < 6) { skipped++; continue; }
+    nearest(i);
+    if (nb.length < 6) { skipped++; sparse++; continue; }
     // centroid + covariance (centre included)
     let cx = positions[i * 3], cy = positions[i * 3 + 1], cz = positions[i * 3 + 2];
     const m = nb.length + 1;
@@ -178,7 +194,7 @@ export function planFlatten(state, opts = {}) {
     acc(i); for (const j of nb) acc(j);
     const e = eigenSym3([xx / m, xy / m, xz / m, yy / m, yz / m, zz / m]);
     const spread = Math.sqrt(Math.max(e.values[1], 1e-30)), thick = Math.sqrt(Math.max(e.values[2], 0));
-    if (thick > spread * set.planar) { skipped++; continue; }     // corner, edge or noise: leave alone
+    if (thick > spread * set.planar) { skipped++; notFlat++; continue; }     // corner, edge or noise: leave alone
     const nrm = norm(e.vectors[2]);
 
     // 1. onto the plane
@@ -217,7 +233,7 @@ export function planFlatten(state, opts = {}) {
     }
     flattened++;
   }
-  return { ok: true, pos, rot, scl, stats: { flattened, skipped, median: +median.toPrecision(4), strength: Math.round(set.s * 100), ms: Date.now() - t0 } };
+  return { ok: true, pos, rot, scl, stats: { flattened, skipped, sparse, notFlat, median: +median.toPrecision(4), strength: Math.round(set.s * 100), ms: Date.now() - t0 } };
 }
 
 /** Apply a plan in place. Returns { edited: Uint8Array (size edits), moved, turned }. */

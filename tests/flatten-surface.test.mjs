@@ -47,8 +47,14 @@ for (let i = 0; i < N; i++) {
 }
 assert.ok(aligned / checked > 0.9, `splats lie flat in the surface (${aligned}/${checked})`);
 assert.equal(ratioOk, checked, 'every flattened splat is a proper disc (no needles)');
-// the ball is not a plane at this scale: left alone
-let ballTouched = 0; for (let i = N; i < N + B; i++) if (plan.pos.has(i)) ballTouched++;
-assert.ok(ballTouched < B * 0.25, `round shapes are not flattened (${ballTouched}/${B})`);
+// a round shape keeps its shape: its splats lie tangent to the ball, the radius barely changes
+let rsum = 0, tangent = 0, touched = 0;
+for (let i = N; i < N + B; i++) {
+  const d = [positions[i * 3] - 5, positions[i * 3 + 1] - 5, positions[i * 3 + 2] - 5]; const rr = Math.hypot(...d); rsum += rr;
+  if (plan.rot.has(i)) { touched++; const qq = [...rotation.subarray(i * 4, i * 4 + 4)]; const sz = [scaleXYZ[i * 3], scaleXYZ[i * 3 + 1], scaleXYZ[i * 3 + 2]];
+    if (Math.abs(quatAxis(qq, sz.indexOf(Math.min(...sz))).reduce((s2, c, k) => s2 + c * d[k] / rr, 0)) > 0.8) tangent++; }
+}
+assert.ok(Math.abs(rsum / B - 0.3) < 0.03, `ball keeps its radius (${(rsum / B).toFixed(3)})`);
+assert.ok(!touched || tangent / touched > 0.8, `splats on a ball lie tangent to it (${tangent}/${touched})`);
 assert.equal(res.edited.reduce((a, b) => a + b, 0), plan.scl.size);
 console.log('flatten surfaces tests: all checks passed', plan.stats);
