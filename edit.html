@@ -1126,6 +1126,10 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
             <input type="checkbox" id="despikeFlatten" checked style="width:14px;height:14px">
             Flatten surfaces (lay splats flat, smooth bumps)
           </label>
+          <label style="display:flex;align-items:center;gap:8px;margin:2px 0 2px;font-size:11px;cursor:pointer;opacity:.9" title="Fits the real curve of each surface (not just a flat plane), ignores stray splats, and runs twice. Best before Mesh &amp; Print: an even skin gives an even mesh.">
+            <input type="checkbox" id="despikePrecise" checked style="width:14px;height:14px">
+            Precise — keeps curves, even skin for meshes (slower)
+          </label>
           <label style="display:flex;align-items:center;gap:8px;margin:2px 0 2px;font-size:11px;cursor:pointer;opacity:.9">
             <input type="checkbox" id="despikeSelOnly" style="width:14px;height:14px">
             Only the selected points
@@ -1959,7 +1963,7 @@ import { decodeNif, encodeNif, geometryToSplatRows, downloadNif } from './js/mod
 import { createDocumentModel, allocateGaussianIds, compactDocumentModel, syncDocumentComponentsFromMesh, UnifiedEditHistory } from './js/modules/document-model.js';
 import { planSmoothSoften, applySmoothSoften } from './js/modules/smooth-soften.js?v=20261203-devices02';
 import { planDespike, applyDespike } from './js/modules/despike.js?v=20261203-clean01';
-import { planFlatten, applyFlatten } from './js/modules/flatten-surface.js?v=20261203-flat02';
+import { planFlatten, planFlattenPasses, applyFlatten } from './js/modules/flatten-surface.js?v=20261203-precise01';
 import { normalizeMeshComponents } from './js/modules/mesh-component-contract.js';
 import { assignGaussianMemberships } from './js/modules/gaussian-component-membership.js';
 
@@ -4651,13 +4655,15 @@ function _despikeState() {
 function _despikeOpts() {
   const strength = Number($('despikeStrength').value);
   const only = $('despikeSelOnly')?.checked && S.selected?.some?.(v => v) ? Uint8Array.from(S.selected) : null;
-  return { strength, removeLoose: $('despikeRemove').checked, flatten: $('despikeFlatten')?.checked !== false, only };
+  return { strength, removeLoose: $('despikeRemove').checked, flatten: $('despikeFlatten')?.checked !== false, precise: $('despikePrecise')?.checked !== false, only };
 }
 /** Plan both passes: flatten (on a scratch copy) then trim spikes on the flattened result. */
 function _planCleanFlatten(state, o) {
   let flat = null, work = state;
   if (o.flatten) {
-    flat = planFlatten(state, { strength: o.strength, only: o.only });
+    flat = o.precise
+      ? planFlattenPasses(state, { strength: o.strength, only: o.only, passes: 2 })
+      : planFlatten(state, { strength: o.strength, only: o.only });
     if (!flat.ok) return { ok: false, error: flat.error };
     // despike must see the flattened sizes: plan it on copies
     work = { ...state, positions: Float32Array.from(state.positions), scaleXYZ: Float32Array.from(state.scaleXYZ), rotation: state.rotation ? Float32Array.from(state.rotation) : null, scale: null, selected: null };
