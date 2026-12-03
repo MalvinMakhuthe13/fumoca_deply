@@ -75,3 +75,9 @@ console.log('flatten surfaces tests: all checks passed', plan.stats);
   assert.ok(Math.abs(meanR - 1) < 0.004, `the curve keeps its size (${meanR.toFixed(4)})`);
   console.log('precise curved-surface checks passed');
 }
+{
+  const { readFile } = await import('node:fs/promises');
+  const mp = await readFile(new URL('../js/modules/studio-mesh-print.js', import.meta.url), 'utf8');
+  assert.equal((mp.match(/id="meshSmooth"/g) || []).length, 1, 'one #meshSmooth (the clean-up slider used to be ignored: duplicate id)');
+  assert.match(mp, /smoothSurface\(m, \{ strength: sliderVal\('#meshCleanSmooth'\) \}\)/);
+}

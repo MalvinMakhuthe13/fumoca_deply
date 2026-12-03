@@ -152,7 +152,7 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
         <div class="hint">For lumpy surfaces, frayed edges, stretched spikes and speckled colours. Each step can be undone with Undo in the top bar.</div>
         <button type="button" class="ac-btn lime full" id="meshAutoClean" style="margin-top:6px">✨ Auto clean (spikes, edge, smooth, colours)</button>
         <div class="ctrl-row" style="margin-top:8px"><span class="ctrl-label">Smoothing</span><span class="ctrl-val" id="meshSmoothVal">40%</span></div>
-        <input type="range" id="meshSmooth" min="0.05" max="1" step="0.05" value="0.4" style="width:100%">
+        <input type="range" id="meshCleanSmooth" min="0.05" max="1" step="0.05" value="0.4" style="width:100%">
         <div class="btn-grid col2" style="margin-top:6px">
           <button type="button" class="ac-btn full" id="meshSmoothBtn">Smooth surface</button>
           <button type="button" class="ac-btn full" id="meshSpikesBtn">Remove spikes</button>
@@ -2281,15 +2281,15 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
     } catch (e) { meshStatus(label + ' failed: ' + (e.message || e)); }
   };
   const sliderVal = (id) => Number(container.querySelector(id)?.value || 0);
-  container.querySelector('#meshSmooth')?.addEventListener('input', (e) => { container.querySelector('#meshSmoothVal').textContent = Math.round(e.target.value * 100) + '%'; });
+  container.querySelector('#meshCleanSmooth')?.addEventListener('input', (e) => { container.querySelector('#meshSmoothVal').textContent = Math.round(e.target.value * 100) + '%'; });
   container.querySelector('#meshSimplify')?.addEventListener('input', (e) => { container.querySelector('#meshSimplifyVal').textContent = Math.round(e.target.value * 100) + '%'; });
   container.querySelector('#meshAutoClean')?.addEventListener('click', async () => {
     const { autoClean } = await import('./mesh-cleanup.js');
-    applyCleanup('Auto clean', (m) => { const r = autoClean(m, { smooth: sliderVal('#meshSmooth') }); return { mesh: r.mesh, note: r.log.join(', ') }; });
+    applyCleanup('Auto clean', (m) => { const r = autoClean(m, { smooth: sliderVal('#meshCleanSmooth') }); return { mesh: r.mesh, note: r.log.join(', ') }; });
   });
   container.querySelector('#meshSmoothBtn')?.addEventListener('click', async () => {
     const { smoothSurface } = await import('./mesh-cleanup.js');
-    applyCleanup('Smooth surface', (m) => { const r = smoothSurface(m, { strength: sliderVal('#meshSmooth') }); return { mesh: r.mesh, note: `${r.iterations} passes` }; });
+    applyCleanup('Smooth surface', (m) => { const r = smoothSurface(m, { strength: sliderVal('#meshCleanSmooth') }); return { mesh: r.mesh, note: `${r.iterations} passes` }; });
   });
   container.querySelector('#meshSpikesBtn')?.addEventListener('click', async () => {
     const { removeSpikes } = await import('./mesh-cleanup.js');
