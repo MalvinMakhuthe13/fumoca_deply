@@ -519,7 +519,9 @@ class DevicePreviewController {
     }
     if (token !== this._checkToken) return;
     await sleep(1200);
-    const fps = await new Promise((resolve) => {
+    // a hidden tab or pane throttles frames: no number beats a wrong one
+    const visible = document.visibilityState === 'visible';
+    const fps = !visible ? null : await new Promise((resolve) => {
       let frames = 0; const t0 = performance.now();
       const tick = () => {
         frames++;

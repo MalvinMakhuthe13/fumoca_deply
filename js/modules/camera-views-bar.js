@@ -15,9 +15,10 @@ function ensureStyles() {
   style.id = BAR_ID + 'Css';
   style.textContent = `
     #${BAR_ID} {
-      position: fixed; left: 50%; transform: translateX(-50%);
+      /* bottom-left, clear of the menu and "Add viewpoints" buttons on the right */
+      position: fixed; left: calc(12px + env(safe-area-inset-left, 0px));
       bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 60;
-      display: flex; gap: 6px; align-items: center; max-width: calc(100vw - 24px);
+      display: flex; gap: 6px; align-items: center; max-width: calc(100vw - 176px);
       padding: 6px; border-radius: 999px; overflow-x: auto; scrollbar-width: none;
       background: rgba(8,10,14,.72); border: 1px solid rgba(255,255,255,.14);
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
