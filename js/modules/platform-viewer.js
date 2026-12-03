@@ -13,7 +13,7 @@ let current = null;
  * carries a flip/rotation; measuring in its own space put the base on top of
  * upside-down scans. Uses every splat (strided to ~150k) and its size.
  */
-function sampleSeat(mesh, group) {
+function sampleSeat(mesh, group, flip = false) {
   const xs = [], ys = [], zs = [], ext = [];
   const splats = mesh?.packedSplats || mesh?.splats;
   if (splats?.forEachSplat) {
@@ -30,7 +30,7 @@ function sampleSeat(mesh, group) {
         if (opacity !== undefined && opacity < 0.05) return;           // haze does not sit on anything
         v.copy(center).applyMatrix4(toParent);
         if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) return;
-        xs.push(v.x); ys.push(v.y); zs.push(v.z);
+        xs.push(v.x); ys.push(flip ? -v.y : v.y); zs.push(v.z);
         ext.push(scales ? Math.max(scales.x, scales.y, scales.z) * k : 0);
       });
     } catch (_) {}
@@ -41,10 +41,18 @@ function sampleSeat(mesh, group) {
       const parentInv = new THREE.Matrix4();
       if (group.parent) { group.parent.updateMatrixWorld(true); parentInv.copy(group.parent.matrixWorld).invert(); box.applyMatrix4(parentInv); }
       const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
-      return { center: [c.x, c.y, c.z], minY: box.min.y, footprint: Math.max(s.x, s.z, 1e-4) };
+      return { center: [c.x, flip ? -c.y : c.y, c.z], minY: flip ? -box.max.y : box.min.y, footprint: Math.max(s.x, s.z, 1e-4) };
     }
   }
   return seatFromSplats(xs, ys, zs, ext);
+}
+
+/** True when the viewer shows this scan with world −Y as up. */
+export function upsideDown(camera) {
+  const up = camera?.up;
+  if (!up) return false;
+  const ax = Math.abs(up.x), ay = Math.abs(up.y), az = Math.abs(up.z);
+  return ay >= ax && ay >= az && up.y < 0;
 }
 
 export async function restorePlatform(saved) {
@@ -56,20 +64,29 @@ export async function restorePlatform(saved) {
   if (!group || !scene) return false;
   if (current?.group === group) return true;
   group.updateMatrixWorld(true);
-  const seat = sampleSeat(mesh, group);
+  // Many scans are stored Y-down (the viewer then turns its camera over).
+  // "Under the object" is where the camera's up points away from.
+  const flip = upsideDown(window._fumocaViewerCamera);
+  const seat = sampleSeat(mesh, group, flip);
   if (!seat) return false;
 
-  // rig (pivot at the seat point) → [base, holder → published group]
+  // upright (seat point, turned over for Y-down scans) → rig (spin/tilt)
+  //   → [base, holder → published group]
+  const upright = new THREE.Group(); upright.name = 'fumoca-presentation-upright';
   const rig = new THREE.Group(); rig.name = 'fumoca-presentation-root';
   const base = new THREE.Group(); base.name = 'fumoca-platform-base';
   const holder = new THREE.Group(); holder.name = 'fumoca-presentation-splats';
-  // Seat point, already in the parent's space.
-  const pivot = new THREE.Vector3(seat.center[0], seat.minY - seat.footprint * (cfg.drop / 100), seat.center[2]);
+  const seatY = seat.minY - seat.footprint * (cfg.drop / 100);
+  const pivot = new THREE.Vector3(seat.center[0], flip ? -seatY : seatY, seat.center[2]);
   const parent = group.parent || scene;
-  parent.add(rig);
-  rig.position.copy(pivot);
+  parent.add(upright);
+  upright.position.copy(pivot);
+  if (flip) upright.rotation.x = Math.PI;
+  upright.add(rig);
   rig.add(base); rig.add(holder);
-  holder.position.copy(pivot).negate();   // keeps the splat exactly where it was
+  // holder undoes upright so the splat stays exactly where it was
+  if (flip) { holder.rotation.x = Math.PI; holder.position.set(-pivot.x, pivot.y, pivot.z); }
+  else holder.position.copy(pivot).negate();
   holder.add(group);
   if (!scene.getObjectByName('fumoca-platform-light')) {
     const key = new THREE.DirectionalLight(0xffffff, 1.2); key.position.set(1, 2, 1.5); key.name = 'fumoca-platform-light';
@@ -93,7 +110,7 @@ export async function restorePlatform(saved) {
     };
     raf = requestAnimationFrame(tick);
   }
-  current = { group, rig, stop() { cancelAnimationFrame(raf); } };
+  current = { group, rig: upright, stop() { cancelAnimationFrame(raf); } };
   globalThis.dispatchEvent?.(new CustomEvent('fumoca:platformRestored', { detail: cfg }));
   return true;
 }

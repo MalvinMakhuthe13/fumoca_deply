@@ -1600,7 +1600,7 @@ function destroyPlyViewer() {
   _publishedSparkRenderer = null;
   if (window._fumocaPublishedSpark) window._fumocaPublishedSpark = null;
   window._fumocaPublishedSparkGroup = null; window._fumocaPublishedSparkMesh = null;
-  import('./platform-viewer.js?v=20261203-platform01').then(m => m.clearPlatform()).catch(() => {});
+  import('./platform-viewer.js?v=20261203-platform02').then(m => m.clearPlatform()).catch(() => {});
   if (window.FumocaPosterPicking) window.FumocaPosterPicking = null;
   _plyScene = _plyCamera = _plyControls = null;
 }

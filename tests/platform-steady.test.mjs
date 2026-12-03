@@ -36,4 +36,7 @@ const viewer = await readFile(new URL('../js/modules/platform-viewer.js', import
 assert.match(viewer, /multiplyMatrices\(group\.matrix, mesh\.matrix\)/, 'viewer seats in the parent space (flipped scans got the base on top)');
 assert.doesNotMatch(viewer, /\.applyMatrix4\(group\.matrix\);/);
 
+
+assert.match(viewer, /export function upsideDown\(camera\)/, 'Y-down scans: the base goes where the camera says down is');
+assert.match(viewer, /if \(flip\) \{ holder\.rotation\.x = Math\.PI; holder\.position\.set\(-pivot\.x, pivot\.y, pivot\.z\); \}/);
 console.log('platform steady tests: all checks passed');
