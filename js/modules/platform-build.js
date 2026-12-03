@@ -29,7 +29,8 @@ export function normalizePlatformConfig(input = {}) {
   const c = input && typeof input === 'object' ? input : {};
   const d = DEFAULT_PLATFORM;
   const logo = typeof c.logoSrc === 'string' ? c.logoSrc : null;
-  const safeLogo = logo && (/^https:\/\//i.test(logo) || /^data:image\/(png|jpeg|webp);base64,/i.test(logo)) ? logo : null;
+  // https image or a small embedded PNG/JPEG/WEBP (≤ 700 kB) — never SVG or script URLs
+  const safeLogo = logo && logo.length <= 700_000 && (/^https:\/\/[^\s"'<>]+$/i.test(logo) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(logo)) ? logo : null;
   return {
     enabled: c.enabled === true,
     shape: ['circle', 'square', 'rect'].includes(c.shape) ? c.shape : d.shape,
@@ -117,7 +118,10 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     (Array.isArray(child.material) ? child.material : [child.material]).forEach(m => { if (m && m.map !== _wood) m.dispose?.(); });
   }
   const { width, depth, height } = platformMetrics(cfg, footprint);
-  const side = new THREE.MeshStandardMaterial({ color: 0x101010, roughness: 0.42, metalness: 0.45 });
+  // The body's top face and the cap's bottom face share a plane. Push the body
+  // back in depth so the cap always wins: without this the two fight and the
+  // platform blinks in black wedges (seen from below, on tilt and on the turntable).
+  const side = new THREE.MeshStandardMaterial({ color: 0x101010, roughness: 0.42, metalness: 0.45, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   const top = topMaterial(THREE, cfg.material);
   const capH = Math.max(height * 0.1, footprint * 0.004);
   const bodyH = Math.max(height - capH, height * 0.55);
@@ -171,6 +175,29 @@ export async function logoFileToDataUrl(file, maxSide = 512) {
   c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
   bitmap.close?.();
   return c.toDataURL('image/png');
+}
+
+/**
+ * Seat from splat centres AND their vertical size. A Gaussian reaches below
+ * its centre; seating on centres alone pushes the lowest splats into the
+ * platform, and the edge where the top surface cuts them shimmers as the view
+ * or the turntable moves (the "blinking"). ext[i] is splat i's vertical reach.
+ */
+export function seatFromSplats(xs, ys, zs, ext = null) {
+  const seat = seatFromPoints(xs, ys, zs);
+  if (!seat) return null;
+  if (!ext || ext.length !== ys.length) {
+    seat.minY -= seat.footprint * 0.004;
+    return seat;
+  }
+  const bottoms = new Float64Array(ys.length);
+  for (let i = 0; i < ys.length; i++) bottoms[i] = ys[i] - Math.max(0, Number(ext[i]) || 0);
+  bottoms.sort();
+  const lowBottom = bottoms[Math.min(bottoms.length - 1, Math.round(0.005 * (bottoms.length - 1)))];
+  // never further down than 4 % of the footprint (a stray floater must not drop the platform)
+  const floor = seat.minY - seat.footprint * 0.04;
+  seat.minY = Math.max(floor, Math.min(seat.minY, lowBottom)) - seat.footprint * 0.0015;
+  return seat;
 }
 
 /** Robust seat box from sampled splat centres: ignores stray floaters. */

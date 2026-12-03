@@ -4,31 +4,47 @@
  * base, so orbit, zoom and the optional turntable move them as one object.
  */
 import * as THREE from 'three';
-import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromPoints } from './platform-build.js';
+import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromSplats } from './platform-build.js?v=20261203-platform01';
 
 let current = null;
 
+/**
+ * Seat in the PARENT's space (where the rig lives). The published group often
+ * carries a flip/rotation; measuring in its own space put the base on top of
+ * upside-down scans. Uses every splat (strided to ~150k) and its size.
+ */
 function sampleSeat(mesh, group) {
-  const xs = [], ys = [], zs = [];
+  const xs = [], ys = [], zs = [], ext = [];
   const splats = mesh?.packedSplats || mesh?.splats;
   if (splats?.forEachSplat) {
+    mesh.updateMatrix?.(); group.updateMatrix?.();
+    const toParent = new THREE.Matrix4().multiplyMatrices(group.matrix, mesh.matrix);
+    const scaleK = new THREE.Vector3().setFromMatrixScale(toParent);
+    const k = Math.max(Math.abs(scaleK.x), Math.abs(scaleK.y), Math.abs(scaleK.z)) || 1;
+    const total = Number(mesh.numSplats || splats.numSplats || 0);
+    const stride = total > 150000 ? Math.ceil(total / 150000) : 1;
     const v = new THREE.Vector3();
     try {
-      splats.forEachSplat((index, center) => {
-        if ((index & 7) !== 0 || !center) return;
-        v.copy(center).applyMatrix4(mesh.matrix);      // into group space
+      splats.forEachSplat((index, center, scales, quaternion, opacity) => {
+        if (index % stride !== 0 || !center) return;
+        if (opacity !== undefined && opacity < 0.05) return;           // haze does not sit on anything
+        v.copy(center).applyMatrix4(toParent);
+        if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) return;
         xs.push(v.x); ys.push(v.y); zs.push(v.z);
+        ext.push(scales ? Math.max(scales.x, scales.y, scales.z) * k : 0);
       });
     } catch (_) {}
   }
   if (xs.length < 20 && group) {
     const box = new THREE.Box3().setFromObject(group);
     if (!box.isEmpty()) {
+      const parentInv = new THREE.Matrix4();
+      if (group.parent) { group.parent.updateMatrixWorld(true); parentInv.copy(group.parent.matrixWorld).invert(); box.applyMatrix4(parentInv); }
       const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
       return { center: [c.x, c.y, c.z], minY: box.min.y, footprint: Math.max(s.x, s.z, 1e-4) };
     }
   }
-  return seatFromPoints(xs, ys, zs);
+  return seatFromSplats(xs, ys, zs, ext);
 }
 
 export async function restorePlatform(saved) {
@@ -47,9 +63,8 @@ export async function restorePlatform(saved) {
   const rig = new THREE.Group(); rig.name = 'fumoca-presentation-root';
   const base = new THREE.Group(); base.name = 'fumoca-platform-base';
   const holder = new THREE.Group(); holder.name = 'fumoca-presentation-splats';
-  // Seat point in the group's own space → its parent's space.
-  const pivot = new THREE.Vector3(seat.center[0], seat.minY - seat.footprint * (cfg.drop / 100), seat.center[2])
-    .applyMatrix4(group.matrix);
+  // Seat point, already in the parent's space.
+  const pivot = new THREE.Vector3(seat.center[0], seat.minY - seat.footprint * (cfg.drop / 100), seat.center[2]);
   const parent = group.parent || scene;
   parent.add(rig);
   rig.position.copy(pivot);
