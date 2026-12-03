@@ -209,6 +209,9 @@ const state = {
   hotspots: [],
   activeId: null,
   canManage: false,
+  // Published viewers show hotspot pins by default; Studio starts clean so
+  // authors can work on the scene without persistent marker clutter.
+  markersVisible: true,
   loaded: false,
   saving: false,
   tourIndex: -1,
@@ -1263,6 +1266,8 @@ function renderHotspots() {
   window._fumocaHotspots = state.hotspots.slice();
   if (!hotspotLayer) return;
   hotspotLayer.innerHTML = '';
+  hotspotLayer.style.display = state.markersVisible ? '' : 'none';
+  hotspotLayer.style.pointerEvents = state.markersVisible ? 'auto' : 'none';
   for (const h of state.hotspots) {
     const pos = getRenderPosition(h);
     const el = document.createElement('button');
@@ -1762,6 +1767,7 @@ function renderPanel() {
       <div class="e-control">
         <div class="e-label"><span>Experience actions</span><span class="e-val">${state.saving ? 'Saving…' : 'Ready'}</span></div>
         <button class="e-btn e-btn-primary" id="hsNextTour">Next hotspot</button>
+        <button class="e-btn e-btn-ghost" id="hsToggleMarkers">${state.markersVisible ? 'Hide scene markers' : 'Show scene markers'}</button>
         <button class="e-btn e-btn-warn" id="hsToggleTour">${state.tourActive ? 'Stop tour' : 'Start tour'}</button>
         <button class="e-btn e-btn-ghost" id="hsPresentBtn">${document.fullscreenElement ? '🡼 Exit present' : '🎦 Present'}</button>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:rgba(255,255,255,.6);margin-left:8px;">
@@ -1788,6 +1794,11 @@ function renderPanel() {
 
   hotspotPanel.querySelector('#hsPanelClose')?.addEventListener('click', () => openPanel(false));
   hotspotPanel.querySelector('#hsNextTour')?.addEventListener('click', nextHotspot);
+  hotspotPanel.querySelector('#hsToggleMarkers')?.addEventListener('click', () => {
+    state.markersVisible = !state.markersVisible;
+    renderHotspots();
+    renderPanel();
+  });
   hotspotPanel.querySelector('#hsToggleTour')?.addEventListener('click', () => { if (state.tourActive) stopTour(); else startTour(); });
   hotspotPanel.querySelector('#hsTourLoop')?.addEventListener('change', (e) => { state.tourLoop = e.target.checked; });
   hotspotPanel.querySelector('#hsPresentBtn')?.addEventListener('click', () => {
@@ -2061,7 +2072,10 @@ function attachUi() {
 async function init() {
   // In editor context, always allow management (user is editing their own splat)
   const isEditor = !!document.getElementById('brushRing');
-  if (isEditor) state.canManage = true;
+  if (isEditor) {
+    state.canManage = true;
+    state.markersVisible = false;
+  }
   else await detectManagePermission();
   await loadHotspots();
   attachUi();
@@ -2099,6 +2113,22 @@ function _showFullscreenPrompt() {
 window._fumocaTour = { start: startTour, stop: stopTour, next: nextHotspot };
 window._fumocaHotspots = state.hotspots.slice();
 window._fumocaOpenNestedSplat = openNestedSplat;
+window.FumocaHotspotPro = {
+  openPanel,
+  openNestedSplat,
+  getHotspots:() => state.hotspots.slice(),
+  areMarkersVisible:() => state.markersVisible,
+  setMarkersVisible(value) {
+    state.markersVisible = !!value;
+    renderHotspots();
+    renderPanel();
+    window.dispatchEvent(new CustomEvent('fumoca:hotspotMarkerVisibilityChanged', {
+      detail:{ visible:state.markersVisible },
+    }));
+    return state.markersVisible;
+  },
+};
+// Expose cache so editor can invalidate it after edits
 window._fumocaHotspotPointCloudCache = pointCloudCache;
 window._fumocaActivateHotspot = function (h) {
   if (!h) return;

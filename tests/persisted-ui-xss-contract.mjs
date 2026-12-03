@@ -7,8 +7,17 @@ assert.match(camera, /data-go="\$\{escapeHtml\(b\.id\)\}"/, 'bookmark IDs must b
 assert.match(camera, /data-del="\$\{escapeHtml\(b\.id\)\}"/, 'delete IDs must be escaped in HTML attributes');
 
 const timeline = await readFile(new URL('../js/modules/studio-timeline.js', import.meta.url), 'utf8');
-assert.match(timeline, /escapeHtml\(st\.step_label \|\| 'Keyframe '/, 'persisted timeline labels must be escaped');
-assert.match(timeline, /Number\(st\.time_offset \|\| 0\)\.toFixed\(1\)/, 'timeline timestamps must be normalized before formatting');
+// Camera Director timeline (3 Dec 2026): persisted view names and ids are
+// escaped by esc() before any innerHTML; times are numeric.
+const escSource = timeline.match(/const esc = value => String\(value \?\? ''\)\.replace\(\/\[&<>"'\]\/g, ch => \(\{\s*'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'\s*\}\[ch\]\)\);/);
+assert.ok(escSource, 'timeline must define esc() covering & < > " \'');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[ch]));
+assert.equal(esc('<img src=x onerror=alert(1)>"\''), '&lt;img src=x onerror=alert(1)&gt;&quot;&#39;');
+assert.match(timeline, /const title=esc\(item\.step_label\|\|'Camera view '\+\(index\+1\)\)/, 'persisted camera view names must be escaped');
+assert.match(timeline, /const id=esc\(item\.id\|\|index\)/, 'camera view ids must be escaped in attributes');
+assert.match(timeline, /value="\$\{esc\(item\.step_label\|\|'Camera view'\)\}"/, 'inspector name field must be escaped');
+assert.doesNotMatch(timeline, /\$\{item\.step_label/, 'no raw camera view name may reach HTML');
+assert.match(timeline, /timeLabel\(item\.time_offset\)/, 'times are formatted numerically');
 
 const player = await readFile(new URL('../sdk/fumoc-player.js', import.meta.url), 'utf8');
 const start = player.indexOf('_setStatus(msg,pct){');

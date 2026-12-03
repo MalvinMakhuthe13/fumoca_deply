@@ -1,38 +1,47 @@
-// cap.edited (1) (5f1c66c7, public) has 8 legacy splat_motion_states rows from
-// 22 Nov 2026 that store only the look-at point. The viewer used that point as
-// the camera position too, parking the camera on its target (distance 0).
+// Camera Director integration (3 Dec 2026): keyframes of every era must load
+// safely in the recovered engine, and author media URLs must never execute.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { poseFromMotionState, resolveCameraPosition } from '../js/modules/4d-engine.js';
 
-// The real anchor stored on all 8 rows.
+globalThis.window = globalThis.window || {};
+const { normalizeCameraKeyframe, safeMediaUrl } = await import('../js/modules/camera-keyframe-compat.js');
+
+// 1. Look-at-only rows (cap.edited (1), 22 Nov 2026): no camera position is
+//    invented from the look-at point, so the camera can never park on it.
 const legacy = { time_offset: 0, viewport_anchor: { x: 50, y: 42, wx: -0.14819359779357907, wy: -3.1557310223579402, wz: 0.37916040420532227 } };
-const pose = poseFromMotionState(legacy);
-assert.equal(pose.legacy, true);
-assert.equal(pose.position, null, 'a look-at point is not a camera position');
-assert.deepEqual(pose.target, { x: -0.14819359779357907, y: -3.1557310223579402, z: 0.37916040420532227 });
-assert.equal(pose.fov, null, 'legacy rows never stored a field of view; do not force 60°');
+const l = normalizeCameraKeyframe(legacy);
+assert.equal(l.camera_state, undefined, 'a look-at point is not a camera position');
+assert.equal(l.viewport_anchor.pose, undefined);
 
-// Viewer framed the cap: camera 15.66 from its target (values from production).
-const camera = { x: 12.51, y: 3.03, z: 15.09 };
-const target = { x: -0.04, y: -2.39, z: -0.12 };
-const before = Math.hypot(camera.x - target.x, camera.y - target.y, camera.z - target.z);
-const next = resolveCameraPosition(pose, camera, target);
-const after = Math.hypot(next.x - pose.target.x, next.y - pose.target.y, next.z - pose.target.z);
-assert.ok(after > 1, `camera must not sit on its target (distance ${after})`);
-assert.ok(Math.abs(after - before) < 1e-9, 'orbit distance is preserved');
+// 2. Full Nov-22 poses (main's format) become editable Director views.
+const pose = { version: 1, position: { x: 1, y: 2, z: 3 }, target: { x: 0, y: 0, z: 0 }, quaternion: { x: 0, y: 0.1, z: 0, w: 0.99 }, fov: 50, zoom: 1 };
+const p = normalizeCameraKeyframe({ time_offset: 2, viewport_anchor: { pose } });
+assert.deepEqual(p.camera_state.position, [1, 2, 3]);
+assert.deepEqual(p.camera_state.target, [0, 0, 0]);
+assert.equal(p.camera_state.fov, 50);
 
-// Full v1 poses still use their stored camera position.
-const full = { viewport_anchor: { pose: { version: 1, position: { x: 1, y: 2, z: 3 }, target: { x: 0, y: 0, z: 0 }, quaternion: { x: 0, y: 0, z: 0, w: 1 }, fov: 50, zoom: 1 } } };
-assert.deepEqual(resolveCameraPosition(poseFromMotionState(full), camera, target), { x: 1, y: 2, z: 3 });
-assert.equal(poseFromMotionState({ viewport_anchor: { x: 50, y: 42 } }), null);
+// 3. Director views carry viewport_anchor.pose for the master timeline and
+//    the published viewer.
+const d = normalizeCameraKeyframe({ time_offset: 4, camera_state: { position: [4, 5, 6], target: [1, 1, 1], quaternion: [0, 0, 0, 1], fov: 45, zoom: 1 } });
+assert.deepEqual(d.viewport_anchor.pose.position, { x: 4, y: 5, z: 6 });
+assert.deepEqual(d.viewport_anchor.pose.target, { x: 1, y: 1, z: 1 });
+assert.equal(d.viewport_anchor.pose.version, 1);
+assert.equal(d.viewport_anchor.wx, 1);
 
-// Playback and Studio fly-to both use the offset path for target-only poses.
-const [engine, timeline] = await Promise.all([
-  readFile(new URL('../js/modules/4d-engine.js', import.meta.url), 'utf8'),
-  readFile(new URL('../js/modules/studio-timeline.js', import.meta.url), 'utf8'),
-]);
-assert.match(engine, /const pos = resolveCameraPosition\(\{ target: tgt \}, cam\.position, ctrls\.target\)/);
-assert.doesNotMatch(engine, /position: pt, quaternion: null, target: pt/, 'legacy anchors must not become camera positions');
-assert.match(timeline, /const endPosition = pose\.position \|\| \{/);
-console.log('4D legacy anchors: camera keeps its distance (15.66 → 15.66) instead of parking on the look-at point; full poses unchanged.');
+// 4. Only http(s) and same-origin blob: media URLs survive.
+for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,<script>alert(1)</script>', 'data:audio/wav;base64,AAAA', 'vbscript:x', ' javascript:alert(1)']) {
+  assert.equal(safeMediaUrl(bad), '', `must block ${bad}`);
+}
+assert.equal(safeMediaUrl('https://cdn.example.com/a.mp3'), 'https://cdn.example.com/a.mp3');
+
+// 5. Wiring: audio uses the guard; playback never drives the camera from
+//    wx/wy/wz; the master timeline is paused before the Director plays.
+const engine = await readFile(new URL('../js/modules/4d-engine.js', import.meta.url), 'utf8');
+assert.match(engine, /const audioUrl = safeMediaUrl\(record\?\.ambient_audio_url\)/);
+assert.match(engine, /S\.audioEl=new Audio\(audioUrl\)/);
+assert.doesNotMatch(engine, /new Audio\(record\.ambient_audio_url\)/);
+assert.doesNotMatch(engine, /position\.set\([^)]*\bwx\b/, 'camera position is never set from a look-at anchor');
+assert.match(engine, /FumocaStudioInit\.pause\(\)/);
+assert.match(engine, /states\.forEach\(\(state, index\) => \{ states\[index\] = normalizeCameraKeyframe/, 'saved views keep viewport_anchor.pose in memory too');
+assert.match(engine, /persistMotionStates\(S\.record,states,window\._fumocaSupabase,\{ key:CAMERA_STATES_FIELD \}\)/);
+console.log('Camera Director keyframes: legacy look-at rows stay target-only, Nov-22 poses become editable views, Director views feed the master timeline, unsafe media URLs blocked.');
