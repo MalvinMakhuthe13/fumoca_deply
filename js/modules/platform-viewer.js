@@ -4,7 +4,7 @@
  * base, so orbit, zoom and the optional turntable move them as one object.
  */
 import * as THREE from 'three';
-import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromSplats } from './platform-build.js?v=20261203-platform01';
+import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform03';
 
 let current = null;
 
@@ -96,21 +96,28 @@ export async function restorePlatform(saved) {
   buildPlatform(THREE, base, cfg, seat.footprint, null);
   loadLogoTexture(THREE, cfg.logoSrc).then(tex => { if (tex) buildPlatform(THREE, base, cfg, seat.footprint, tex); });
 
-  let angle = 0, last = 0, raf = 0;
-  const pose = () => {
-    rig.rotation.order = 'YXZ';
-    rig.rotation.set(cfg.tilt * Math.PI / 180, (cfg.spin + angle) * Math.PI / 180, 0);
-  };
-  pose();
+  let last = 0, raf = 0, pause = null;
+  rig.rotation.order = 'YXZ';
+  rig.rotation.set(cfg.tilt * Math.PI / 180, cfg.spin * Math.PI / 180, 0);
   if (cfg.turntable) {
+    // Orbit the camera around the platform, not the object: spinning a
+    // Gaussian object made the scan jump against the base (the blinking).
+    const canvas = window._fumocaViewerRenderer?.domElement || window._plyRenderer?.domElement || null;
+    pause = makeInteractionPause(canvas);
+    const axis = new THREE.Vector3(), centre = new THREE.Vector3(), wq = new THREE.Quaternion();
     const tick = (now) => {
       raf = requestAnimationFrame(tick);
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
-      angle = (angle + cfg.turntable * dt) % 360; pose();
+      const cam = window._fumocaViewerCamera;
+      if (!cam || !dt || pause.paused()) return;
+      rig.updateMatrixWorld(true);
+      axis.set(0, 1, 0).applyQuaternion(rig.getWorldQuaternion(wq));
+      rig.getWorldPosition(centre);
+      orbitCameraAround(cam, window._fumocaViewerControls?.target, centre, axis, -cfg.turntable * dt * Math.PI / 180);
     };
     raf = requestAnimationFrame(tick);
   }
-  current = { group, rig: upright, stop() { cancelAnimationFrame(raf); } };
+  current = { group, rig: upright, orbit: !!cfg.turntable, stop() { cancelAnimationFrame(raf); pause?.dispose(); } };
   globalThis.dispatchEvent?.(new CustomEvent('fumoca:platformRestored', { detail: cfg }));
   return true;
 }

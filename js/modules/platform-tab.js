@@ -3,7 +3,7 @@
  * The Gaussian, the editor points, and the selection overlay stay in one holder.
  * Sliders edit the base only. Spin and tilt rotate the whole rig.
  */
-import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromSplats } from './platform-build.js?v=20261203-platform01';
+import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform03';
 
 (function () {
   if (window.__fumocaPlatformReady) return;
@@ -11,7 +11,8 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
 
   const state = { ...DEFAULT_PLATFORM };
   let baseGroup = null;
-  let turntableAngle = 0;
+  let turntableAngle = 0;   // kept 0: the turntable orbits the camera now
+  let interactionPause = null;
   let lastFrame = 0;
   let changeTimer = 0;
   let root = null;
@@ -304,7 +305,19 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
     const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
     lastFrame = now;
     if (!active) return;
-    if (state.turntable) { turntableAngle = (turntableAngle + state.turntable * dt) % 360; applyPose(); }
+    if (state.turntable && root) {
+      // orbit the camera, not the object (spinning the scan made it blink against the base)
+      const cam = window._fumocaStudioCamera || window.camera;
+      const controls = window._fumocaStudioControls || window.controls;
+      const T = THREE();
+      if (!interactionPause) interactionPause = makeInteractionPause((window._fumocaStudioRenderer || window.renderer)?.domElement);
+      if (cam && T && !interactionPause.paused()) {
+        root.updateMatrixWorld(true);
+        const axis = new T.Vector3(0, 1, 0).applyQuaternion(root.getWorldQuaternion(new T.Quaternion()));
+        const centre = root.getWorldPosition(new T.Vector3());
+        orbitCameraAround(cam, controls?.target, centre, axis, -T.MathUtils.degToRad(state.turntable * dt));
+      }
+    }
     adoptVisuals();
     const overlay = selectionOverlay();
     if (overlay) overlay.visible = false;

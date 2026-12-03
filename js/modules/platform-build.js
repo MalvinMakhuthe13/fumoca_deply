@@ -213,3 +213,51 @@ export function seatFromPoints(xs, ys, zs) {
     footprint: Math.max(max[0] - min[0], max[2] - min[2], 1e-4),
   };
 }
+
+/**
+ * Turntable by orbiting the CAMERA around the platform's axis instead of
+ * spinning the object. Spinning a Gaussian object makes the renderer redo every
+ * splat's world position in the background; that lands a frame or more after
+ * the (instant) base moves, so the scan jumps against the base — the blinking.
+ * Moving the camera needs no such update, so base and scan stay locked.
+ *
+ * Rotates camera position, orientation, up, and the controls' target about the
+ * axis through `pivot`. Returns false when there is nothing to move.
+ */
+export function orbitCameraAround(camera, target, pivot, axis, radians) {
+  if (!camera?.position || !camera?.quaternion || !pivot || !axis || !Number.isFinite(radians) || radians === 0) return false;
+  const P = camera.position.constructor;           // THREE.Vector3 without importing three here
+  const Q = camera.quaternion.constructor;          // THREE.Quaternion
+  const q = new Q().setFromAxisAngle(axis.clone().normalize(), radians);
+  const rel = new P().subVectors(camera.position, pivot).applyQuaternion(q);
+  camera.position.copy(pivot).add(rel);
+  camera.quaternion.premultiply(q);
+  camera.up.applyQuaternion(q);
+  if (target?.isVector3) {
+    const t = new P().subVectors(target, pivot).applyQuaternion(q);
+    target.copy(pivot).add(t);
+  }
+  camera.updateMatrixWorld?.();
+  return true;
+}
+
+/** Pauses an automatic turntable while a person is dragging, and for a moment after. */
+export function makeInteractionPause(element, holdMs = 1500) {
+  let down = false, until = 0;
+  const on = () => { down = true; };
+  const off = () => { down = false; until = performance.now() + holdMs; };
+  element?.addEventListener?.('pointerdown', on);
+  globalThis.addEventListener?.('pointerup', off);
+  globalThis.addEventListener?.('pointercancel', off);
+  element?.addEventListener?.('wheel', off, { passive: true });
+  return {
+    paused: () => down || performance.now() < until,
+    dispose() {
+      element?.removeEventListener?.('pointerdown', on);
+      globalThis.removeEventListener?.('pointerup', off);
+      globalThis.removeEventListener?.('pointercancel', off);
+      element?.removeEventListener?.('wheel', off);
+    },
+  };
+}
+
