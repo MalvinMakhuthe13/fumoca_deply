@@ -42,3 +42,4 @@ assert.match(viewer, /if \(flip\) \{ holder\.rotation\.x = Math\.PI; holder\.pos
 console.log('platform steady tests: all checks passed');
 const tab = await readFile(new URL('../js/modules/platform-tab.js', import.meta.url), 'utf8');
 assert.match(tab, /if \(!\(window\.S\?\.positions && window\.S\?\.alive\) && splats\?\.forEachSplat/, 'Studio seats on the editor positions, not Spark\'s next-frame copy');
+assert.match(build, /for \(const child of group\.children\) child\.renderOrder = -10;/, 'base always drawn before the splats (order flips made it flash over the scan)');

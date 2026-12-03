@@ -4,7 +4,7 @@
  * base, so orbit, zoom and the optional turntable move them as one object.
  */
 import * as THREE from 'three';
-import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform03';
+import { buildPlatform, normalizePlatformConfig, loadLogoTexture, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform04';
 
 let current = null;
 

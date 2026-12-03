@@ -151,6 +151,11 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     ring.position.y = -height + Math.max(height * 0.22, radius * 0.02);
     group.add(ring);
   }
+  // Draw the base BEFORE the splats, always. three.js orders opaque objects
+  // by distance; as the view turns, the base and the splat object kept
+  // swapping order, so the base flashed over the scan and back (blinking).
+  // Drawn first with depth, the splats are then correctly hidden/shown by it.
+  for (const child of group.children) child.renderOrder = -10;
   if (logoTexture) {
     const span = Math.min(width, cfg.shape === 'rect' ? depth : width) * (cfg.logoScale / 100);
     const logo = new THREE.Mesh(new THREE.PlaneGeometry(span, span),
@@ -159,7 +164,7 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     logo.rotation.x = Math.PI / 2;
     logo.rotation.z = cfg.logoRot * Math.PI / 180;
     logo.position.set(0, -height - Math.max(footprint * 0.002, 0.001), (cfg.logoShift / 100) * width * 0.5);
-    logo.renderOrder = 3;
+    logo.renderOrder = -9;   // after the base, still before the splats
     group.add(logo);
   }
   return { width, depth, height };

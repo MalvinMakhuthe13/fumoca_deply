@@ -3,7 +3,7 @@
  * The Gaussian, the editor points, and the selection overlay stay in one holder.
  * Sliders edit the base only. Spin and tilt rotate the whole rig.
  */
-import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform03';
+import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform04';
 
 (function () {
   if (window.__fumocaPlatformReady) return;
