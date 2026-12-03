@@ -226,6 +226,8 @@ jobs:
           node --experimental-default-type=module tests/ply-conversion-metadata.mjs
       - name: Test Poster Composer model and responsive layout
         run: node --experimental-default-type=module tests/poster-composer.mjs
+      - name: Poster looks (one at a time, removable, own framing) and reveal effects
+        run: node --experimental-default-type=module tests/poster-looks-reveal.test.mjs
       - name: Test Studio poster editor overlay geometry
         run: node --experimental-default-type=module tests/poster-editor-overlay.mjs
       - name: Test responsive editorial typography and poster clipping contract

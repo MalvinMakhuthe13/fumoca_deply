@@ -1,7 +1,7 @@
 /**
  * Public viewer: restore magazine text + review video from ?present= / localStorage / meta
  */
-import { initMagazineText, importAll as importMagazine } from './present-magazine-text.js?v=20261127-layouts01';
+import { initMagazineText, importAll as importMagazine } from './present-magazine-text.js?v=20261203-effects01';
 import { restoreFonts } from './present-fonts.js';
 import { filterLayer } from './present-filters.js';
 import inspect from './present-inspect.js';

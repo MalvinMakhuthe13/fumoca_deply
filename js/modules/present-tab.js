@@ -3,9 +3,9 @@
  * Magazine text · Nav · Review video · Save / share (keeps text for viewer)
  */
 import {
-  initMagazineText, addText, updateText, removeText, applyPreset, clearText,
+  initMagazineText, addText, updateText, removeText, applyPreset, clearText, clearLookText,
   exportAll as exportMagazine, importAll as importMagazine, setEditable as setMagEditable, selectText, getSelectedTextId, moveTextLayer,
-} from './present-magazine-text.js?v=20261127-layouts01';
+} from './present-magazine-text.js?v=20261203-effects01';
 import { fontOptions, addFontFile, getCustomFonts, restoreFonts, ensureFontsFor } from './present-fonts.js';
 import { FILTERS, normalizeFilter, filterLayer } from './present-filters.js';
 import inspect from './present-inspect.js';
@@ -13,8 +13,8 @@ import {
   initPresentNav, setNavStops, addNavStop, removeNavStop, clearNavStops, flyToStop,
   stopsFromHotspots, exportStops, importStops,
 } from './present-nav.js';
-import './poster-composer.js?v=20261127-layouts01';
-import { mountPosterViewport } from './poster-viewport.js?v=20261203-devices02';
+import './poster-composer.js?v=20261203-effects01';
+import { mountPosterViewport } from './poster-viewport.js?v=20261203-effects01';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { mountPosterEditorOverlay as createPosterEditorOverlay } from './poster-editor-overlay.js?v=20261108-splatpick01';
 import { mountPosterSceneManager } from './poster-scene-manager.js?v=20261108-multisubject02';
@@ -405,15 +405,41 @@ function mountPanel() {
         <label class="ptp-poster-field">Brightness<input type="range" min="20" max="200" value="100" data-poster-field="backgroundBrightness"></label>
       </div>
     <div class="ptp-section">
-      <div class="ptp-title">Layouts · the scan lives inside the page</div>
-      <div class="ptp-row">
-        <button type="button" data-layout="newspaper">📰 Newspaper</button>
-        <button type="button" data-layout="tabloid">Tabloid</button>
-        <button type="button" data-layout="billboard">Billboard</button>
-        <button type="button" data-layout="polaroid">Instant photo</button>
-        <button type="button" data-layout="vintage">Vintage poster</button>
-        <button type="button" data-layout="street">Street / graffiti</button>
+      <div class="ptp-title">Looks · the scan lives inside the page</div>
+      <div class="ptp-row" data-look-row>
+        <button type="button" data-poster-look="none" title="Remove the look: back to the plain 3D view">✕ No look</button>
+        <button type="button" data-poster-look="newspaper">📰 Newspaper</button>
+        <button type="button" data-poster-look="tabloid">Tabloid</button>
+        <button type="button" data-poster-look="billboard">Billboard</button>
+        <button type="button" data-poster-look="polaroid">Instant photo</button>
+        <button type="button" data-poster-look="vintage">Vintage poster</button>
+        <button type="button" data-poster-look="street">Street / graffiti</button>
       </div>
+      <div class="ptp-status" data-look-status>One look at a time. Each frames the scan its own way; picking another replaces it, and ✕ removes it. Your own text stays.</div>
+    </div>
+    <div class="ptp-section" data-reveal-section>
+      <div class="ptp-title">Reveal · see the scan through…</div>
+      <div class="ptp-row" data-reveal-row>
+        <button type="button" data-reveal-shape="none">✕ None</button>
+        <button type="button" data-reveal-shape="crack">Crack in a wall</button>
+        <button type="button" data-reveal-shape="glass">Broken glass</button>
+        <button type="button" data-reveal-shape="tear">Torn page</button>
+        <button type="button" data-reveal-shape="scar">Stitched scar</button>
+        <button type="button" data-reveal-shape="patch">Sewn patch</button>
+        <button type="button" data-reveal-shape="hole">Clean hole</button>
+      </div>
+      <div class="ptp-poster-grid" data-reveal-controls>
+        <label class="ptp-poster-field">Surface<select data-reveal-field="cover"><option value="poster">Same as the page</option><option value="wall">Concrete wall</option><option value="paper">Paper</option><option value="dark">Dark</option><option value="glass">Glass pane</option><option value="color">Colour…</option></select></label>
+        <label class="ptp-poster-field">Colour<input type="color" value="#1b1d22" data-reveal-field="color"></label>
+        <label class="ptp-poster-field">Size<input type="range" min="10" max="140" value="55" data-reveal-field="size"></label>
+        <label class="ptp-poster-field">Across<input type="range" min="0" max="100" value="50" data-reveal-field="x"></label>
+        <label class="ptp-poster-field">Up / down<input type="range" min="0" max="100" value="50" data-reveal-field="y"></label>
+        <label class="ptp-poster-field">Turn<input type="range" min="-180" max="180" value="0" data-reveal-field="rotation"></label>
+        <label class="ptp-poster-field">Detail<input type="range" min="0" max="100" value="60" data-reveal-field="edge"></label>
+        <label class="ptp-poster-field">Depth<input type="range" min="0" max="100" value="60" data-reveal-field="depth"></label>
+      </div>
+      <div class="ptp-row" style="margin-top:6px"><button type="button" data-reveal-act="reshape">🎲 New shape</button></div>
+      <div class="ptp-status" data-reveal-status>The scan shows only through the opening. Works with or without a look, and on the published page.</div>
       <div class="ptp-hint">Sets the page, its type and a matching filter. Everything stays editable below — wording, fonts, colours, positions, filter and background.</div>
       <div class="ptp-row" style="margin-top:6px"><button type="button" data-act="inspect" class="primary">⛶ Inspect full screen</button></div>
       <div class="ptp-hint">Viewers get the same button: the object leaves the page and fills the screen to turn and zoom, then “Back to the layout” returns.</div>
@@ -485,13 +511,13 @@ function mountPanel() {
         <button type="button" data-act="clear-vid">Clear</button>
       </div>
       <div class="ptp-row" style="margin-top:8px">
-        <button type="button" data-layout="pip">PIP</button>
-        <button type="button" data-layout="stack">Stack 50/50</button>
-        <button type="button" data-layout="split">Split 50/50</button>
-        <button type="button" data-layout="full">Full video</button>
-        <button type="button" data-layout="cinema">Cinema</button>
-        <button type="button" data-layout="bg">BG</button>
-        <button type="button" data-layout="hidden">Off</button>
+        <button type="button" data-video-layout="pip">PIP</button>
+        <button type="button" data-video-layout="stack">Stack 50/50</button>
+        <button type="button" data-video-layout="split">Split 50/50</button>
+        <button type="button" data-video-layout="full">Full video</button>
+        <button type="button" data-video-layout="cinema">Cinema</button>
+        <button type="button" data-video-layout="bg">BG</button>
+        <button type="button" data-video-layout="hidden">Off</button>
       </div>
       <div class="ptp-status" id="ptpVidStatus">Split and Stack share the workspace. Play sits on the video.</div>
     </div>
@@ -891,16 +917,103 @@ function mountPanel() {
   panel.addEventListener('input', applyTextField);
   panel.addEventListener('change', applyTextField);
 
-  // ── layouts (newspaper, tabloid, billboard, instant photo, vintage, street) ──
+  // ── looks (newspaper, tabloid, billboard, instant photo, vintage, street) ──
+  // One look at a time. A look owns its page shape, framing, text and filter;
+  // picking another replaces all of that, and ✕ removes it completely.
   const LAYOUT_FILTER = { newspaper: { id: 'newsprint', reveal: 'tap' }, polaroid: { id: 'polaroid' }, vintage: { id: 'vintage' }, street: { id: 'vivid' }, tabloid: { id: 'none' }, billboard: { id: 'cinematic', strength: 0.6 } };
-  panel.addEventListener('click', (e) => {
-    const b = e.target.closest?.('[data-layout]'); if (!b || !panel.contains(b)) return;
-    const name = b.dataset.layout;
-    try { window.FumocaPoster?.setPreset?.(name); window.FumocaPoster?.setEnabled?.(true); } catch (err) { console.warn('[Present] layout', err); }
+  const currentLook = () => {
+    const st = window.FumocaPoster?.getState?.();
+    return st?.enabled ? (st.composition?.look || null) : null;
+  };
+  function syncLookUI() {
+    const look = currentLook();
+    panel.querySelectorAll('[data-poster-look]').forEach((b) => {
+      const on = b.dataset.posterLook === (look || 'none');
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  function removeLook() {
+    clearLookText();
+    filterLayer().set({ id: 'none', strength: 1, revealBack: 0, reveal: 'none' });
+    try {
+      window.FumocaPoster?.updateComposition?.({ look: null });
+      // a reveal keeps the page on (it lives on the page); otherwise the
+      // plain 3D view comes back
+      const reveal = window.FumocaPoster?.getState?.()?.composition?.reveal;
+      if (!reveal || reveal.shape === 'none') window.FumocaPoster?.setEnabled?.(false);
+    } catch (err) { console.warn('[Present] remove look', err); }
+  }
+  function applyLook(name) {
+    clearLookText();
+    try {
+      window.FumocaPoster?.setPreset?.(name, { reframe: true });
+      window.FumocaPoster?.setEnabled?.(true);
+    } catch (err) { console.warn('[Present] look', err); }
     applyPreset(name);
-    filterLayer().set({ strength: 1, revealBack: 0, reveal: 'none', ...(LAYOUT_FILTER[name] || {}) });
-    syncFilterUI(); renderTextManager(); persist();
+    filterLayer().set({ strength: 1, revealBack: 0, reveal: 'none', id: 'none', ...(LAYOUT_FILTER[name] || {}) });
+  }
+  panel.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-poster-look]'); if (!b || !panel.contains(b)) return;
+    e.stopPropagation();
+    const name = b.dataset.posterLook;
+    if (name === 'none' || currentLook() === name) removeLook();
+    else applyLook(name);
+    syncLookUI(); syncFilterUI(); renderTextManager(); persist();
   });
+  window.addEventListener('fumoca:posterChange', syncLookUI);
+
+  // ── reveal (crack, broken glass, torn page, scar, patch, hole) ──
+  const revealNow = () => window.FumocaPoster?.getState?.()?.composition?.reveal || { shape: 'none' };
+  function syncRevealUI() {
+    const r = revealNow();
+    panel.querySelectorAll('[data-reveal-shape]').forEach((b) => {
+      const on = b.dataset.revealShape === (r.shape || 'none');
+      b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on));
+    });
+    const controls = panel.querySelector('[data-reveal-controls]');
+    if (controls) controls.style.display = r.shape && r.shape !== 'none' ? '' : 'none';
+    const set = (k, v) => { const el = panel.querySelector(`[data-reveal-field="${k}"]`); if (el && document.activeElement !== el) el.value = v; };
+    set('cover', r.cover || 'poster'); set('color', r.color || '#1b1d22');
+    set('size', Math.round((r.size ?? 0.55) * 100)); set('x', Math.round((r.x ?? 0.5) * 100)); set('y', Math.round((r.y ?? 0.5) * 100));
+    set('rotation', Math.round(r.rotation || 0)); set('edge', Math.round((r.edge ?? 0.6) * 100)); set('depth', Math.round((r.depth ?? 0.6) * 100));
+  }
+  panel.addEventListener('click', (e) => {
+    const shapeBtn = e.target.closest?.('[data-reveal-shape]');
+    const reshape = e.target.closest?.('[data-reveal-act="reshape"]');
+    if ((!shapeBtn && !reshape) || !panel.contains(e.target)) return;
+    e.stopPropagation();
+    if (!window.FumocaPoster) return;
+    if (reshape) {
+      window.FumocaPoster.updateComposition({ reveal: { seed: 1 + Math.floor(Math.random() * 9998) } });
+    } else {
+      const shape = shapeBtn.dataset.revealShape;
+      const cur = revealNow();
+      const next = shape === cur.shape ? 'none' : shape;
+      // glass reads best as a pane over the scan; walls crack; pages tear
+      const cover = next === 'glass' ? 'glass' : next === 'crack' ? (cur.cover === 'poster' ? 'wall' : cur.cover) : next === 'tear' ? (cur.cover === 'glass' ? 'paper' : cur.cover) : cur.cover === 'glass' ? 'poster' : cur.cover;
+      window.FumocaPoster.updateComposition({ reveal: { shape: next, cover } });
+      if (next !== 'none') window.FumocaPoster.setEnabled(true);
+      else if (!window.FumocaPoster.getState().composition.look) window.FumocaPoster.setEnabled(false);
+    }
+    syncRevealUI(); syncLookUI(); persist();
+  });
+  const onRevealField = (e) => {
+    const el = e.target.closest?.('[data-reveal-field]'); if (!el || !panel.contains(el) || !window.FumocaPoster) return;
+    e.stopPropagation();
+    const k = el.dataset.revealField;
+    const v = k === 'cover' || k === 'color' ? el.value : k === 'rotation' ? Number(el.value) : Number(el.value) / 100;
+    const patch = { [k]: v };
+    if (k === 'color') patch.cover = revealNow().shape === 'patch' ? revealNow().cover : 'color';
+    window.FumocaPoster.updateComposition({ reveal: patch });
+    if (k === 'color') { const sel = panel.querySelector('[data-reveal-field="cover"]'); if (sel && patch.cover === 'color') sel.value = 'color'; }
+    persist();
+  };
+  panel.addEventListener('input', onRevealField);
+  panel.addEventListener('change', onRevealField);
+  window.addEventListener('fumoca:posterChange', syncRevealUI);
+  setTimeout(() => { syncLookUI(); syncRevealUI(); }, 0);
+
   // ── camera filter ──
   function syncFilterUI() {
     const st = filterLayer().get();
@@ -949,17 +1062,19 @@ function mountPanel() {
     if (removeTextBtn) { removeText(removeTextBtn.dataset.removeText); renderTextManager(); persist(); return; }
     const removeNavBtn = e.target.closest('button[data-remove-nav]');
     if (removeNavBtn) { removeNavStop(removeNavBtn.dataset.removeNav); renderNavManager(); persist(); return; }
-    const layoutBtn = e.target.closest('[data-layout]');
+    const layoutBtn = e.target.closest('[data-video-layout]');
     if (layoutBtn) {
       if (!window.FumocaReviewVideo?.setLayout) {
         alert('Review video is not ready. Hard-refresh the editor, then try again.');
         return;
       }
-      if (!window.FumocaReviewVideo.getSrc?.()) {
-        alert('Upload a video first. Then Stack, Split, PIP and the rest will place it beside the splat.');
+      const status = panel.querySelector('#ptpVidStatus');
+      if (!window.FumocaReviewVideo.getSrc?.() && layoutBtn.dataset.videoLayout !== 'hidden') {
+        if (status) status.textContent = 'Upload a video first — then Stack, Split, PIP and the rest place it beside the scan.';
+        return;
       }
-      window.FumocaReviewVideo.setLayout(layoutBtn.dataset.layout);
-      panel.querySelectorAll('[data-layout]').forEach((b) =>
+      window.FumocaReviewVideo.setLayout(layoutBtn.dataset.videoLayout);
+      panel.querySelectorAll('[data-video-layout]').forEach((b) =>
         b.classList.toggle('active', b === layoutBtn)
       );
       persist();

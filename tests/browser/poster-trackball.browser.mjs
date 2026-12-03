@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const moduleSource = await readFile(new URL('../../js/modules/poster-viewport.js', import.meta.url), 'utf8');
+const revealSource = await readFile(new URL('../../js/modules/poster-reveal.js', import.meta.url), 'utf8');
 const fixture = `<!doctype html>
 <style>html,body{margin:0;width:100%;height:100%}#viewport{position:relative;width:800px;height:1000px;overflow:hidden}</style>
 <div id="viewport"><canvas id="spark-canvas"></canvas><div data-poster-asset-id="supporting-image" style="position:absolute;left:20px;top:20px;width:120px;height:100px;pointer-events:auto"></div></div>
@@ -46,6 +47,7 @@ window.__camera=camera;
 const server=http.createServer((req,res)=>{
  if(req.url==='/'||req.url==='/edit.html'){res.writeHead(200,{'content-type':'text/html'});res.end(fixture);return}
  if(req.url==='/poster-viewport.js'){res.writeHead(200,{'content-type':'text/javascript'});res.end(moduleSource);return}
+ if(req.url.split('?')[0]==='/poster-reveal.js'){res.writeHead(200,{'content-type':'text/javascript'});res.end(revealSource);return}
  res.writeHead(404);res.end('not found')
 });
 const portServer=createServer();
