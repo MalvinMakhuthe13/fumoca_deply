@@ -370,6 +370,8 @@ jobs:
         run: node --experimental-default-type=module tests/view-lock.test.mjs
       - name: Device Preview frame sizes
         run: node --experimental-default-type=module tests/device-preview.test.mjs
+      - name: Clean spikes (needles, streaks, halos) keeps real surfaces
+        run: node --experimental-default-type=module tests/despike.test.mjs
       - name: Device Preview screens, browser UI, touch gestures and performance advice
         run: node --experimental-default-type=module tests/device-preview-geometry.test.mjs
       - name: Smooth Soften (streak softening, undo-safe)
