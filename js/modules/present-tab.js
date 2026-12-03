@@ -14,7 +14,7 @@ import {
   stopsFromHotspots, exportStops, importStops,
 } from './present-nav.js';
 import './poster-composer.js?v=20261127-layouts01';
-import { mountPosterViewport } from './poster-viewport.js?v=20261202-layering01';
+import { mountPosterViewport } from './poster-viewport.js?v=20261203-devices02';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { mountPosterEditorOverlay as createPosterEditorOverlay } from './poster-editor-overlay.js?v=20261108-splatpick01';
 import { mountPosterSceneManager } from './poster-scene-manager.js?v=20261108-multisubject02';
@@ -460,7 +460,7 @@ function mountPanel() {
         <label class="ptp-poster-field">Subject rotation <input type="range" min="-180" max="180" value="0" data-poster-field="rotation"><output data-poster-value="rotation">0°</output></label>
       </div>
       <div class="ptp-poster-status" id="ptpPosterStatus">Studio now provides a drag handle over the real 3D viewport. Drag the ring or focus it and use arrow keys; the poster frame shows the selected composition bounds.</div>
-      <div class="ptp-poster-actions"><button type="button" data-act="poster-cloud-save" class="primary">Save poster to asset</button><button type="button" data-act="copy" class="ptp-poster-copy">Copy viewer link</button></div>
+      <div class="ptp-poster-actions"><button type="button" data-act="poster-cloud-save" class="primary">Save poster to asset</button><button type="button" data-act="copy" class="ptp-poster-copy">Copy viewer link</button><button type="button" data-act="devices" class="ptp-poster-copy" title="See the published page on a phone, tablet, laptop and desktop">📱 Preview on devices</button></div>
       <div class="ptp-poster-status" id="ptpPosterCloudStatus">Local composition is saved automatically. Cloud save is a separate action.</div>
     </div>
     <div class="ptp-section">
@@ -471,6 +471,7 @@ function mountPanel() {
         <button type="button" data-act="clear-nav">Clear all stops</button>
         <button type="button" data-act="save" class="primary">Save</button>
         <button type="button" data-act="copy" class="primary">Copy viewer link</button>
+        <button type="button" data-act="devices">📱 Preview on devices</button>
       </div>
     </div>
     <div class="ptp-section">
@@ -1026,6 +1027,7 @@ function mountPanel() {
       alert('Present saved for this asset (text + nav). Use Copy viewer link to keep text on the public page.');
     }
     if (act === 'copy') copyViewerLink();
+    if (act === 'devices') { persist(); import('./device-preview.js?v=20261203-devices02').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => alert('Device preview failed: ' + e.message)); }
     if (act === 'pick') {
       if (!window.FumocaReviewVideo?.pickFromDevice) {
         alert('Review video is not ready. Hard-refresh the editor, then try again.');

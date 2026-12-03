@@ -364,6 +364,12 @@ jobs:
         run: node --experimental-default-type=module tests/free-move-laces.test.mjs
       - name: Zoom / rotation locks hold in the published viewer
         run: node --experimental-default-type=module tests/view-lock.test.mjs
+      - name: Device Preview frame sizes
+        run: node --experimental-default-type=module tests/device-preview.test.mjs
+      - name: Smooth Soften (streak softening, undo-safe)
+        run: |
+          node --experimental-default-type=module tests/smooth-soften.test.mjs
+          node --experimental-default-type=module tests/smooth-soften-history.test.mjs
       - name: Solid splats and point-to-plane snap
         run: node --experimental-default-type=module tests/solidify.test.mjs
       - name: Scans as states (find what moved and how)

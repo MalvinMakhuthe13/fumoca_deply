@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261202-layering01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261203-devices02"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -1215,6 +1215,27 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
             <span class="ctrl-val" id="fillRadVal">0.05</span>
           </div>
           <input type="range" id="fillRad" min="0.01" max="0.5" step="0.01" value="0.05">
+
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)">
+            <div class="sec-label" style="margin-bottom:6px;font-size:11px;letter-spacing:.04em;opacity:.85">SMOOTH SOFTEN (optional)</div>
+            <div class="hint" style="font-size:11px;opacity:.7;margin-bottom:8px">
+              Softens extreme protruding streaks only. Strength 0 changes nothing. Default: no deletion. Existing clean tools unchanged.
+            </div>
+            <div class="ctrl-row">
+              <span class="ctrl-label">Soften strength</span>
+              <span class="ctrl-val" id="beautifyStrengthVal">40%</span>
+            </div>
+            <input type="range" id="beautifyStrength" min="0" max="100" step="1" value="40">
+            <label style="display:flex;align-items:center;gap:8px;margin:8px 0 6px;font-size:11px;cursor:pointer;opacity:.9">
+              <input type="checkbox" id="beautifyRemoveOutliers" style="width:14px;height:14px">
+              Also remove sparse outer outliers (off by default)
+            </label>
+            <div class="btn-grid col2" style="margin-top:6px">
+              <button class="ac-btn" id="beautifyPreviewBtn" type="button">Preview</button>
+              <button class="ac-btn lime" id="beautifyApplyBtn" type="button">Apply Soften</button>
+            </div>
+            <div class="hint" id="beautifyReport" style="font-size:11px;opacity:.75;margin-top:6px">Preview highlights only — Apply uses Undo.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -1911,6 +1932,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { decodeNif, encodeNif, geometryToSplatRows, downloadNif } from './js/modules/nif-format.js';
 import { createDocumentModel, allocateGaussianIds, compactDocumentModel, syncDocumentComponentsFromMesh, UnifiedEditHistory } from './js/modules/document-model.js';
+import { planSmoothSoften, applySmoothSoften } from './js/modules/smooth-soften.js?v=20261203-devices02';
 import { normalizeMeshComponents } from './js/modules/mesh-component-contract.js';
 import { assignGaussianMemberships } from './js/modules/gaussian-component-membership.js';
 
@@ -4496,6 +4518,93 @@ function selectLowOpacity() {
   rebuildGeometry(); setStatus(`Selected ${fmt(hits)} low-opacity points`);
 }
 
+
+/** Pre-preview selection backup so Apply/Undo do not treat highlight as authored state. */
+let _beautifyPrePreviewSelected = null;
+
+function _beautifySavePrePreviewSelection() {
+  if (_beautifyPrePreviewSelected != null) return; // keep first pre-preview selection for this session
+  if (S.selected) _beautifyPrePreviewSelected = Uint8Array.from(S.selected);
+  else _beautifyPrePreviewSelected = null;
+}
+
+function _beautifyRestorePrePreviewSelection() {
+  if (!S.selected || !_beautifyPrePreviewSelected) return;
+  if (_beautifyPrePreviewSelected.length === S.selected.length) {
+    S.selected.set(_beautifyPrePreviewSelected);
+  } else {
+    // A mismatched saved selection cannot safely be restored.
+    S.selected.fill(0);
+  }
+}
+
+function _beautifyClearPreviewSession() {
+  _beautifyPrePreviewSelected = null;
+}
+
+/** Preview: temporary highlight only — does not push history or mutate gaussian attrs. */
+function beautifyPreview() {
+  if (!S?.alive || !S.positions) { showToast('Smooth Soften', 'Load a splat first', 'warn'); return; }
+  _beautifySavePrePreviewSelection();
+  if (S.selected) S.selected.fill(0);
+  const strength = Number($('beautifyStrength')?.value ?? 40);
+  const removeOutliers = !!$('beautifyRemoveOutliers')?.checked;
+  const plan = planSmoothSoften(
+    { positions: S.positions, alive: S.alive, scale: S.scale, scaleXYZ: S.scaleXYZ, opacity: S.opacity, rotation: S.rotation, selected: S.selected },
+    { strength, removeOutliers },
+  );
+  if (!plan.ok) { showToast('Smooth Soften', plan.error || 'Unavailable', 'warn'); return; }
+  for (const item of plan.soften) S.selected[item.i] = 1;
+  for (const i of plan.remove) S.selected[i] = 1;
+  rebuildGeometry();
+  const msg = `Preview: ${fmt(plan.stats.softenCount)} streak candidates` +
+    (removeOutliers ? `, ${fmt(plan.stats.removeCount)} optional outliers` : ' (deletion off)') +
+    ` · ${plan.ms} ms · strength ${plan.stats.strength}%`;
+  setStatus(msg);
+  const report = $('beautifyReport');
+  if (report) report.textContent = msg + ' — Apply Soften to commit.';
+  showToast('Smooth Soften preview', msg, 'lime');
+  console.info('[Smooth Soften] preview', plan.stats, plan.ms + 'ms');
+}
+
+/**
+ * Apply: restore pre-preview selection BEFORE pushHistory so undo baseline is the
+ * user's real selection (not the temporary highlight), then mutate scales.
+ * After apply, clear highlights so redo does not leave preview selection.
+ */
+function beautifyApply() {
+  if (!S?.alive || !S.positions) { showToast('Smooth Soften', 'Load a splat first', 'warn'); return; }
+  const strength = Number($('beautifyStrength')?.value ?? 40);
+  const removeOutliers = !!$('beautifyRemoveOutliers')?.checked;
+  if (strength <= 0 && !removeOutliers) {
+    showToast('Smooth Soften', 'Strength 0 — nothing to apply', 'warn');
+    return;
+  }
+  // Restore authored selection before baseline capture
+  _beautifyRestorePrePreviewSelection();
+  const state = { positions: S.positions, alive: S.alive, scale: S.scale, scaleXYZ: S.scaleXYZ, opacity: S.opacity, rotation: S.rotation, selected: S.selected };
+  const plan = planSmoothSoften(state, { strength, removeOutliers });
+  if (!plan.ok) { showToast('Smooth Soften', plan.error || 'Unavailable', 'warn'); return; }
+  if (!plan.soften.length && !(removeOutliers && plan.remove.length)) {
+    showToast('Smooth Soften', 'Nothing to change at this strength', 'warn');
+    _beautifyClearPreviewSession();
+    rebuildGeometry();
+    return;
+  }
+  pushHistory('smooth soften');
+  const result = applySmoothSoften(state, plan, { strength, removeOutliers });
+  // Authored after-state: no stale preview highlights
+  if (S.selected) S.selected.fill(0);
+  _beautifyClearPreviewSession();
+  rebuildGeometry();
+  const msg = `Modified ${fmt(result.modified)} elongated Gaussians, removed ${fmt(result.removed)} · plan ${plan.ms} ms · strength ${plan.stats.strength}%`;
+  setStatus('Smooth Soften: ' + msg, 'ok');
+  const report = $('beautifyReport');
+  if (report) report.textContent = msg + ' — Undo restores pre-preview selection and scales.';
+  showToast('Smooth Soften', msg, 'ok');
+  console.info('[Smooth Soften] apply', result, plan.stats);
+}
+
 function selectLargeScale() {
   if (!S.scale) return; clearSelection();
   const thresh = Number($('selScale').value);
@@ -4585,6 +4694,8 @@ for (const [name, fn] of Object.entries({ setStatus, showToast, pushHistory, fmt
 
 window.FumocaStudioHooks = {
   pushHistory: (label) => pushHistory(label),
+  /** The scan as it is now (edits included) for the device preview. */
+  previewPly: () => { if (!S.alive?.length) return null; const idx = []; for (let i = 0; i < S.alive.length; i++) if (S.alive[i]) idx.push(i); return _encodeGaussianPly(idx); },
   setMode: (mode) => { try { setMode(mode); } catch (_) {} },
   /**
    * Turn Photoreal (Spark) on if it is off — lighting, parts and the rig work
@@ -6550,6 +6661,10 @@ $('selRegionBtn')?.addEventListener('click', () => {
 $('selNoneBtn')?.addEventListener('click', clearSelection);
 $('selLowOpacBtn')?.addEventListener('click', selectLowOpacity);
 $('selLargeScaleBtn')?.addEventListener('click', selectLargeScale);
+$('beautifyPreviewBtn')?.addEventListener('click', beautifyPreview);
+$('beautifyApplyBtn')?.addEventListener('click', beautifyApply);
+if (typeof bindRange === 'function') bindRange('beautifyStrength', 'beautifyStrengthVal', null, v => Math.round(v) + '%');
+
 $('selFloatersBtn')?.addEventListener('click', selectFloaters);
 $('selFloatersBtn2')?.addEventListener('click', selectFloaters);
 $('selOuterBtn')?.addEventListener('click', selectFloaters);
@@ -7384,7 +7499,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/teaser-video.js"></script>
 <script type="module" src="js/modules/studio-timeline.js?v=20261203-director03"></script>
 <script type="module" src="js/modules/ply-validator.js"></script>
-<script type="module" src="js/modules/camera-view.js"></script>
+<script type="module" src="js/modules/camera-view.js?v=20261203-devices02"></script>
 <script type="module" src="js/modules/publish-to-fumoca.js?v=20261203-off01"></script>
 <script type="module" src="js/modules/spark-gaussian-view.js?v=20261127-states01"></script>
 <script type="module" src="js/modules/gaussian-renderer.js?v=20261126-clean01"></script>
@@ -7392,7 +7507,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261203-director03"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261203-devices02"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261126-link01"></script>
 
 
@@ -8083,7 +8198,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js');
+      await import('/js/modules/hotspot-pro.js?v=20261203-devices02');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8379,7 +8494,7 @@ if (!window._fumocaBooted) {
   // Lighting, shadow and viewer settings.
   const lookRoot = document.getElementById('tab-look');
   if (lookRoot) {
-    import('./js/modules/look-panel.js?v=20261127-depth01')
+    import('./js/modules/look-panel.js?v=20261203-devices02')
       .then((m) => m.mountLookPanel(lookRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] look panel', e));
   }
