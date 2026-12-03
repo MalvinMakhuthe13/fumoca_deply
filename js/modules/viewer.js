@@ -13,8 +13,8 @@ import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
 import './adaptive-presentation.js';
-import './poster-composer.js';
-import './poster-viewport.js?v=20261203-devices02';
+import './poster-composer.js?v=20261203-effects01';
+import './poster-viewport.js?v=20261203-effects01';
 import './poster-assets.js?v=20261108-edgeanchor02';
 import { advancePosterMotionPhase, applyPosterLiveTransform, applyPosterMotionRotation, posterMotionSpeed } from './poster-live-transform.js';
 let _fumocaPosterStateCache = null;
@@ -1600,7 +1600,7 @@ function destroyPlyViewer() {
   _publishedSparkRenderer = null;
   if (window._fumocaPublishedSpark) window._fumocaPublishedSpark = null;
   window._fumocaPublishedSparkGroup = null; window._fumocaPublishedSparkMesh = null;
-  import('./platform-viewer.js').then(m => m.clearPlatform()).catch(() => {});
+  import('./platform-viewer.js?v=20261203-platform04').then(m => m.clearPlatform()).catch(() => {});
   if (window.FumocaPosterPicking) window.FumocaPosterPicking = null;
   _plyScene = _plyCamera = _plyControls = null;
 }

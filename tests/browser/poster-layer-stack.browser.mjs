@@ -35,6 +35,7 @@ const fixture = `<!doctype html>
 const files = {
   '/modules/poster-composer.js':'js/modules/poster-composer.js',
   '/modules/poster-viewport.js':'js/modules/poster-viewport.js',
+  '/modules/poster-reveal.js':'js/modules/poster-reveal.js',
   '/modules/poster-assets.js':'js/modules/poster-assets.js',
   '/modules/present-magazine-text.js':'js/modules/present-magazine-text.js',
   '/modules/present-fonts.js':'js/modules/present-fonts.js',

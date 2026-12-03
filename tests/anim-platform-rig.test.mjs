@@ -67,17 +67,33 @@ assert(restored.distanceTo(before) < 1e-5 && group.parent === scene, 'clearing r
 // Spin rotates splat and base together about the seat.
 await restorePlatform({ enabled: true, material: 'black', spin: 90 });
 scene.updateMatrixWorld(true);
-const spun = new THREE.Vector3(); mesh.getWorldPosition(spun);
-assert(spun.distanceTo(before) > 0.1, 'spin moves the splat with the rig');
+// measure a splat at the object's edge (the mesh origin can sit on the spin axis)
+const edgeBefore = before.clone().add(new THREE.Vector3(0.9, 0, 0.9));
+const spun = mesh.localToWorld(new THREE.Vector3(0.9, 0, 0.9));
+assert(spun.distanceTo(edgeBefore) > 0.1, 'spin moves the splat with the rig');
 clearPlatform();
 
-// Turntable keeps rotating.
+// Turntable: the camera orbits the platform; the object itself stays still
+// (spinning the Gaussian object made it jump against the base = blinking).
+const cam = new THREE.PerspectiveCamera(50, 1, 0.01, 100); cam.position.set(6, 3, 6); cam.lookAt(3, 1, -2);
+window._fumocaViewerCamera = cam;
+const target = new THREE.Vector3(3, 1, -2);
+window._fumocaViewerControls = { target };
 await restorePlatform({ enabled: true, material: 'black', turntable: 90 });
 const r = scene.getObjectByName('fumoca-presentation-root');
 const y0 = r.rotation.y;
-await new Promise(res => setTimeout(res, 120));
-assert(Math.abs(r.rotation.y - y0) > 0.01, 'turntable rotates the rig over time');
+const c0 = cam.position.clone();
+const splat0 = new THREE.Vector3(); mesh.getWorldPosition(splat0);
+await new Promise(res => setTimeout(res, 160));
+scene.updateMatrixWorld(true);
+const splat1 = new THREE.Vector3(); mesh.getWorldPosition(splat1);
+assert(cam.position.distanceTo(c0) > 0.01, 'turntable orbits the camera over time');
+assert(Math.abs(r.rotation.y - y0) < 1e-9 && splat1.distanceTo(splat0) < 1e-6, 'the object does not move (no blinking against the base)');
+const centre = new THREE.Vector3(); r.getWorldPosition(centre);
+const flat = (v) => Math.hypot(v.x - centre.x, v.z - centre.z);
+assert(Math.abs(flat(cam.position) - flat(c0)) < 1e-6, 'the camera keeps its distance from the platform axis');
 clearPlatform();
+window._fumocaViewerCamera = undefined; window._fumocaViewerControls = undefined;
 assert(!scene.getObjectByName('fumoca-presentation-root'), 'rig removed on clear');
 
 console.log(`\n${passed} passed, ${failed} failed`);

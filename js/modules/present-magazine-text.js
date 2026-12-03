@@ -337,6 +337,9 @@ function extraFields(p) {
   if (Number(p.columns) > 1) out.columns = Math.min(4, Math.round(+p.columns));
   if (Number(p.thickness) > 0) out.thickness = Math.min(20, +p.thickness);
   if (p.dashed) out.dashed = true;
+  // which look (newspaper, tabloid…) added this text: switching looks replaces
+  // only that look's text and keeps the user's own text
+  if (/^[a-z0-9-]{1,24}$/.test(String(p.look || ''))) out.look = p.look;
   if (/^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%]+\)$/i.test(String(p.ruleColor || ''))) out.ruleColor = p.ruleColor;
   return out;
 }
@@ -443,8 +446,17 @@ function rebuild() {
 }
 
 /** Editorial systems — balanced hierarchy with deliberate safe-area placement. */
+/** Remove the text a look added (keeps text the user added themselves). */
+export function clearLookText() {
+  const before = items.length;
+  items = items.filter((item) => !item.look);
+  if (selectedTextId && !items.some((item) => item.id === selectedTextId)) selectedTextId = null;
+  if (items.length !== before) { rebuild(); onChange?.(exportAll()); }
+  return before - items.length;
+}
+
 export function applyPreset(name) {
-  clearText();
+  clearLookText();
   // Editorial covers reserve a clean text column and move the live 3D subject
   // into the opposing visual column when fixed-canvas presentation is enabled.
   const poster = window.FumocaPoster?.getState?.();
@@ -466,7 +478,7 @@ export function applyPreset(name) {
     window.FumocaPoster.updateComposition({ object: subjectLayouts[name] });
   }
   const add = (text, style, sx, sy, fontSize, color, extra = {}) =>
-    addText({ text, style, mode: 'locked', sx, sy, fontSize, color, ...extra });
+    addText({ text, style, mode: 'locked', sx, sy, fontSize, color, look: name, ...extra });
 
   const today = new Date().toLocaleDateString('en-ZA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase();
   if (name === 'newspaper') {

@@ -1,7 +1,7 @@
 /**
  * Public viewer: restore magazine text + review video from ?present= / localStorage / meta
  */
-import { initMagazineText, importAll as importMagazine } from './present-magazine-text.js?v=20261127-layouts01';
+import { initMagazineText, importAll as importMagazine } from './present-magazine-text.js?v=20261203-effects01';
 import { restoreFonts } from './present-fonts.js';
 import { filterLayer } from './present-filters.js';
 import inspect from './present-inspect.js';
@@ -132,7 +132,7 @@ export function initPresentViewer() {
     // Presentation platform saved in Studio (base + logo + turntable).
     if (!platformApplied && data.platform?.enabled && !data.tour?.enabled && window._fumocaPublishedSparkGroup) {   // buildings are not put on a turntable
       platformApplied = true;
-      import('./platform-viewer.js')
+      import('./platform-viewer.js?v=20261203-platform04')
         .then(m => m.restorePlatform(data.platform))
         .then(ok => { if (!ok) platformApplied = false; else console.info('[present-viewer] platform restored'); })
         .catch(error => { platformApplied = false; console.warn('[present-viewer] platform could not be restored', error); });

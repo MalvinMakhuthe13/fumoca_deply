@@ -7,7 +7,7 @@
  *
  * This module does not change renderer internals or persist metadata by itself.
  */
-const POSTER_VERSION = '0.2.1';
+const POSTER_VERSION = '0.3.0';
 const MAX_IMAGE_DATA_URL_CHARS = 8 * 1024 * 1024;
 
 const POSTER_PRESETS = Object.freeze({
@@ -139,7 +139,7 @@ function normalizeBackground(background, fallback) {
 const initialPreset = normalizePreset(new URLSearchParams(window.location.search).get('poster'));
 const state = {
   preset: initialPreset,
-  composition: { ...clone(POSTER_PRESETS[initialPreset]), assets: { images: [] }, subjects: [{ id: 'subject_main', label: 'Main subject', source: { type: 'current' }, x: POSTER_PRESETS[initialPreset].object.x, y: POSTER_PRESETS[initialPreset].object.y, scale: POSTER_PRESETS[initialPreset].object.scale, rotation: POSTER_PRESETS[initialPreset].object.rotation, visible: true, locked: false, z: 1 }] },
+  composition: { ...clone(POSTER_PRESETS[initialPreset]), look: null, reveal: normalizeReveal(null), assets: { images: [] }, subjects: [{ id: 'subject_main', label: 'Main subject', source: { type: 'current' }, x: POSTER_PRESETS[initialPreset].object.x, y: POSTER_PRESETS[initialPreset].object.y, scale: POSTER_PRESETS[initialPreset].object.scale, rotation: POSTER_PRESETS[initialPreset].object.rotation, visible: true, locked: false, z: 1 }] },
   selectedSubjectId: 'subject_main',
   enabled: new URLSearchParams(window.location.search).get('posterMode') === '1',
 };
@@ -160,7 +160,27 @@ function emit(reason) {
   }));
 }
 
-function setPreset(name) {
+/** Reveal: the splat seen through a crack, broken glass, a tear, a scar or a patch. */
+export const REVEAL_SHAPES = Object.freeze(['none', 'crack', 'glass', 'tear', 'scar', 'patch', 'hole']);
+export const REVEAL_COVERS = Object.freeze(['poster', 'wall', 'paper', 'dark', 'glass', 'color']);
+export function normalizeReveal(input, fallback = null) {
+  const base = fallback || { shape: 'none', x: 0.5, y: 0.5, size: 0.55, rotation: 0, cover: 'poster', color: '#1b1d22', edge: 0.6, seed: 7, depth: 0.6 };
+  if (!input || typeof input !== 'object') return { ...base };
+  return {
+    shape: REVEAL_SHAPES.includes(input.shape) ? input.shape : base.shape,
+    x: clamp(input.x, 0, 1, base.x),
+    y: clamp(input.y, 0, 1, base.y),
+    size: clamp(input.size, 0.1, 1.4, base.size),
+    rotation: clamp(input.rotation, -180, 180, base.rotation),
+    cover: REVEAL_COVERS.includes(input.cover) ? input.cover : base.cover,
+    color: /^#[0-9a-f]{6}$/i.test(String(input.color || '')) ? input.color : base.color,
+    edge: clamp(input.edge, 0, 1, base.edge),
+    seed: Math.round(clamp(input.seed, 1, 9999, base.seed)),
+    depth: clamp(input.depth, 0, 1, base.depth),
+  };
+}
+
+function setPreset(name, options = {}) {
   const preset = normalizePreset(name);
   const previous = state.composition || {};
   const previousAssets = clone(previous.assets || { images: [] });
@@ -180,7 +200,16 @@ function setPreset(name) {
     locked: false,
     z: 1,
   }];
-  next.object = previousObject;
+  // A look chosen by the user frames the subject its own way; restoring a
+  // saved poster (no reframe) keeps the user's placement.
+  const frameObject = options.reframe ? clone(POSTER_PRESETS[preset].object) : previousObject;
+  if (options.reframe) {
+    const main = next.subjects.find(item => item.id === 'subject_main') || next.subjects[0];
+    if (main) Object.assign(main, frameObject);
+  }
+  next.object = frameObject;
+  next.look = options.reframe ? preset : (previous.look ?? null);
+  next.reveal = normalizeReveal(previous.reveal);
   state.preset = preset;
   state.composition = next;
 
@@ -268,6 +297,12 @@ function updateComposition(patch = {}) {
         visible: item.visible !== false,
       })).filter(item => /^data:image\/(png|jpeg|webp|gif);base64,/.test(item.src) || /^https?:\/\//.test(item.src)),
     };
+  }
+  if (patch.look !== undefined) {
+    current.look = patch.look && POSTER_PRESETS[String(patch.look)] ? String(patch.look) : null;
+  }
+  if (patch.reveal !== undefined) {
+    current.reveal = normalizeReveal(patch.reveal === null ? { shape: 'none' } : { ...(current.reveal || {}), ...patch.reveal }, current.reveal);
   }
   if (patch.title && typeof patch.title === 'object') {
     current.title = {
@@ -402,6 +437,7 @@ function getLayout(width, height) {
     assets: clone(state.composition.assets || { images: [] }),
     subjects: clone(state.composition.subjects || []),
     title: clone(state.composition.title),
+    reveal: normalizeReveal(state.composition.reveal),
   };
 }
 
@@ -410,6 +446,8 @@ function resetComposition() {
   const base = clone(POSTER_PRESETS[preset]);
   state.composition = {
     ...base,
+    look: state.composition?.look ?? null,
+    reveal: normalizeReveal(null),
     assets: { images: [] },
     subjects: [{
       id: 'subject_main',
@@ -441,6 +479,8 @@ window.FumocaPoster = Object.freeze({
   setEnabled,
   getLayout,
   reset: resetComposition,
+  revealShapes: REVEAL_SHAPES,
+  revealCovers: REVEAL_COVERS,
 });
 
 window.dispatchEvent(new CustomEvent('fumoca:posterReady', { detail: { version: POSTER_VERSION } }));
