@@ -29,7 +29,8 @@ export function normalizePlatformConfig(input = {}) {
   const c = input && typeof input === 'object' ? input : {};
   const d = DEFAULT_PLATFORM;
   const logo = typeof c.logoSrc === 'string' ? c.logoSrc : null;
-  const safeLogo = logo && (/^https:\/\//i.test(logo) || /^data:image\/(png|jpeg|webp);base64,/i.test(logo)) ? logo : null;
+  // https image or a small embedded PNG/JPEG/WEBP (≤ 700 kB) — never SVG or script URLs
+  const safeLogo = logo && logo.length <= 700_000 && (/^https:\/\/[^\s"'<>]+$/i.test(logo) || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(logo)) ? logo : null;
   return {
     enabled: c.enabled === true,
     shape: ['circle', 'square', 'rect'].includes(c.shape) ? c.shape : d.shape,
@@ -117,7 +118,10 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     (Array.isArray(child.material) ? child.material : [child.material]).forEach(m => { if (m && m.map !== _wood) m.dispose?.(); });
   }
   const { width, depth, height } = platformMetrics(cfg, footprint);
-  const side = new THREE.MeshStandardMaterial({ color: 0x101010, roughness: 0.42, metalness: 0.45 });
+  // The body's top face and the cap's bottom face share a plane. Push the body
+  // back in depth so the cap always wins: without this the two fight and the
+  // platform blinks in black wedges (seen from below, on tilt and on the turntable).
+  const side = new THREE.MeshStandardMaterial({ color: 0x101010, roughness: 0.42, metalness: 0.45, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   const top = topMaterial(THREE, cfg.material);
   const capH = Math.max(height * 0.1, footprint * 0.004);
   const bodyH = Math.max(height - capH, height * 0.55);
@@ -147,6 +151,11 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     ring.position.y = -height + Math.max(height * 0.22, radius * 0.02);
     group.add(ring);
   }
+  // Draw the base BEFORE the splats, always. three.js orders opaque objects
+  // by distance; as the view turns, the base and the splat object kept
+  // swapping order, so the base flashed over the scan and back (blinking).
+  // Drawn first with depth, the splats are then correctly hidden/shown by it.
+  for (const child of group.children) child.renderOrder = -10;
   if (logoTexture) {
     const span = Math.min(width, cfg.shape === 'rect' ? depth : width) * (cfg.logoScale / 100);
     const logo = new THREE.Mesh(new THREE.PlaneGeometry(span, span),
@@ -155,7 +164,7 @@ export function buildPlatform(THREE, group, cfgIn, footprint, logoTexture = null
     logo.rotation.x = Math.PI / 2;
     logo.rotation.z = cfg.logoRot * Math.PI / 180;
     logo.position.set(0, -height - Math.max(footprint * 0.002, 0.001), (cfg.logoShift / 100) * width * 0.5);
-    logo.renderOrder = 3;
+    logo.renderOrder = -9;   // after the base, still before the splats
     group.add(logo);
   }
   return { width, depth, height };
@@ -173,6 +182,29 @@ export async function logoFileToDataUrl(file, maxSide = 512) {
   return c.toDataURL('image/png');
 }
 
+/**
+ * Seat from splat centres AND their vertical size. A Gaussian reaches below
+ * its centre; seating on centres alone pushes the lowest splats into the
+ * platform, and the edge where the top surface cuts them shimmers as the view
+ * or the turntable moves (the "blinking"). ext[i] is splat i's vertical reach.
+ */
+export function seatFromSplats(xs, ys, zs, ext = null) {
+  const seat = seatFromPoints(xs, ys, zs);
+  if (!seat) return null;
+  if (!ext || ext.length !== ys.length) {
+    seat.minY -= seat.footprint * 0.004;
+    return seat;
+  }
+  const bottoms = new Float64Array(ys.length);
+  for (let i = 0; i < ys.length; i++) bottoms[i] = ys[i] - Math.max(0, Number(ext[i]) || 0);
+  bottoms.sort();
+  const lowBottom = bottoms[Math.min(bottoms.length - 1, Math.round(0.005 * (bottoms.length - 1)))];
+  // never further down than 4 % of the footprint (a stray floater must not drop the platform)
+  const floor = seat.minY - seat.footprint * 0.04;
+  seat.minY = Math.max(floor, Math.min(seat.minY, lowBottom)) - seat.footprint * 0.0015;
+  return seat;
+}
+
 /** Robust seat box from sampled splat centres: ignores stray floaters. */
 export function seatFromPoints(xs, ys, zs) {
   if (xs.length < 20) return null;
@@ -186,3 +218,51 @@ export function seatFromPoints(xs, ys, zs) {
     footprint: Math.max(max[0] - min[0], max[2] - min[2], 1e-4),
   };
 }
+
+/**
+ * Turntable by orbiting the CAMERA around the platform's axis instead of
+ * spinning the object. Spinning a Gaussian object makes the renderer redo every
+ * splat's world position in the background; that lands a frame or more after
+ * the (instant) base moves, so the scan jumps against the base — the blinking.
+ * Moving the camera needs no such update, so base and scan stay locked.
+ *
+ * Rotates camera position, orientation, up, and the controls' target about the
+ * axis through `pivot`. Returns false when there is nothing to move.
+ */
+export function orbitCameraAround(camera, target, pivot, axis, radians) {
+  if (!camera?.position || !camera?.quaternion || !pivot || !axis || !Number.isFinite(radians) || radians === 0) return false;
+  const P = camera.position.constructor;           // THREE.Vector3 without importing three here
+  const Q = camera.quaternion.constructor;          // THREE.Quaternion
+  const q = new Q().setFromAxisAngle(axis.clone().normalize(), radians);
+  const rel = new P().subVectors(camera.position, pivot).applyQuaternion(q);
+  camera.position.copy(pivot).add(rel);
+  camera.quaternion.premultiply(q);
+  camera.up.applyQuaternion(q);
+  if (target?.isVector3) {
+    const t = new P().subVectors(target, pivot).applyQuaternion(q);
+    target.copy(pivot).add(t);
+  }
+  camera.updateMatrixWorld?.();
+  return true;
+}
+
+/** Pauses an automatic turntable while a person is dragging, and for a moment after. */
+export function makeInteractionPause(element, holdMs = 1500) {
+  let down = false, until = 0;
+  const on = () => { down = true; };
+  const off = () => { down = false; until = performance.now() + holdMs; };
+  element?.addEventListener?.('pointerdown', on);
+  globalThis.addEventListener?.('pointerup', off);
+  globalThis.addEventListener?.('pointercancel', off);
+  element?.addEventListener?.('wheel', off, { passive: true });
+  return {
+    paused: () => down || performance.now() < until,
+    dispose() {
+      element?.removeEventListener?.('pointerdown', on);
+      globalThis.removeEventListener?.('pointerup', off);
+      globalThis.removeEventListener?.('pointercancel', off);
+      element?.removeEventListener?.('wheel', off);
+    },
+  };
+}
+

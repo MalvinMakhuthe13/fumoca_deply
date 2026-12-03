@@ -318,6 +318,8 @@ jobs:
         run: node tests/browser/photo-to-3d.browser.mjs
       - name: Test presentation platform config and seating
         run: node --test tests/platform-build.test.mjs
+      - name: Platform stays steady (no blinking), seats flipped scans, safe saved config
+        run: node --experimental-default-type=module tests/platform-steady.test.mjs
       - name: Test splat → textured solid mesh (CPU, OpenMVS-style)
         run: node --test tests/solid-mesh.test.mjs
       - name: Test solid-mesh Web Worker in Chromium
