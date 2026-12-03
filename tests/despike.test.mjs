@@ -66,7 +66,8 @@ assert.equal(planDespike({ positions: new Float32Array(3), alive: new Uint8Array
 // Studio wiring: size edits reach Spark (flagged), Smooth Soften now flagged too
 const edit = await readFile(new URL('../edit.html', import.meta.url), 'utf8');
 assert.match(edit, /id="despikeApplyBtn"/);
-assert.match(edit, /pushHistory\('clean spikes'\);\n  const r = applyDespike\(state, plan\);\n  _markAttrEditedUnion\(r\.edited\);/);
+assert.match(edit, /pushHistory\('clean & flatten'\);/);
+assert.match(edit, /const r = applyDespike\(state, plan\.spikes\);[\s\S]{0,200}_markAttrEditedUnion\(edited\);/);
 assert.match(edit, /const result = applySmoothSoften\(state, plan, \{ strength, removeOutliers \}\);\n  \/\/ size edits must reach the Spark renderer[\s\S]{0,200}_markAttrEditedUnion\(edited\)/);
 
 console.log('clean spikes tests: all checks passed');
