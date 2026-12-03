@@ -3,7 +3,7 @@
  * The Gaussian, the editor points, and the selection overlay stay in one holder.
  * Sliders edit the base only. Spin and tilt rotate the whole rig.
  */
-import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromPoints } from './platform-build.js';
+import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTexture, logoFileToDataUrl, seatFromSplats, orbitCameraAround, makeInteractionPause } from './platform-build.js?v=20261203-platform04';
 
 (function () {
   if (window.__fumocaPlatformReady) return;
@@ -11,7 +11,8 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
 
   const state = { ...DEFAULT_PLATFORM };
   let baseGroup = null;
-  let turntableAngle = 0;
+  let turntableAngle = 0;   // kept 0: the turntable orbits the camera now
+  let interactionPause = null;
   let lastFrame = 0;
   let changeTimer = 0;
   let root = null;
@@ -150,29 +151,38 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
   function localSeat() {
     const mesh = sparkMesh();
     const splats = mesh && (mesh.splats || mesh.packedSplats);
-    if (splats?.forEachSplat && window.FumocaSparkGaussian?.isEnabled?.()) {
-      const xs = [], ys = [], zs = [];
+    // The editor's own positions are the truth: Spark's copy is updated on
+    // the next frame, so right after "Sit flat" (or any edit) it is stale and
+    // the base landed ~5 units below the object. Use Spark only without them.
+    if (!(window.S?.positions && window.S?.alive) && splats?.forEachSplat && window.FumocaSparkGaussian?.isEnabled?.()) {
+      const xs = [], ys = [], zs = [], ext = [];
+      const total = Number(mesh.numSplats || splats.numSplats || 0);
+      const stride = total > 150000 ? Math.ceil(total / 150000) : 1;
       try {
-        splats.forEachSplat((index, center) => {
-          if ((index & 7) !== 0 || !center || !isFinite(center.x)) return;
+        splats.forEachSplat((index, center, scales, quaternion, opacity) => {
+          if (index % stride !== 0 || !center || !isFinite(center.x)) return;
+          if (opacity !== undefined && opacity < 0.05) return;
           xs.push(center.x); ys.push(center.y); zs.push(center.z);
+          ext.push(scales ? Math.max(scales.x, scales.y, scales.z) : 0);
         });
       } catch (_) {}
-      const seatInfo = seatFromPoints(xs, ys, zs);
+      const seatInfo = seatFromSplats(xs, ys, zs, ext);
       if (seatInfo) return seatInfo;
     }
     const S = window.S;
     if (!S?.positions || !S?.alive) return null;
-    const xs = [], ys = [], zs = [];
+    const xs = [], ys = [], zs = [], ext = [];
     const n = S.alive.length;
-    const step = n > 60000 ? Math.ceil(n / 60000) : 1;
+    const step = n > 150000 ? Math.ceil(n / 150000) : 1;
     for (let i = 0; i < n; i += step) {
       if (!S.alive[i]) continue;
+      if (S.opacity && S.opacity[i] < 0.05) continue;
       const x = S.positions[i * 3], y = S.positions[i * 3 + 1], z = S.positions[i * 3 + 2];
       if (!isFinite(x) || !isFinite(y) || !isFinite(z)) continue;
       xs.push(x); ys.push(y); zs.push(z);
+      ext.push(S.scaleXYZ ? Math.max(S.scaleXYZ[i * 3], S.scaleXYZ[i * 3 + 1], S.scaleXYZ[i * 3 + 2]) : (S.scale?.[i] || 0));
     }
-    return seatFromPoints(xs, ys, zs);
+    return seatFromSplats(xs, ys, zs, ext);
   }
 
   function disposeMesh(mesh) {
@@ -266,7 +276,8 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
     seatCenter = new T.Vector3(...seatInfo.center);
     // After “Sit flat” the base is exactly y = 0. The top sits a hair below the
     // splats so the two never fight for the same pixels (that was the flicker).
-    seatMinY = (window.S?._sitFlat ? Math.min(0, seatInfo.minY) : seatInfo.minY) - footprint * 0.003;
+    // seatFromSplats already keeps the top just under the splats' lowest reach
+    seatMinY = window.S?._sitFlat ? Math.min(0, seatInfo.minY) : seatInfo.minY;
     pivot = new T.Vector3(seatCenter.x, seatMinY - footprint * (state.drop / 100), seatCenter.z);
     if (!root) {
       root = new T.Group();
@@ -294,7 +305,19 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
     const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
     lastFrame = now;
     if (!active) return;
-    if (state.turntable) { turntableAngle = (turntableAngle + state.turntable * dt) % 360; applyPose(); }
+    if (state.turntable && root) {
+      // orbit the camera, not the object (spinning the scan made it blink against the base)
+      const cam = window._fumocaStudioCamera || window.camera;
+      const controls = window._fumocaStudioControls || window.controls;
+      const T = THREE();
+      if (!interactionPause) interactionPause = makeInteractionPause((window._fumocaStudioRenderer || window.renderer)?.domElement);
+      if (cam && T && !interactionPause.paused()) {
+        root.updateMatrixWorld(true);
+        const axis = new T.Vector3(0, 1, 0).applyQuaternion(root.getWorldQuaternion(new T.Quaternion()));
+        const centre = root.getWorldPosition(new T.Vector3());
+        orbitCameraAround(cam, controls?.target, centre, axis, -T.MathUtils.degToRad(state.turntable * dt));
+      }
+    }
     adoptVisuals();
     const overlay = selectionOverlay();
     if (overlay) overlay.visible = false;

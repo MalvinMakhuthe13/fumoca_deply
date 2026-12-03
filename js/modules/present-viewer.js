@@ -132,7 +132,7 @@ export function initPresentViewer() {
     // Presentation platform saved in Studio (base + logo + turntable).
     if (!platformApplied && data.platform?.enabled && !data.tour?.enabled && window._fumocaPublishedSparkGroup) {   // buildings are not put on a turntable
       platformApplied = true;
-      import('./platform-viewer.js')
+      import('./platform-viewer.js?v=20261203-platform04')
         .then(m => m.restorePlatform(data.platform))
         .then(ok => { if (!ok) platformApplied = false; else console.info('[present-viewer] platform restored'); })
         .catch(error => { platformApplied = false; console.warn('[present-viewer] platform could not be restored', error); });
