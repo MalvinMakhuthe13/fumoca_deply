@@ -58,3 +58,26 @@ assert.ok(Math.abs(rsum / B - 0.3) < 0.03, `ball keeps its radius (${(rsum / B).
 assert.ok(!touched || tangent / touched > 0.8, `splats on a ball lie tangent to it (${tangent}/${touched})`);
 assert.equal(res.edited.reduce((a, b) => a + b, 0), plan.scl.size);
 console.log('flatten surfaces tests: all checks passed', plan.stats);
+
+// Precise: a noisy cylinder gets an even skin and keeps its radius (better than the flat-plane pass)
+{
+  const { planFlattenPasses } = await import('../js/modules/flatten-surface.js');
+  const mk = () => { let sd = 7; const rr = () => ((sd = (sd * 16807) % 2147483647) / 2147483647); const M = 4000;
+    const P = new Float32Array(M * 3), Sc = new Float32Array(M * 3), Q = new Float32Array(M * 4);
+    for (let i = 0; i < M; i++) { const th = rr() * Math.PI * 2, z = (rr() - .5) * 3, R = 1 + (rr() - .5) * 0.04; P.set([R * Math.cos(th), R * Math.sin(th), z], i * 3); Sc.set([0.05, 0.004, 0.02], i * 3); const q4 = [rr() - .5, rr() - .5, rr() - .5, rr() - .5]; const l = Math.hypot(...q4); Q.set(q4.map(x => x / l), i * 4); }
+    return { positions: P, scaleXYZ: Sc, rotation: Q, alive: new Uint8Array(M).fill(1), opacity: new Float32Array(M).fill(.9), scale: new Float32Array(M) }; };
+  const err = (st) => { let s2 = 0, m = 0; const M = st.alive.length; for (let i = 0; i < M; i++) { const r2 = Math.hypot(st.positions[i * 3], st.positions[i * 3 + 1]); s2 += (r2 - 1) ** 2; m += r2; } return [Math.sqrt(s2 / M), m / M]; };
+  const a = mk(); const [e0] = err(a);
+  const pa = planFlatten(a, { strength: 85 }); applyFlatten(a, pa); const [ePlane] = err(a);
+  const b = mk(); const pb = planFlattenPasses(b, { strength: 85, passes: 2 }); applyFlatten(b, pb); const [ePrecise, meanR] = err(b);
+  assert.ok(ePrecise < e0 * 0.4, `precise skin noise ${e0.toFixed(4)} → ${ePrecise.toFixed(4)}`);
+  assert.ok(ePrecise < ePlane, `precise beats the flat-plane pass on curves (${ePrecise.toFixed(4)} < ${ePlane.toFixed(4)})`);
+  assert.ok(Math.abs(meanR - 1) < 0.004, `the curve keeps its size (${meanR.toFixed(4)})`);
+  console.log('precise curved-surface checks passed');
+}
+{
+  const { readFile } = await import('node:fs/promises');
+  const mp = await readFile(new URL('../js/modules/studio-mesh-print.js', import.meta.url), 'utf8');
+  assert.equal((mp.match(/id="meshSmooth"/g) || []).length, 1, 'one #meshSmooth (the clean-up slider used to be ignored: duplicate id)');
+  assert.match(mp, /smoothSurface\(m, \{ strength: sliderVal\('#meshCleanSmooth'\) \}\)/);
+}

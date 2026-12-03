@@ -152,8 +152,9 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
         <div class="hint">For lumpy surfaces, frayed edges, stretched spikes and speckled colours. Each step can be undone with Undo in the top bar.</div>
         <button type="button" class="ac-btn lime full" id="meshAutoClean" style="margin-top:6px">✨ Auto clean (spikes, edge, smooth, colours)</button>
         <div class="ctrl-row" style="margin-top:8px"><span class="ctrl-label">Smoothing</span><span class="ctrl-val" id="meshSmoothVal">40%</span></div>
-        <input type="range" id="meshSmooth" min="0.05" max="1" step="0.05" value="0.4" style="width:100%">
+        <input type="range" id="meshCleanSmooth" min="0.05" max="1" step="0.05" value="0.4" style="width:100%">
         <div class="btn-grid col2" style="margin-top:6px">
+          <button type="button" class="ac-btn full" id="meshEvenBtn" title="Flat parts become truly flat, curves stay smooth, real edges and corners stay sharp">Even surface (keeps edges)</button>
           <button type="button" class="ac-btn full" id="meshSmoothBtn">Smooth surface</button>
           <button type="button" class="ac-btn full" id="meshSpikesBtn">Remove spikes</button>
           <button type="button" class="ac-btn full" id="meshTrimBtn">Trim frayed edge</button>
@@ -2245,7 +2246,7 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
   // ── Clean up the mesh ──
   const cleanupHistory = [];
   const applyCleanup = async (label, run) => {
-    const { compact } = await import('./mesh-cleanup.js');
+    const { compact } = await import('./mesh-cleanup.js?v=20261203-even01');
     const components = window.S?.nifMeshComponents || [];
     if (!components.length && !lastMeshData) return meshStatus('Extract or reconstruct a mesh first (buttons above).');
     meshStatus(label + '…');
@@ -2281,30 +2282,34 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
     } catch (e) { meshStatus(label + ' failed: ' + (e.message || e)); }
   };
   const sliderVal = (id) => Number(container.querySelector(id)?.value || 0);
-  container.querySelector('#meshSmooth')?.addEventListener('input', (e) => { container.querySelector('#meshSmoothVal').textContent = Math.round(e.target.value * 100) + '%'; });
+  container.querySelector('#meshCleanSmooth')?.addEventListener('input', (e) => { container.querySelector('#meshSmoothVal').textContent = Math.round(e.target.value * 100) + '%'; });
   container.querySelector('#meshSimplify')?.addEventListener('input', (e) => { container.querySelector('#meshSimplifyVal').textContent = Math.round(e.target.value * 100) + '%'; });
   container.querySelector('#meshAutoClean')?.addEventListener('click', async () => {
-    const { autoClean } = await import('./mesh-cleanup.js');
-    applyCleanup('Auto clean', (m) => { const r = autoClean(m, { smooth: sliderVal('#meshSmooth') }); return { mesh: r.mesh, note: r.log.join(', ') }; });
+    const { autoClean } = await import('./mesh-cleanup.js?v=20261203-even01');
+    applyCleanup('Auto clean', (m) => { const r = autoClean(m, { smooth: sliderVal('#meshCleanSmooth') }); return { mesh: r.mesh, note: r.log.join(', ') }; });
+  });
+  container.querySelector('#meshEvenBtn')?.addEventListener('click', async () => {
+    const { evenSurface } = await import('./mesh-cleanup.js?v=20261203-even01');
+    applyCleanup('Even surface', (m) => { const r = evenSurface(m, { strength: sliderVal('#meshCleanSmooth') + 0.3 }); return { mesh: r.mesh, note: `edges kept, max move ${r.maxMove.toPrecision(2)}` }; });
   });
   container.querySelector('#meshSmoothBtn')?.addEventListener('click', async () => {
-    const { smoothSurface } = await import('./mesh-cleanup.js');
-    applyCleanup('Smooth surface', (m) => { const r = smoothSurface(m, { strength: sliderVal('#meshSmooth') }); return { mesh: r.mesh, note: `${r.iterations} passes` }; });
+    const { smoothSurface } = await import('./mesh-cleanup.js?v=20261203-even01');
+    applyCleanup('Smooth surface', (m) => { const r = smoothSurface(m, { strength: sliderVal('#meshCleanSmooth') }); return { mesh: r.mesh, note: `${r.iterations} passes` }; });
   });
   container.querySelector('#meshSpikesBtn')?.addEventListener('click', async () => {
-    const { removeSpikes } = await import('./mesh-cleanup.js');
+    const { removeSpikes } = await import('./mesh-cleanup.js?v=20261203-even01');
     applyCleanup('Remove spikes', (m) => { const r = removeSpikes(m, { factor: 4 }); return { mesh: r.mesh, note: `${r.removedTriangles} stretched faces removed` }; });
   });
   container.querySelector('#meshTrimBtn')?.addEventListener('click', async () => {
-    const { trimRaggedEdges } = await import('./mesh-cleanup.js');
+    const { trimRaggedEdges } = await import('./mesh-cleanup.js?v=20261203-even01');
     applyCleanup('Trim frayed edge', (m) => { const r = trimRaggedEdges(m, { rings: 1 }); return { mesh: r.mesh, note: `${r.removedTriangles} edge faces trimmed` }; });
   });
   container.querySelector('#meshColoursBtn')?.addEventListener('click', async () => {
-    const { evenColours } = await import('./mesh-cleanup.js');
+    const { evenColours } = await import('./mesh-cleanup.js?v=20261203-even01');
     applyCleanup('Even out colours', (m) => { const r = evenColours(m); return { mesh: r.mesh, note: `${r.changed.toLocaleString()} colour values evened` }; });
   });
   container.querySelector('#meshSimplifyBtn')?.addEventListener('click', async () => {
-    const { simplify } = await import('./mesh-cleanup.js');
+    const { simplify } = await import('./mesh-cleanup.js?v=20261203-even01');
     applyCleanup('Simplify', (m) => { const r = simplify(m, { ratio: sliderVal('#meshSimplify') }); return { mesh: r.mesh, note: `${r.before.toLocaleString()} → ${r.after.toLocaleString()} faces` }; });
   });
   window.FumocaMeshCleanup = { undo() {

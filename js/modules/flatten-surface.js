@@ -104,6 +104,38 @@ function slerp(a, b, t) {
 }
 function norm4(q) { const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return q.map(v => v / l); }
 
+/** Solve a small dense linear system (Gaussian elimination with pivoting). */
+export function solveLinear(A, b) {
+  const n = b.length, M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-14) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) { let v = M[r][n]; for (let k = r + 1; k < n; k++) v -= M[r][k] * x[k]; x[r] = v / M[r][r]; }
+  return x;
+}
+
+/**
+ * Fit h = a u² + b uv + c v² + d u + e v + f to local (u, v, h) samples with
+ * weights. Returns coefficients or null (too few / degenerate).
+ */
+export function fitQuadric(us, vs, hs, ws) {
+  if (us.length < 8) return null;
+  const A = Array.from({ length: 6 }, () => new Array(6).fill(0)), b = new Array(6).fill(0);
+  for (let k = 0; k < us.length; k++) {
+    const u = us[k], v = vs[k], w = ws[k];
+    const row = [u * u, u * v, v * v, u, v, 1];
+    for (let i = 0; i < 6; i++) { b[i] += w * row[i] * hs[k]; for (let j = 0; j < 6; j++) A[i][j] += w * row[i] * row[j]; }
+  }
+  // a touch of ridge regularisation on the curvature terms keeps sparse patches sane
+  const tr = (A[3][3] + A[4][4]) * 1e-3 + 1e-12;
+  A[0][0] += tr; A[1][1] += tr; A[2][2] += tr;
+  return solveLinear(A, b);
+}
+
 /** Integer-keyed uniform grid (fast neighbour lookups). */
 function makeGrid(positions, alive, ok, cell) {
   const map = new Map();
@@ -164,17 +196,18 @@ export function planFlatten(state, opts = {}) {
   let flattened = 0, skipped = 0, sparse = 0, notFlat = 0;
   // nearest ~20 neighbours: grow the search until there are enough (scans
   // are denser in some places than others)
+  const want = opts.precise ? 40 : 24;
   const nearest = (i) => {
     for (const mul of [1, 2, 4]) {
-      neighbours(i, positions, grid, radius * mul, nb, 64);
-      if (nb.length >= 12) break;
+      neighbours(i, positions, grid, radius * mul, nb, want * 2);
+      if (nb.length >= want * 0.6) break;
     }
-    if (nb.length > 24) {
+    if (nb.length > want) {
       const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
       nbd.length = 0;
       for (const j of nb) { const dx = positions[j * 3] - x, dy = positions[j * 3 + 1] - y, dz = positions[j * 3 + 2] - z; nbd.push([dx * dx + dy * dy + dz * dz, j]); }
       nbd.sort((a, b) => a[0] - b[0]);
-      nb.length = 0; for (let k = 0; k < 24; k++) nb.push(nbd[k][1]);
+      nb.length = 0; for (let k = 0; k < want; k++) nb.push(nbd[k][1]);
     }
     return nb;
   };
@@ -195,13 +228,49 @@ export function planFlatten(state, opts = {}) {
     const e = eigenSym3([xx / m, xy / m, xz / m, yy / m, yz / m, zz / m]);
     const spread = Math.sqrt(Math.max(e.values[1], 1e-30)), thick = Math.sqrt(Math.max(e.values[2], 0));
     if (thick > spread * set.planar) { skipped++; notFlat++; continue; }     // corner, edge or noise: leave alone
-    const nrm = norm(e.vectors[2]);
-
-    // 1. onto the plane
+    let nrm = norm(e.vectors[2]);
     const px = positions[i * 3], py = positions[i * 3 + 1], pz = positions[i * 3 + 2];
-    const dist = (px - cx) * nrm[0] + (py - cy) * nrm[1] + (pz - cz) * nrm[2];
-    const k = dist * set.pull;
-    pos.set(i, [px - nrm[0] * k, py - nrm[1] * k, pz - nrm[2] * k]);
+
+    if (opts.precise) {
+      // Precise: robust curved-surface fit (keeps real curvature, removes noise)
+      const U = norm(e.vectors[0]), V = norm(cross(nrm, U));
+      const us = [], vs = [], hs = [], ws = [];
+      const pts = [i, ...nb];
+      const h2 = spread * spread * 4 + 1e-30;
+      for (const j of pts) {
+        const dx = positions[j * 3] - cx, dy = positions[j * 3 + 1] - cy, dz = positions[j * 3 + 2] - cz;
+        const uu = dx * U[0] + dy * U[1] + dz * U[2], vv = dx * V[0] + dy * V[1] + dz * V[2], hh = dx * nrm[0] + dy * nrm[1] + dz * nrm[2];
+        us.push(uu); vs.push(vv); hs.push(hh); ws.push(Math.exp(-(uu * uu + vv * vv) / h2) * (opacity ? Math.max(0.05, opacity[j]) : 1));
+      }
+      let coef = fitQuadric(us, vs, hs, ws);
+      if (coef) {
+        // one round of outlier rejection (stray splats above/below the skin)
+        const res = us.map((u, k) => hs[k] - (coef[0] * u * u + coef[1] * u * vs[k] + coef[2] * vs[k] * vs[k] + coef[3] * u + coef[4] * vs[k] + coef[5]));
+        const mad = [...res].map(Math.abs).sort((a, b) => a - b)[res.length >> 1] || 0;
+        if (mad > 0) {
+          for (let k = 0; k < ws.length; k++) if (Math.abs(res[k]) > 3 * 1.4826 * mad) ws[k] = 0;
+          coef = fitQuadric(us, vs, hs, ws) || coef;
+        }
+      }
+      if (coef) {
+        const u0 = us[0], v0 = vs[0];
+        const h0 = coef[0] * u0 * u0 + coef[1] * u0 * v0 + coef[2] * v0 * v0 + coef[3] * u0 + coef[4] * v0 + coef[5];
+        const gu = 2 * coef[0] * u0 + coef[1] * v0 + coef[3], gv = coef[1] * u0 + 2 * coef[2] * v0 + coef[4];
+        // too steep inside the patch = a fold or edge, not a skin: keep the plane
+        if (Math.hypot(gu, gv) < 1.5) {
+          const target = [cx + U[0] * u0 + V[0] * v0 + nrm[0] * h0, cy + U[1] * u0 + V[1] * v0 + nrm[1] * h0, cz + U[2] * u0 + V[2] * v0 + nrm[2] * h0];
+          nrm = norm([nrm[0] - U[0] * gu - V[0] * gv, nrm[1] - U[1] * gu - V[1] * gv, nrm[2] - U[2] * gu - V[2] * gv]);
+          const t = Math.min(1, set.pull * 1.12);   // the curved fit is trustworthy: go (almost) all the way
+          pos.set(i, [px + (target[0] - px) * t, py + (target[1] - py) * t, pz + (target[2] - pz) * t]);
+        }
+      }
+    }
+    if (!pos.has(i)) {
+      // 1. onto the plane
+      const dist = (px - cx) * nrm[0] + (py - cy) * nrm[1] + (pz - cz) * nrm[2];
+      const k = dist * set.pull;
+      pos.set(i, [px - nrm[0] * k, py - nrm[1] * k, pz - nrm[2] * k]);
+    }
 
     // 2. lie flat: keep the splat's long direction, projected into the plane
     const sx = scaleXYZ[i * 3], sy = scaleXYZ[i * 3 + 1], sz = scaleXYZ[i * 3 + 2];
@@ -221,7 +290,10 @@ export function planFlatten(state, opts = {}) {
     let L = s0, M = Math.max(s1, s0 / set.ratio);
     if (L > M * set.ratio) L = M * set.ratio;
     // when only partly turned, keep the original axis assignment's sizes
-    const T = Math.min(s2, M * set.thin);
+    // Precise keeps each splat's thickness (never thinner than it was, and at
+    // least a third of its width): razor-thin splats look crisp but leave gaps
+    // in the density a mesh is built from (measured: more broken pieces).
+    const T = opts.precise ? Math.max(s2, M * 0.35) : Math.min(s2, M * set.thin);
     if (turned === flat) {
       rot.set(i, flat);
       scl.set(i, [L, M, Math.max(1e-7, T)]);
@@ -251,3 +323,37 @@ export function applyFlatten(state, plan) {
   }
   return { edited, moved, turned };
 }
+
+/**
+ * Several passes of the precise (curved-surface) flatten, each on the result of
+ * the last; returned as one plan against the original. Used before turning a
+ * scan into a mesh: an even skin gives an even mesh.
+ */
+export function planFlattenPasses(state, opts = {}) {
+  const passes = Math.max(1, Math.min(4, Math.round(opts.passes || 2)));
+  const work = {
+    ...state,
+    positions: Float32Array.from(state.positions),
+    rotation: Float32Array.from(state.rotation || []),
+    scaleXYZ: Float32Array.from(state.scaleXYZ || []),
+    scale: null, selected: null,
+  };
+  const touched = new Uint8Array(state.alive.length);
+  let last = null; const t0 = Date.now(); let flattened = 0;
+  for (let p = 0; p < passes; p++) {
+    last = planFlatten(work, { ...opts, precise: opts.precise !== false });
+    if (!last.ok) return last;
+    for (const i of last.rot.keys()) touched[i] = 1;
+    applyFlatten(work, last);
+    flattened = Math.max(flattened, last.stats.flattened);
+  }
+  const pos = new Map(), rot = new Map(), scl = new Map();
+  for (let i = 0; i < touched.length; i++) {
+    if (!touched[i]) continue;
+    pos.set(i, [work.positions[i * 3], work.positions[i * 3 + 1], work.positions[i * 3 + 2]]);
+    rot.set(i, [work.rotation[i * 4], work.rotation[i * 4 + 1], work.rotation[i * 4 + 2], work.rotation[i * 4 + 3]]);
+    scl.set(i, [work.scaleXYZ[i * 3], work.scaleXYZ[i * 3 + 1], work.scaleXYZ[i * 3 + 2]]);
+  }
+  return { ok: true, pos, rot, scl, stats: { ...last.stats, flattened, passes, precise: opts.precise !== false, ms: Date.now() - t0 } };
+}
+

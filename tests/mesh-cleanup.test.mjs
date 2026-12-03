@@ -35,3 +35,18 @@ for (const t of sim.mesh.triangles) assert.ok(t < sim.mesh.vertices.length / 3);
 const auto = autoClean(mesh);
 assert.ok(auto.log.length >= 3, auto.log.join('; '));
 console.log('mesh-cleanup: all tests passed (' + auto.log.join('; ') + ')');
+
+// Even surface: flat parts become flat, real edges stay sharp (Taubin rounds them)
+{
+  const { evenSurface, smoothSurface } = await import('../js/modules/mesh-cleanup.js');
+  let sd = 3; const rr = () => ((sd = (sd * 16807) % 2147483647) / 2147483647); const n = 40; const V = [], T = [];
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { const x = -1 + 2 * i / n, y = -1 + 2 * j / n; V.push(x, y, 0.6 * (1 - Math.abs(x)) + (rr() - .5) * 0.03); }
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; T.push(a, b, d, a, d, c); }
+  const tent = { vertices: new Float32Array(V), triangles: new Uint32Array(T) };
+  const err = (m) => { const P = m.vertices; let s2 = 0, c = 0, ridge = 0, rc = 0; for (let i = 0; i < P.length / 3; i++) { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; if (Math.abs(x) > 0.12 && Math.abs(x) < 0.9 && Math.abs(y) < 0.9) { s2 += (z - 0.6 * (1 - Math.abs(x))) ** 2; c++; } if (Math.abs(x) < 0.03 && Math.abs(y) < 0.9) { ridge += z; rc++; } } return [Math.sqrt(s2 / c), ridge / rc]; };
+  const [n0] = err(tent), [nE, rE] = err(evenSurface(tent, { strength: 0.7 }).mesh), [nT, rT] = err(smoothSurface(tent, { strength: 0.4 }).mesh);
+  if (!(nE < n0 * 0.3)) throw new Error(`even surface should flatten the faces (${n0} -> ${nE})`);
+  if (!(Math.abs(rE - 0.6) < 0.006)) throw new Error(`even surface must keep the ridge sharp (${rE})`);
+  if (!(nE < nT && Math.abs(rE - 0.6) < Math.abs(rT - 0.6))) throw new Error('even surface should beat Taubin on both flatness and edge');
+  console.log('even surface checks passed', { noise: [n0.toFixed(4), nE.toFixed(4)], ridge: rE.toFixed(3) });
+}
