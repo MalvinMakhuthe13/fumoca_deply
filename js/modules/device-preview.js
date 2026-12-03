@@ -521,7 +521,7 @@ class DevicePreviewController {
     await sleep(1200);
     // a hidden tab or pane throttles frames: no number beats a wrong one
     const visible = document.visibilityState === 'visible';
-    const fps = !visible ? null : await new Promise((resolve) => {
+    const fpsRaw = !visible ? null : await new Promise((resolve) => {
       let frames = 0; const t0 = performance.now();
       const tick = () => {
         frames++;
@@ -531,6 +531,8 @@ class DevicePreviewController {
       try { win.requestAnimationFrame(tick); } catch (_) { resolve(null); }
     });
     if (token !== this._checkToken) return;
+    // under ~2 fps the page is being throttled (background pane), not measured
+    const fps = Number.isFinite(fpsRaw) && fpsRaw >= 2 ? fpsRaw : null;
     const mesh = win._fumocaPublishedSparkMesh;
     let splats = Number(mesh?.numSplats || mesh?.packedSplats?.numSplats || 0);
     if (!splats && Array.isArray(window.S?.alive)) splats = window.S.alive.reduce((n, a) => n + (a ? 1 : 0), 0);
@@ -704,7 +706,12 @@ class DevicePreviewController {
       this.iframe.style.display = 'none';
       this.iframe.removeAttribute('src');
     }
-    if (this.info) this.info.classList.add('is-on');
+    if (this.info) {
+      this.info.textContent = 'Live Studio — the editor\'s own scene in this screen shape, with your Look settings (zoom limits, locks, spin). Not the visitor page: use Visitor view for that.';
+      this.info.classList.add('is-on');
+    }
+    this._checkToken++;
+    this.perf?.classList.remove('is-on', 'is-ok');
     const canvas =
       window._fumocaCaptureCanvas ||
       window._fumocaGlRenderer?.domElement ||
@@ -841,6 +848,7 @@ class DevicePreviewController {
           this.exitStudioFrame();
           this.mode = 'local';
           if (this.info) { this.info.textContent = 'No local Gaussian PLY is loaded. Open a Gaussian .ply file in Studio first.'; this.info.classList.add('is-on'); }
+          if (this.iframe) { this.iframe.style.display = 'none'; this.iframe.removeAttribute('src'); }
           if (this.empty) this.empty.style.display = 'flex';
           this.layout();
           return null;

@@ -376,6 +376,6 @@ export default {
 };
 
 // Device Preview / Experience Simulator — isolated published-viewer frame.
-import('./device-preview.js?v=20261203-devices02').then((m) => m.mountDevicePreviewFab?.()).catch((error) => {
+import('./device-preview.js?v=20261203-devices03').then((m) => m.mountDevicePreviewFab?.()).catch((error) => {
   console.warn('[StudioBridge] Device Preview failed to mount', error);
 });

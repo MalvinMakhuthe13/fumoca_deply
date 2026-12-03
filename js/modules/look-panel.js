@@ -481,7 +481,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
 
   q('#vwDevices').addEventListener('click', () => {
     window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
-    import('./device-preview.js?v=20261203-devices02').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => status('Device preview failed: ' + e.message));
+    import('./device-preview.js?v=20261203-devices03').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => status('Device preview failed: ' + e.message));
   });
   let saved = null;
   q('#vwPreview').addEventListener('click', () => {
