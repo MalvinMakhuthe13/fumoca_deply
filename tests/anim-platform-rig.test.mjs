@@ -67,8 +67,10 @@ assert(restored.distanceTo(before) < 1e-5 && group.parent === scene, 'clearing r
 // Spin rotates splat and base together about the seat.
 await restorePlatform({ enabled: true, material: 'black', spin: 90 });
 scene.updateMatrixWorld(true);
-const spun = new THREE.Vector3(); mesh.getWorldPosition(spun);
-assert(spun.distanceTo(before) > 0.1, 'spin moves the splat with the rig');
+// measure a splat at the object's edge (the mesh origin can sit on the spin axis)
+const edgeBefore = before.clone().add(new THREE.Vector3(0.9, 0, 0.9));
+const spun = mesh.localToWorld(new THREE.Vector3(0.9, 0, 0.9));
+assert(spun.distanceTo(edgeBefore) > 0.1, 'spin moves the splat with the rig');
 clearPlatform();
 
 // Turntable keeps rotating.
