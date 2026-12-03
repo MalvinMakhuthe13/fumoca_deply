@@ -154,8 +154,38 @@ const Fumoca4D = (() => {
     return null;
   }
 
+  // Studio's Device Preview: the visitor page inside the frame plays the
+  // camera views as they are in Studio right now. Read-only: nothing it does
+  // is saved to this browser's camera sessions or to the cloud.
+  function studioPreviewStates() {
+    try {
+      if (typeof location === 'undefined' || window.parent === window) return null;
+      if (new URLSearchParams(location.search).get('studioPreview') !== '1') return null;
+      const states = window.parent.__FUMOCA_STUDIO_PREVIEW_CAMERA__;
+      return Array.isArray(states) ? states : null;
+    } catch (_) { return null; }
+  }
+
   async function init(record, renderer, options = {}) {
     stopPlayback();
+    const previewStates = studioPreviewStates();
+    if (previewStates) {
+      S.renderer = renderer || window._fumocaRenderer || window._fumocaViewer || S.renderer || null;
+      S.readOnly = true;
+      S.record = null;
+      S.sceneKey = 'preview:studio';
+      S.sceneName = 'Studio preview';
+      S.format = 'ply';
+      S.states = ensureKeyframeIds(previewStates.map(state => JSON.parse(JSON.stringify(state))))
+        .sort((a,b) => Number(a.time_offset||0)-Number(b.time_offset||0));
+      S.cloudSyncPending = false;
+      S.initialized = true;
+      S.selectedIndex = S.states.length ? 0 : -1;
+      window.dispatchEvent(new CustomEvent('fumoca:4dReady', {
+        detail:{ sceneKey:S.sceneKey, format:S.format, assetId:null, states:S.states.length, preview:true },
+      }));
+      return S.states.length > 0;
+    }
     const resolved = resolveScene(record);
     S.renderer = renderer || window._fumocaStudioRenderer || window._fumocaRenderer || S.renderer || window._fumocaViewer || null;
     S.record = resolved?.record || currentRecord(record);
@@ -518,6 +548,7 @@ const Fumoca4D = (() => {
   }
 
   async function markCloudSyncPending(pending, error = null) {
+    if (S.readOnly) return;
     S.cloudSyncPending = Boolean(pending);
     if (S.sceneKey) {
       await saveCameraSession({
@@ -530,6 +561,7 @@ const Fumoca4D = (() => {
   }
 
   async function syncPendingCloudSession() {
+    if (S.readOnly) return false;
     if (!S.cloudSyncPending || !S.record?.id || !window._fumocaSupabase) return false;
     if (S.cloudSyncPromise) return S.cloudSyncPromise;
     const sceneKey=S.sceneKey;
@@ -558,6 +590,7 @@ const Fumoca4D = (() => {
   }
 
   async function persistCurrentStates(record, states) {
+    if (S.readOnly) throw new Error('Camera views cannot be changed inside the device preview.');
     const resolved = resolveScene(record);
     if (!resolved) throw new Error('No loaded PLY, SPLAT or NIF scene could be identified. Load a scene before capturing a camera keyframe.');
     S.sceneKey = resolved.key;

@@ -13,6 +13,13 @@
  * Never writes Gaussian data or meta.present. Studio mode restores layout on close.
  */
 
+import {
+  resolveScreenSize, resolveDeviceViewport, performanceAdvice, findClippedText,
+} from './device-preview-geometry.js?v=20261203-devices02';
+import { createTouchSimulator, hasRealTouch } from './device-preview-touch.js?v=20261203-devices02';
+
+export { resolveDeviceViewport, performanceAdvice, findClippedText };
+
 export const DEVICE_PRESETS = Object.freeze([
   { id: 'small-phone', label: 'Small Phone', width: 360, height: 640 },
   { id: 'phone', label: 'Phone', width: 390, height: 844 },
@@ -70,17 +77,50 @@ function ensureStyles() {
       display: flex; align-items: center; justify-content: center;
       padding: 18px; overflow: hidden;
     }
-    #${ROOT_ID} .dp-frame {
-      position: relative; background: #0a0c12;
-      border: 1px solid rgba(255,255,255,.16);
-      border-radius: 18px;
-      box-shadow: 0 20px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.04);
-      overflow: hidden;
+    #${ROOT_ID} .dp-frame { position: relative; flex: 0 0 auto; }
+    #${ROOT_ID} .dp-scaler { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #${ROOT_ID} .dp-device {
+      position: absolute; left: 0; top: 0; box-sizing: border-box;
+      background: linear-gradient(145deg, #2a2d36, #121419);
+      box-shadow: 0 24px 70px rgba(0,0,0,.6), inset 0 0 0 1.5px rgba(255,255,255,.12);
     }
-    #${ROOT_ID} .dp-frame iframe {
+    #${ROOT_ID} .dp-screen { position: absolute; overflow: hidden; background: #000; }
+    #${ROOT_ID} .dp-viewport { position: absolute; overflow: hidden; background: #05060a; }
+    #${ROOT_ID} .dp-viewport iframe {
       position: absolute; inset: 0; width: 100%; height: 100%;
       border: 0; background: #000; display: block;
     }
+    #${ROOT_ID} .dp-touch { position: absolute; inset: 0; z-index: 5; display: none; cursor: grab; touch-action: none; }
+    #${ROOT_ID} .dp-touch:active { cursor: grabbing; }
+    #${ROOT_ID} .dp-sys { position: absolute; left: 0; right: 0; color: #fff; pointer-events: none;
+      font: 600 15px/1 -apple-system, "SF Pro Text", system-ui, sans-serif; z-index: 4; }
+    #${ROOT_ID} .dp-sys-top { top: 0; }
+    #${ROOT_ID} .dp-sys-bottom { bottom: 0; }
+    #${ROOT_ID} .dp-status { display: flex; justify-content: space-between; align-items: center; padding: 0 28px; }
+    #${ROOT_ID} .dp-url { display: flex; align-items: center; justify-content: center; gap: 6px;
+      background: rgba(60,62,70,.92); color: #e9e9ee; border-radius: 12px; font-weight: 500; }
+    #${ROOT_ID} .dp-home { position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px;
+      margin-left: -67px; border-radius: 3px; background: rgba(255,255,255,.85); }
+    #${ROOT_ID} .dp-island { position: absolute; background: #000; border-radius: 20px; z-index: 6; }
+    #${ROOT_ID} .dp-win { background: #202227; border-bottom: 1px solid #34363d; }
+    #${ROOT_ID} .dp-tabs { height: 36px; display: flex; align-items: flex-end; gap: 8px; padding: 0 12px; }
+    #${ROOT_ID} .dp-dots { display: flex; gap: 8px; align-self: center; margin-right: 10px; }
+    #${ROOT_ID} .dp-dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+    #${ROOT_ID} .dp-tab { height: 28px; padding: 0 14px; border-radius: 9px 9px 0 0; background: #34363d;
+      display: flex; align-items: center; font: 500 12px/1 system-ui, sans-serif; color: #ddd; max-width: 220px; }
+    #${ROOT_ID} .dp-addr { height: 40px; display: flex; align-items: center; padding: 0 12px; background: #34363d; }
+    #${ROOT_ID} .dp-addr span { flex: 1; height: 28px; border-radius: 14px; background: #202227; color: #cfd0d6;
+      display: flex; align-items: center; padding: 0 14px; font: 400 13px/1 system-ui, sans-serif; }
+    #${ROOT_ID} .dp-base { position: absolute; }
+    #${ROOT_ID} .dp-perf {
+      flex: 0 0 auto; display: none; gap: 6px; flex-direction: column;
+      padding: 8px 14px; background: rgba(255,92,92,.10);
+      border-bottom: 1px solid rgba(255,92,92,.28); font-size: 12px; color: #ffb4b4;
+    }
+    #${ROOT_ID} .dp-perf.is-on { display: flex; }
+    #${ROOT_ID} .dp-perf.is-ok { background: rgba(212,255,0,.06); border-color: rgba(212,255,0,.2); color: #dfff7a; }
+    #${ROOT_ID} .dp-bar button[aria-pressed="true"] { background: rgba(212,255,0,.16); border-color: rgba(212,255,0,.45); color: #e8ff8a; }
+    #${ROOT_ID} .dp-bar button:disabled { opacity: .4; cursor: not-allowed; }
     #${ROOT_ID} .dp-empty {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 12px;
@@ -180,12 +220,9 @@ export function computeFrameLayout(deviceW, deviceH, stageW, stageH, padding = 2
   return { scale, scalePct: Math.round(scale * 100), width, height, deviceW, deviceH };
 }
 
+/** Screen size for a preset; laptops and desktops are always landscape. */
 export function resolveDeviceSize(preset, landscape) {
-  const w = preset.width;
-  const h = preset.height;
-  if (landscape && w < h) return { width: h, height: w };
-  if (!landscape && w > h) return { width: h, height: w };
-  return { width: w, height: h };
+  return resolveScreenSize(preset, landscape);
 }
 
 function readLookViewSettings() {
@@ -215,6 +252,10 @@ class DevicePreviewController {
     this._viewPreview = null;
     this._savedControls = null;
     this._savedCamera = null;
+    this.browserUi = true;
+    this.touchOn = null; // null = follow the device class
+    this._touch = null;
+    this._checkToken = 0;
     this._onKey = (e) => { if (e.key === 'Escape') this.close(); };
     this._onResize = () => this.layout();
   }
@@ -244,6 +285,8 @@ class DevicePreviewController {
           `<option value="${p.id}">${p.label}</option>`).join('')}</select>
         <button type="button" data-dp="rotate" title="Rotate portrait / landscape">⟲ Rotate</button>
         <button type="button" data-dp="refresh" title="Reload preview">↻ Refresh</button>
+        <button type="button" data-dp="touch" aria-pressed="false" title="Mouse acts as fingers: drag = swipe/orbit, Shift+drag = pinch, Alt+drag = two-finger pan">👆 Touch</button>
+        <button type="button" data-dp="chrome" aria-pressed="true" title="Show the phone's status bar and the browser's address bar">Browser UI</button>
         <button type="button" data-dp="open-tab" title="Open published URL in a new tab">Open tab</button>
         <span class="dp-meta" data-dp="meta">—</span>
         <button type="button" class="lime" data-dp="close">Close</button>
@@ -254,18 +297,32 @@ class DevicePreviewController {
       <div class="dp-info" data-dp="info">
         Live Studio preview — same scene and Look controls (zoom limits, locks, spin). Not a published URL.
       </div>
+      <div class="dp-perf" data-dp="perf"></div>
       <div class="dp-stage" data-dp="stage">
         <div class="dp-frame" data-dp="frame">
-          <div class="dp-empty" data-dp="empty">
-            <div>No published asset URL for this file.</div>
-            <button type="button" data-dp="studio-mode">Preview this scene in the device frame</button>
-            <div style="font-size:11px;opacity:.7;max-width:280px">
-              Uses your current Look settings (closest/farthest zoom, lock zoom, lock rotation, spin).
-              Save & Publish for a true published-viewer iframe.
+          <div class="dp-scaler" data-dp="scaler">
+            <div class="dp-base" data-dp="base"></div>
+            <div class="dp-device" data-dp="device">
+              <div class="dp-screen" data-dp="screen">
+                <div class="dp-sys dp-sys-top" data-dp="sys-top"></div>
+                <div class="dp-viewport" data-dp="viewport">
+                  <div class="dp-empty" data-dp="empty">
+                    <div>No published asset URL for this file.</div>
+                    <button type="button" data-dp="studio-mode">Preview this scene in the device frame</button>
+                    <div style="font-size:11px;opacity:.7;max-width:280px">
+                      Uses your current Look settings (closest/farthest zoom, lock zoom, lock rotation, spin).
+                      Save & Publish for a true published-viewer iframe.
+                    </div>
+                  </div>
+                  <iframe data-dp="iframe" title="Published experience preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" style="display:none"></iframe>
+                  <div class="dp-studio-host" data-dp="studio-host" style="display:none"></div>
+                  <div class="dp-touch" data-dp="touch-layer" aria-hidden="true"></div>
+                </div>
+                <div class="dp-sys dp-sys-bottom" data-dp="sys-bottom"></div>
+                <div class="dp-island" data-dp="island" style="display:none"></div>
+              </div>
             </div>
           </div>
-          <iframe data-dp="iframe" title="Published experience preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" style="display:none"></iframe>
-          <div class="dp-studio-host" data-dp="studio-host" style="display:none"></div>
         </div>
       </div>
     `;
@@ -273,6 +330,34 @@ class DevicePreviewController {
     this.root = root;
     this.frame = root.querySelector('[data-dp="frame"]');
     this.iframe = root.querySelector('[data-dp="iframe"]');
+    this.scaler = root.querySelector('[data-dp="scaler"]');
+    this.device = root.querySelector('[data-dp="device"]');
+    this.screenEl = root.querySelector('[data-dp="screen"]');
+    this.viewportEl = root.querySelector('[data-dp="viewport"]');
+    this.sysTop = root.querySelector('[data-dp="sys-top"]');
+    this.sysBottom = root.querySelector('[data-dp="sys-bottom"]');
+    this.island = root.querySelector('[data-dp="island"]');
+    this.base = root.querySelector('[data-dp="base"]');
+    this.perf = root.querySelector('[data-dp="perf"]');
+    this.rotateBtn = root.querySelector('[data-dp="rotate"]');
+    this.touchBtn = root.querySelector('[data-dp="touch"]');
+    this.chromeBtn = root.querySelector('[data-dp="chrome"]');
+    const touchLayer = root.querySelector('[data-dp="touch-layer"]');
+    this._touch = createTouchSimulator({
+      overlay: touchLayer,
+      getFrameWindow: () => (this.iframe?.style.display !== 'none' ? this.iframe?.contentWindow : null),
+      getScale: () => this._scale || 1,
+    });
+    this.touchBtn.addEventListener('click', () => {
+      this.touchOn = !this.touchActive();
+      this.applyTouch();
+    });
+    this.chromeBtn.addEventListener('click', () => {
+      this.browserUi = !this.browserUi;
+      this.chromeBtn.setAttribute('aria-pressed', String(this.browserUi));
+      this.layout();
+    });
+    this.iframe.addEventListener('load', () => this.runChecks());
     this.meta = root.querySelector('[data-dp="meta"]');
     this.warn = root.querySelector('[data-dp="warn"]');
     this.info = root.querySelector('[data-dp="info"]');
@@ -288,12 +373,16 @@ class DevicePreviewController {
     presetSel.value = this.presetId;
     presetSel.addEventListener('change', () => {
       this.presetId = presetSel.value;
+      this.touchOn = null;
       this.layout();
+      this.runChecks();
       this.load();
     });
     root.querySelector('[data-dp="rotate"]').addEventListener('click', () => {
+      if (!resolveDeviceViewport(this.preset, this.landscape).rotates) return;
       this.landscape = !this.landscape;
       this.layout();
+      this.runChecks();
       if (this.mode === 'studio') this.applyStudioViewSettings();
     });
     root.querySelector('[data-dp="refresh"]').addEventListener('click', () => this.load(true));
@@ -309,26 +398,156 @@ class DevicePreviewController {
     });
   }
 
+  /** Touch follows the device class (phones/tablets) unless switched by hand. */
+  touchActive() {
+    if (hasRealTouch()) return false; // real fingers already reach the page
+    const d = resolveDeviceViewport(this.preset, this.landscape);
+    const iframeMode = this.mode === 'visitor' || this.mode === 'published';
+    return iframeMode && (this.touchOn ?? d.touch);
+  }
+
+  applyTouch() {
+    const on = this.touchActive();
+    this._touch?.setEnabled(on);
+    if (this.touchBtn) {
+      this.touchBtn.setAttribute('aria-pressed', String(on));
+      this.touchBtn.disabled = hasRealTouch() || !(this.mode === 'visitor' || this.mode === 'published');
+    }
+  }
+
+  renderChrome(d) {
+    const host = (() => { try { return new URL(buildPublishedViewerUrl() || location.href).host; } catch (_) { return 'fumoca.co.za'; } })() || 'fumoca.co.za';
+    const time = '9:41';
+    const top = this.sysTop, bottom = this.sysBottom;
+    top.innerHTML = ''; bottom.innerHTML = '';
+    top.className = 'dp-sys dp-sys-top'; bottom.className = 'dp-sys dp-sys-bottom';
+    Object.assign(top.style, { height: d.inset.top + 'px' });
+    Object.assign(bottom.style, { height: d.inset.bottom + 'px' });
+    this.island.style.display = 'none';
+    const lock = '<svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><rect x="1" y="5" width="8" height="7" rx="1.5" fill="currentColor"/><path d="M3 5V3.5a2 2 0 014 0V5" stroke="currentColor" fill="none" stroke-width="1.4"/></svg>';
+    if (d.kind === 'laptop' || d.kind === 'desktop') {
+      if (!this.browserUi) return;
+      top.classList.add('dp-win');
+      top.innerHTML = `<div class="dp-tabs"><span class="dp-dots"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></span><span class="dp-tab">FUMOCA</span></div><div class="dp-addr"><span>${lock}&nbsp; ${host}</span></div>`;
+      return;
+    }
+    if (d.notch) {
+      const w = d.landscape ? 37 : 126, h = d.landscape ? 126 : 37;
+      Object.assign(this.island.style, d.landscape
+        ? { display: 'block', width: w + 'px', height: h + 'px', left: '10px', top: (d.screen.height - h) / 2 + 'px' }
+        : { display: 'block', width: w + 'px', height: h + 'px', left: (d.screen.width - w) / 2 + 'px', top: '11px' });
+    }
+    const statusH = d.kind === 'tablet' ? 24 : d.notch ? 54 : 20;
+    if (!d.landscape || d.kind === 'tablet') {
+      if (d.inset.top >= statusH) {
+        top.style.background = d.kind === 'tablet' ? '#1c1d22' : '#000';
+        top.innerHTML = `<div class="dp-status" style="height:${statusH}px;${d.notch ? 'padding-top:14px' : 'font-size:12px'}"><span>${time}</span><span style="font-size:12px">●●●● ▮</span></div>`;
+        if (d.kind === 'tablet' && this.browserUi) {
+          top.innerHTML += `<div style="height:50px;display:flex;align-items:center;padding:0 16px"><div class="dp-url" style="flex:1;height:34px;font-size:14px">${lock} ${host}</div></div>`;
+        }
+      }
+    }
+    if (d.kind === 'phone' && this.browserUi && d.inset.bottom > 30) {
+      bottom.style.background = '#1c1d22';
+      bottom.innerHTML = `<div style="padding:8px 14px 0"><div class="dp-url" style="height:${d.notch ? 40 : 30}px;font-size:${d.notch ? 15 : 13}px">${lock} ${host}</div></div>`;
+    }
+    if (d.notch) bottom.insertAdjacentHTML('beforeend', '<div class="dp-home"></div>');
+  }
+
   layout() {
     if (!this.root || !this.stage || !this.frame) return;
-    const size = resolveDeviceSize(this.preset, this.landscape);
+    const d = resolveDeviceViewport(this.preset, this.landscape, { browserUi: this.browserUi });
     const rect = this.stage.getBoundingClientRect();
-    const fit = computeFrameLayout(size.width, size.height, rect.width, rect.height, 20);
+    const fit = computeFrameLayout(d.outer.width, d.outer.height, rect.width, rect.height, 20);
+    const scale = fit.width / d.outer.width;
+    this._scale = scale;
+    this._device = d;
     this.frame.style.width = fit.width + 'px';
     this.frame.style.height = fit.height + 'px';
-    if (this.iframe) {
-      // The page inside must see the real device size (its text, layout and
-      // breakpoints depend on it), then it is scaled down to fit the screen.
-      Object.assign(this.iframe.style, {
-        width: size.width + 'px', height: size.height + 'px', right: 'auto', bottom: 'auto',
-        transform: `scale(${fit.width / size.width})`, transformOrigin: '0 0',
-      });
+    Object.assign(this.scaler.style, { width: d.outer.width + 'px', height: d.outer.height + 'px', transform: `scale(${scale})` });
+    const isComputer = d.kind === 'laptop' || d.kind === 'desktop';
+    Object.assign(this.device.style, {
+      width: d.screen.width + d.bezel * 2 + 'px', height: d.screen.height + d.bezel * 2 + 'px',
+      borderRadius: (isComputer ? d.radius : d.radius + d.bezel * 0.6) + 'px',
+      left: '0', top: '0',
+    });
+    Object.assign(this.screenEl.style, {
+      left: d.bezel + 'px', top: d.bezel + 'px', width: d.screen.width + 'px', height: d.screen.height + 'px',
+      borderRadius: (isComputer ? 4 : d.radius) + 'px',
+    });
+    Object.assign(this.viewportEl.style, {
+      left: d.inset.left + 'px', top: d.inset.top + 'px', width: d.viewport.width + 'px', height: d.viewport.height + 'px',
+    });
+    // laptop keyboard deck / desktop stand under the screen
+    const deviceH = d.screen.height + d.bezel * 2;
+    if (d.kind === 'laptop') {
+      Object.assign(this.base.style, { display: 'block', left: '-4%', width: '108%', top: deviceH - 2 + 'px', height: d.below + 'px',
+        background: 'linear-gradient(#cfd2d8,#8d9097)', borderRadius: '0 0 18px 18px', boxShadow: '0 18px 40px rgba(0,0,0,.5)' });
+    } else if (d.kind === 'desktop') {
+      Object.assign(this.base.style, { display: 'block', left: '42%', width: '16%', top: deviceH + 'px', height: d.below + 'px',
+        background: 'linear-gradient(#3a3d45,#1d1f24)', borderRadius: '0 0 10px 10px', boxShadow: '0 18px 40px rgba(0,0,0,.5)' });
+    } else {
+      this.base.style.display = 'none';
     }
+    this.renderChrome(d);
+    if (this.rotateBtn) this.rotateBtn.disabled = !d.rotates;
+    this.applyTouch();
     if (this.meta) {
-      this.meta.textContent = `${size.width} × ${size.height} · ${fit.scalePct}% · ${this.landscape ? 'landscape' : 'portrait'}${this.mode === 'studio' ? ' · live' : this.mode === 'visitor' ? ' · visitor view' : ''}`;
+      const touch = this.touchActive() ? ' · touch' : '';
+      this.meta.textContent = `${PRESET_LABEL(this.preset)} · page ${d.viewport.width} × ${d.viewport.height} (screen ${d.screen.width} × ${d.screen.height}) · ${Math.round(scale * 100)}% · ${d.landscape ? 'landscape' : 'portrait'}${touch}${this.mode === 'studio' ? ' · live' : this.mode === 'visitor' ? ' · visitor view' : ''}`;
     }
-    if (this.mode === 'studio') this.resizeStudioRenderer(fit);
-    return fit;
+    const vfit = { width: d.viewport.width, height: d.viewport.height, scale, scalePct: Math.round(scale * 100) };
+    if (this.mode === 'studio') this.resizeStudioRenderer(vfit);
+    return vfit;
+  }
+
+  /** Splats, frame rate and clipped text for what is in the frame now. */
+  async runChecks() {
+    const token = ++this._checkToken;
+    if (!this.perf) return;
+    this.perf.classList.remove('is-on', 'is-ok');
+    this.perf.textContent = '';
+    if (!(this.mode === 'visitor' || this.mode === 'published')) return;
+    let win = null;
+    try { win = this.iframe?.contentWindow; void win?.document; } catch (_) { win = null; }
+    if (!win) return;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // let the scene arrive, then measure for a couple of seconds
+    for (let i = 0; i < 40 && token === this._checkToken; i++) {
+      if (win._fumocaPublishedSparkMesh || win._fumocaViewerCamera) break;
+      await sleep(500);
+    }
+    if (token !== this._checkToken) return;
+    await sleep(1200);
+    const fps = await new Promise((resolve) => {
+      let frames = 0; const t0 = performance.now();
+      const tick = () => {
+        frames++;
+        if (performance.now() - t0 >= 2000) resolve(frames * 1000 / (performance.now() - t0));
+        else try { win.requestAnimationFrame(tick); } catch (_) { resolve(null); }
+      };
+      try { win.requestAnimationFrame(tick); } catch (_) { resolve(null); }
+    });
+    if (token !== this._checkToken) return;
+    const mesh = win._fumocaPublishedSparkMesh;
+    let splats = Number(mesh?.numSplats || mesh?.packedSplats?.numSplats || 0);
+    if (!splats && Array.isArray(window.S?.alive)) splats = window.S.alive.reduce((n, a) => n + (a ? 1 : 0), 0);
+    else if (!splats && window.S?.alive?.length) { let n = 0; for (const a of window.S.alive) if (a) n++; splats = n; }
+    const advice = performanceAdvice(splats, this._device, fps);
+    let clipped = [];
+    try { clipped = findClippedText(win.document, win); } catch (_) {}
+    const lines = [...advice.notes];
+    if (clipped.length) {
+      lines.push(`${clipped.length} text item${clipped.length > 1 ? 's' : ''} cut off on this screen: ` +
+        clipped.slice(0, 3).map((c) => `“${c.text}” (${c.reason})`).join(', ') + (clipped.length > 3 ? '…' : ''));
+    }
+    const summary = `${splats ? splats.toLocaleString() + ' splats' : 'Scene'}${Number.isFinite(fps) ? ` · ~${Math.round(fps)} fps on this computer (a phone's GPU is slower)` : ''}`;
+    this.perf.replaceChildren();
+    const head = document.createElement('div'); head.textContent = summary; this.perf.appendChild(head);
+    for (const line of lines) { const el = document.createElement('div'); el.textContent = '⚠ ' + line; this.perf.appendChild(el); }
+    this.perf.classList.add('is-on');
+    if (!lines.length) this.perf.classList.add('is-ok');
+    window.__FUMOCA_DEVICE_PREVIEW_CHECKS__ = { preset: this.presetId, landscape: this._device?.landscape, splats, fps, advice, clipped };
   }
 
   resizeStudioRenderer(fit) {
@@ -451,6 +670,8 @@ class DevicePreviewController {
     try { window.dispatchEvent(new CustomEvent('fumoca:beforePublish')); } catch (_) {}
     window.__FUMOCA_STUDIO_PREVIEW__ = window.__FUMOCA_PRESENT__ || window._fumocaCurrentRecord?.meta?.present || null;
     window.__FUMOCA_STUDIO_PREVIEW_HOTSPOTS__ = Array.isArray(window._fumocaHotspots) ? window._fumocaHotspots : null;
+    // Camera Director views as they are now (saved or not); the page plays them read-only
+    try { window.__FUMOCA_STUDIO_PREVIEW_CAMERA__ = window.Fumoca4D?.getStates?.() || []; } catch (_) { window.__FUMOCA_STUDIO_PREVIEW_CAMERA__ = []; }
     let blob = null;
     try { blob = await window.FumocaStudioHooks.previewPly(); } catch (error) { console.warn('[DevicePreview] visitor scan', error); }
     if (this.mode !== 'visitor' || !this.root?.classList.contains('is-open')) return null;
@@ -718,6 +939,8 @@ export function mountDevicePreviewFab() {
   };
   return getDevicePreview();
 }
+
+function PRESET_LABEL(p) { return p?.label || p?.id || 'Device'; }
 
 const isStudio = typeof window !== 'undefined' && typeof document !== 'undefined' && (
   /\/edit(?:\.html)?/i.test(location.pathname) ||
