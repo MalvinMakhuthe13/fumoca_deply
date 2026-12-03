@@ -40,3 +40,5 @@ assert.doesNotMatch(viewer, /\.applyMatrix4\(group\.matrix\);/);
 assert.match(viewer, /export function upsideDown\(camera\)/, 'Y-down scans: the base goes where the camera says down is');
 assert.match(viewer, /if \(flip\) \{ holder\.rotation\.x = Math\.PI; holder\.position\.set\(-pivot\.x, pivot\.y, pivot\.z\); \}/);
 console.log('platform steady tests: all checks passed');
+const tab = await readFile(new URL('../js/modules/platform-tab.js', import.meta.url), 'utf8');
+assert.match(tab, /if \(!\(window\.S\?\.positions && window\.S\?\.alive\) && splats\?\.forEachSplat/, 'Studio seats on the editor positions, not Spark\'s next-frame copy');

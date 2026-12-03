@@ -150,7 +150,10 @@ import { buildPlatform, normalizePlatformConfig, DEFAULT_PLATFORM, loadLogoTextu
   function localSeat() {
     const mesh = sparkMesh();
     const splats = mesh && (mesh.splats || mesh.packedSplats);
-    if (splats?.forEachSplat && window.FumocaSparkGaussian?.isEnabled?.()) {
+    // The editor's own positions are the truth: Spark's copy is updated on
+    // the next frame, so right after "Sit flat" (or any edit) it is stale and
+    // the base landed ~5 units below the object. Use Spark only without them.
+    if (!(window.S?.positions && window.S?.alive) && splats?.forEachSplat && window.FumocaSparkGaussian?.isEnabled?.()) {
       const xs = [], ys = [], zs = [], ext = [];
       const total = Number(mesh.numSplats || splats.numSplats || 0);
       const stride = total > 150000 ? Math.ceil(total / 150000) : 1;
