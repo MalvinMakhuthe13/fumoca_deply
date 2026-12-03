@@ -44,11 +44,24 @@ export function holeOutline(reveal, width, height) {
   const shape = reveal.shape;
   if (shape === 'crack' || shape === 'glass') {
     // jagged burst: many points, deep notches, a few long spikes
-    const n = shape === 'glass' ? 14 : 22;
-    for (let i = 0; i < n; i++) {
-      const t = (i / n) * TAU + (R() - 0.5) * (TAU / n) * 0.6;
-      const spike = R() < (shape === 'glass' ? 0.35 : 0.25) ? 1.25 + R() * 0.35 : 0.55 + R() * 0.4;
-      out.push(rot(cx + Math.cos(t) * r * spike, cy + Math.sin(t) * r * spike * 0.92, cx, cy, a0));
+    if (shape === 'glass') {
+      const n = 14;
+      for (let i = 0; i < n; i++) {
+        const t = (i / n) * TAU + (R() - 0.5) * (TAU / n) * 0.6;
+        const spike = R() < 0.35 ? 1.25 + R() * 0.35 : 0.55 + R() * 0.4;
+        out.push(rot(cx + Math.cos(t) * r * spike, cy + Math.sin(t) * r * spike * 0.92, cx, cy, a0));
+      }
+    } else {
+      // broken plaster: an uneven, chunky outline (smooth noise) with a few
+      // sharp chips, wider than tall like a real hole knocked in a wall
+      const n = 40, phase = R() * TAU, k1 = 2 + Math.floor(R() * 2), k2 = 5 + Math.floor(R() * 3);
+      for (let i = 0; i < n; i++) {
+        const t = (i / n) * TAU;
+        let rr = 0.78 + 0.16 * Math.sin(k1 * t + phase) + 0.08 * Math.sin(k2 * t + phase * 2) + (R() - 0.5) * 0.14;
+        if (R() < 0.12) rr += 0.18 + R() * 0.2;            // a chip
+        if (R() < 0.1) rr -= 0.15;                           // a notch
+        out.push(rot(cx + Math.cos(t) * r * rr * 1.08, cy + Math.sin(t) * r * rr * 0.86, cx, cy, a0));
+      }
     }
   } else if (shape === 'tear' || shape === 'scar') {
     // a long lens with ragged fibre edges
@@ -184,7 +197,8 @@ export function detailSvg(reveal, width, height) {
     }
   } else if (reveal.shape === 'patch') {
     // fabric border + running stitch just outside the opening
-    parts.push(`<polygon points="${pts(hole)}" fill="none" stroke="${/^#[0-9a-f]{6}$/i.test(String(reveal.color || '')) ? reveal.color : '#d4ff00'}" stroke-opacity=".95" stroke-width="${f(6 + edge * 10)}" stroke-linejoin="round"/>`);
+    const cloth = /^#[0-9a-f]{6}$/i.test(String(reveal.color || '')) && reveal.color.toLowerCase() !== '#1b1d22' ? reveal.color : '#3b5b8c';
+    parts.push(`<polygon points="${pts(hole)}" fill="none" stroke="${cloth}" stroke-opacity=".95" stroke-width="${f(6 + edge * 10)}" stroke-linejoin="round"/>`);
     const outer = hole.map(([x, y]) => { const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1; return [x + dx / l * (9 + edge * 8), y + dy / l * (9 + edge * 8)]; });
     parts.push(`<polygon points="${pts(outer)}" fill="none" stroke="#f5f1e6" stroke-width="${f(1.6 + edge)}" stroke-dasharray="${f(6 + edge * 4)} ${f(5 + edge * 3)}" stroke-linecap="round"/>`);
   } else if (reveal.shape === 'hole') {

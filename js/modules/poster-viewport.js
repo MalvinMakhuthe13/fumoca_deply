@@ -86,6 +86,7 @@ export function calculatePosterViewport(posterState, width, height) {
     background: composition.background || { type: 'solid', value: '#10131a' },
     assets: composition.assets || { images: [] },
     title: composition.title || { visible: false, text: '', align: 'center' },
+    reveal: composition.reveal && composition.reveal.shape && composition.reveal.shape !== 'none' ? composition.reveal : null,
   };
 }
 
