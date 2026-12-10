@@ -423,6 +423,33 @@ export class PartAnimator {
     });
   }
 
+  /**
+   * One step of a product (a hotspot on the perfume's nozzle): earlier steps
+   * happen first if they haven't yet (cap off, then spray), later steps are
+   * left alone. Closing a step closes the steps after it first, in reverse.
+   */
+  async runStep(id, { by = 'auto' } = {}) {
+    const e = this.parts.get(id);
+    if (!e) return false;
+    if (!e.part.group) return this.run(id, 'toggle', { by });
+    const g = e.part.group;
+    if ((this._stepping ||= new Set()).has(g)) return false;
+    this._stepping.add(g);
+    try {
+      const list = [...this.parts.values()].filter(x => x.part.group === g).sort((a, b) => a.part.order - b.part.order);
+      const i = list.indexOf(e);
+      const opening = e.part.springBack || e.t <= 0.5;
+      if (opening) {
+        for (const x of list.slice(0, i)) if (!x.part.springBack && x.t < 0.5) { await this.run(x.part.id, 'open', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        await this.run(id, 'open', { by, single: true });
+      } else {
+        for (const x of list.slice(i + 1).reverse()) if (!x.part.springBack && x.t > 0.5) { await this.run(x.part.id, 'close', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        await this.run(id, 'close', { by, single: true });
+      }
+      return true;
+    } finally { this._stepping.delete(g); }
+  }
+
   closeAll() { return Promise.all([...this.parts.keys()].map(id => this.run(id, 'close', { single: true }))); }
 
   /** Parts sharing a group play in order to open, in reverse to close. */

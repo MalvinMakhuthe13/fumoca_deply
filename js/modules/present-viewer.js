@@ -49,6 +49,11 @@ function installPartsApi() {
       if (x?.has?.(String(id))) return x.run(String(id), to, by);
       return window._fumocaPartAnimator?.run(id, to, by);
     },
+    /** A product step (earlier steps first): see PartAnimator.runStep. */
+    runStep(id) {
+      const a = window._fumocaPartAnimator;
+      return a?.runStep ? a.runStep(String(id), by) : this.run(id, 'toggle');
+    },
     list() {
       return [...(window._fumocaPartAnimator?.list?.() || []).map(p => ({ id: p.id, name: p.name })), ...(window._fumocaMotionExtras?.list?.() || []).map(p => ({ id: p.id, name: p.name }))];
     },
