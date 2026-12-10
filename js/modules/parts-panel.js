@@ -760,9 +760,11 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   q('#ptGrabPlay').addEventListener('click', async () => {
     if (play) { play.stop(); play.reset(); play = null; q('#ptGrabPlay').textContent = '🎮 Play: pick things up'; status('Play stopped: everything is back where it started.'); return; }
     const a = ensureAnimator(); if (!a) return;
-    const { startGrabPlay } = await import('./grab-runtime.js');
+    const btn = q('#ptGrabPlay'); btn.disabled = true; btn.textContent = 'Starting…';
+    const { startGrabPlay } = await import('./grab-runtime.js').finally(() => { btn.disabled = false; btn.textContent = '🎮 Play: pick things up'; });
     play = startGrabPlay(THREE, { mesh: a.mesh, animator: a, camera: () => window.camera, controls: () => window.controls, dom: document.getElementById('viewport') || document.body });
     if (!play) { status('Make an object “Can be picked up” first.'); return; }
+    window._fumocaGrabPlayStudio = play;
     q('#ptGrabPlay').textContent = '■ Stop playing';
     status('Playing: press an object in the viewport and drag it. Flick to throw.');
   });

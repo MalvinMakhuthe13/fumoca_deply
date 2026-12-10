@@ -81,6 +81,7 @@ try {
   assert.ok(part.goal && part.goal.message === 'In the bin!', 'goal saved with the part');
   assert.equal(await page.isVisible('#ptGrabPlay'), true);
   await page.click('#ptGrabPlay');
+  await page.waitForFunction(() => /Playing/.test(document.getElementById('ptStatus').textContent));
 
   // grab the bottle on screen, carry it over the bin, let go
   const start = await bottleMid();
