@@ -1,0 +1,403 @@
+/**
+ * FUMOCA splat repair — "Photoshop for splats" (CPU, no AI).
+ *
+ *   fastFill     select what's unwanted (a sticker, a reflection, a ragged
+ *                hole). It is removed; the surface around it is fitted (flat
+ *                or gently curved) and the gap is filled with copies of the
+ *                real splats around it, keeping their size, turn, opacity and
+ *                view-dependent colour (SH). A hole with nothing inside it is
+ *                filled across too.
+ *   cloneStamp   copy a patch of real splats from one place to another,
+ *                bent onto the surface there (Photoshop's Clone Stamp).
+ *   appendCopies copy splats with *every* per-splat attribute, layer mask,
+ *                SH channel and document id, so undo, layers and export keep
+ *                working.
+ *
+ * Works on Studio's splat state S (positions, alive, selected, colors,
+ * opacity, scale, scaleXYZ, rotation [w,x,y,z], shCoefficients, layers…).
+ * Inspired by splat-repair's Fast Fill and Clone Stamp (Apache-2.0); this is
+ * an independent implementation. Deep (AI) fill is deliberately not included.
+ */
+import { allocateGaussianIds, createDocumentModel } from './document-model.js';
+
+const TYPED = (v) => ArrayBuffer.isView(v) && !(v instanceof DataView);
+
+// ── small vector / matrix helpers ──────────────────────────────────────────
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const P = (S, i) => [S.positions[i * 3], S.positions[i * 3 + 1], S.positions[i * 3 + 2]];
+
+function rng(seed = 1) { let s = seed >>> 0 || 1; return () => ((s = (s * 1103515245 + 12345) >>> 0) / 2 ** 32); }
+
+/** Spatial hash of the live splats. */
+export function buildGrid(S, cell, filter = null) {
+  const map = new Map(), n = S.alive.length, inv = 1 / cell;
+  for (let i = 0; i < n; i++) {
+    if (!S.alive[i] || (filter && !filter(i))) continue;
+    const k = Math.floor(S.positions[i * 3] * inv) + ',' + Math.floor(S.positions[i * 3 + 1] * inv) + ',' + Math.floor(S.positions[i * 3 + 2] * inv);
+    let b = map.get(k); if (!b) map.set(k, (b = [])); b.push(i);
+  }
+  return { map, cell, inv };
+}
+export function nearIndices(S, grid, p, r) {
+  const out = [], { map, inv } = grid, r2 = r * r;
+  const x0 = Math.floor((p[0] - r) * inv), x1 = Math.floor((p[0] + r) * inv);
+  const y0 = Math.floor((p[1] - r) * inv), y1 = Math.floor((p[1] + r) * inv);
+  const z0 = Math.floor((p[2] - r) * inv), z1 = Math.floor((p[2] + r) * inv);
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+    const b = map.get(x + ',' + y + ',' + z); if (!b) continue;
+    for (const i of b) { const dx = S.positions[i * 3] - p[0], dy = S.positions[i * 3 + 1] - p[1], dz = S.positions[i * 3 + 2] - p[2]; if (dx * dx + dy * dy + dz * dz <= r2) out.push(i); }
+  }
+  return out;
+}
+
+/** Typical gap between neighbouring splats among `idx` (median nearest distance of a sample). */
+export function spacingOf(S, idx, sample = 300) {
+  if (idx.length < 4) return 0;
+  const r = rng(7), pick = [];
+  for (let k = 0; k < Math.min(sample, idx.length); k++) pick.push(idx[(r() * idx.length) | 0]);
+  let ext = 0; const c = centroid(S, idx);
+  for (const i of pick) ext = Math.max(ext, Math.hypot(...sub(P(S, i), c)));
+  const grid = buildGrid(S, Math.max(ext / 20, 1e-6), null);
+  const d = [];
+  for (const i of pick) {
+    const p = P(S, i); let best = Infinity, rad = grid.cell;
+    for (let t = 0; t < 4 && best === Infinity; t++, rad *= 2) for (const j of nearIndices(S, grid, p, rad)) if (j !== i) best = Math.min(best, Math.hypot(...sub(P(S, j), p)));
+    if (Number.isFinite(best) && best > 0) d.push(best);
+  }
+  d.sort((a, b) => a - b);
+  return d.length ? d[d.length >> 1] : 0;
+}
+function centroid(S, idx) { const c = [0, 0, 0]; for (const i of idx) { c[0] += S.positions[i * 3]; c[1] += S.positions[i * 3 + 1]; c[2] += S.positions[i * 3 + 2]; } return c.map(v => v / Math.max(1, idx.length)); }
+
+/** Smallest-eigenvector plane through points (PCA). */
+function pcaPlane(pts) {
+  const c = [0, 0, 0]; for (const p of pts) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; }
+  c[0] /= pts.length; c[1] /= pts.length; c[2] /= pts.length;
+  const m = [0, 0, 0, 0, 0, 0];   // xx xy xz yy yz zz
+  for (const p of pts) { const d = sub(p, c); m[0] += d[0] * d[0]; m[1] += d[0] * d[1]; m[2] += d[0] * d[2]; m[3] += d[1] * d[1]; m[4] += d[1] * d[2]; m[5] += d[2] * d[2]; }
+  const A = [[m[0], m[1], m[2]], [m[1], m[3], m[4]], [m[2], m[4], m[5]]];
+  // largest two eigenvectors by power iteration, normal = their cross
+  const power = (M, defl = null) => {
+    let v = defl ? norm(cross(defl, [0.3, 0.7, 0.2])) : [0.57, 0.58, 0.58];
+    for (let k = 0; k < 60; k++) {
+      let w = [dot(M[0], v), dot(M[1], v), dot(M[2], v)];
+      if (defl) { const f = dot(w, defl); w = sub(w, defl.map(x => x * f)); }
+      const l = Math.hypot(...w); if (l < 1e-20) break; v = w.map(x => x / l);
+    }
+    return v;
+  };
+  const t1 = power(A), t2 = power(A, t1), n = norm(cross(t1, t2));
+  return { c, n, t1: norm(t1), t2: norm(cross(n, t1)) };
+}
+
+/**
+ * The surface around a region: a plane (RANSAC, so a wall's far side or a
+ * background can't tilt it) refined with a gentle curve h(u,v) when the
+ * points bend (bottles, car panels). Returns { c, n, t1, t2, h(u,v), uv(p),
+ * at(u,v), residual, inliers }.
+ */
+export function fitSurface(pts, tol, { seed = 3, curved = true } = {}) {
+  if (pts.length < 6) return null;
+  const r = rng(seed);
+  let best = null, bestN = -1;
+  for (let k = 0; k < 120; k++) {
+    const a = pts[(r() * pts.length) | 0], b = pts[(r() * pts.length) | 0], c = pts[(r() * pts.length) | 0];
+    const n = cross(sub(b, a), sub(c, a)); const l = Math.hypot(...n); if (l < 1e-12) continue;
+    const nn = n.map(x => x / l); let cnt = 0;
+    for (const p of pts) if (Math.abs(dot(sub(p, a), nn)) < tol) cnt++;
+    if (cnt > bestN) { bestN = cnt; best = { a, n: nn }; }
+  }
+  if (!best) return null;
+  let inl = pts.filter(p => Math.abs(dot(sub(p, best.a), best.n)) < tol * 2.5);
+  if (inl.length < 6) inl = pts;
+  const pl = pcaPlane(inl);
+  const uv = (p) => { const d = sub(p, pl.c); return [dot(d, pl.t1), dot(d, pl.t2), dot(d, pl.n)]; };
+  // gentle curve: h = a u² + b v² + c uv + d u + e v + f (least squares)
+  let coef = [0, 0, 0, 0, 0, 0];
+  if (curved && inl.length >= 12) {
+    const M = Array.from({ length: 6 }, () => new Float64Array(6)), y = new Float64Array(6);
+    for (const p of inl) { const [u, v, h] = uv(p), f = [u * u, v * v, u * v, u, v, 1]; for (let i = 0; i < 6; i++) { y[i] += f[i] * h; for (let j = 0; j < 6; j++) M[i][j] += f[i] * f[j]; } }
+    for (let i = 0; i < 6; i++) M[i][i] += 1e-9 * (1 + M[i][i]);
+    const sol = solve6(M, y); if (sol) coef = sol;
+  }
+  const h = (u, v) => coef[0] * u * u + coef[1] * v * v + coef[2] * u * v + coef[3] * u + coef[4] * v + coef[5];
+  let res = 0; for (const p of inl) { const [u, v, w] = uv(p); res += Math.abs(w - h(u, v)); }
+  const at = (u, v) => { const w = h(u, v); return [0, 1, 2].map(k => pl.c[k] + pl.t1[k] * u + pl.t2[k] * v + pl.n[k] * w); };
+  // normal of the curved surface at (u,v)
+  const normalAt = (u, v) => { const du = 2 * coef[0] * u + coef[2] * v + coef[3], dv = 2 * coef[1] * v + coef[2] * u + coef[4]; return norm([0, 1, 2].map(k => pl.n[k] - pl.t1[k] * du - pl.t2[k] * dv)); };
+  return { ...pl, uv, h, at, normalAt, coef, residual: res / inl.length, inliers: inl.length, of: pts.length };
+}
+function solve6(M, y) {
+  const A = M.map((r, i) => [...r, y[i]]), n = 6;
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-18) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return A.map((r, i) => r[n] / r[i]);
+}
+
+// ── quaternions [w,x,y,z] (Studio's order) ─────────────────────────────────
+function qMulWXYZ(a, b) {
+  return [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+    a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+}
+/** Shortest turn taking unit vector a onto b, as [w,x,y,z]. */
+export function turnBetween(a, b) {
+  const d = dot(a, b);
+  if (d > 1 - 1e-9) return [1, 0, 0, 0];
+  if (d < -1 + 1e-9) { const ax = norm(Math.abs(a[0]) < 0.9 ? cross(a, [1, 0, 0]) : cross(a, [0, 1, 0])); return [0, ...ax]; }
+  const c = cross(a, b), w = 1 + d, l = Math.hypot(w, c[0], c[1], c[2]);
+  return [w / l, c[0] / l, c[1] / l, c[2] / l];
+}
+function rotVec(q, v) { const [w, x, y, z] = q, t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])]; return [v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]), v[2] + w * t[2] + (x * t[1] - y * t[0])]; }
+
+// ── copy splats with everything they carry ────────────────────────────────
+/**
+ * Append copies of splats `src` at positions `pos` (Float32Array, 3 each).
+ * Every per-splat array on S is extended with the source's row (colours,
+ * opacity, scales, SH, paint, layer masks…); `turn` ([w,x,y,z], one for all or
+ * one per copy) turns their orientation. New splats are alive; `select`
+ * selects them so the user sees what was added. Returns the new count added.
+ */
+export function appendCopies(S, src, pos, { turn = null, select = true, colorJitter = 0, seed = 5 } = {}) {
+  const oldN = S.alive.length, add = src.length;
+  if (!add) return 0;
+  const r = rng(seed);
+  const extend = (arr, fill) => {
+    const stride = arr.length / oldN;
+    if (!Number.isInteger(stride) || stride < 1 || stride > 64) return arr;
+    const out = new arr.constructor((oldN + add) * stride);
+    out.set(arr);
+    if (fill !== undefined) { out.fill(fill, oldN * stride); return out; }
+    for (let k = 0; k < add; k++) { const s = src[k] * stride, d = (oldN + k) * stride; for (let j = 0; j < stride; j++) out[d + j] = arr[s + j]; }
+    return out;
+  };
+  for (const key of Object.keys(S)) {
+    const v = S[key];
+    if (!TYPED(v) || v.length === 0 || v.length % oldN !== 0) continue;
+    if (key === 'positions') { const out = new Float32Array((oldN + add) * 3); out.set(v); out.set(pos.subarray(0, add * 3), oldN * 3); S.positions = out; continue; }
+    if (key === 'alive') { S.alive = extend(v, 1); continue; }
+    if (key === 'selected') { S.selected = extend(v, select ? 1 : 0); continue; }
+    if (key === 'attrEdited') { S.attrEdited = extend(v, 1); continue; }   // their values are ours, not the source file's
+    S[key] = extend(v);
+  }
+  // turn orientations to fit where they now sit
+  if (turn && S.rotation?.length === (oldN + add) * 4) {
+    for (let k = 0; k < add; k++) {
+      const t = Array.isArray(turn[0]) ? turn[k] : turn, o = (oldN + k) * 4;
+      const q = qMulWXYZ(t, [S.rotation[o], S.rotation[o + 1], S.rotation[o + 2], S.rotation[o + 3]]);
+      const l = Math.hypot(...q) || 1; for (let j = 0; j < 4; j++) S.rotation[o + j] = q[j] / l;
+    }
+  }
+  // a hint of variation so copied texture doesn't read as an obvious repeat
+  if (colorJitter && S.colors?.length === (oldN + add) * 3) for (let k = 0; k < add; k++) { const j = (r() - 0.5) * colorJitter; for (let c = 0; c < 3; c++) { const o = (oldN + k) * 3 + c; S.colors[o] = Math.min(1, Math.max(0, S.colors[o] + j)); } }
+  // view-dependent colour (SH) channels
+  if (S.shCoefficients && typeof S.shCoefficients === 'object') {
+    const sh = {};
+    for (const [name, arr] of Object.entries(S.shCoefficients)) {
+      if (!TYPED(arr) || arr.length !== oldN) { sh[name] = arr; continue; }
+      const out = new arr.constructor(oldN + add); out.set(arr);
+      for (let k = 0; k < add; k++) out[oldN + k] = arr[src[k]];
+      sh[name] = out;
+    }
+    S.shCoefficients = sh;
+  }
+  // layers: a copy belongs to the same layers as the splat it came from
+  if (Array.isArray(S.layers)) for (const L of S.layers) for (const key of Object.keys(L || {})) {
+    const m = L[key];
+    if (TYPED(m) && m.length === oldN) { const out = new m.constructor(oldN + add); out.set(m); for (let k = 0; k < add; k++) out[oldN + k] = m[src[k]]; L[key] = out; }
+  }
+  // document ids (stable splat identities for history and the NIF)
+  if (S.documentModel?.gaussianIds) {
+    const cur = S.documentModel, ids = allocateGaussianIds(add, cur.nextGaussianId);
+    const joined = new Uint32Array(cur.gaussianIds.length + ids.ids.length); joined.set(cur.gaussianIds); joined.set(ids.ids, cur.gaussianIds.length);
+    S.documentModel = createDocumentModel({ ...cur, gaussianIds: joined, nextGaussianId: ids.nextId });
+  }
+  return add;
+}
+
+// ── Fast Fill ──────────────────────────────────────────────────────────────
+/**
+ * Remove the selected splats and rebuild the surface underneath from the
+ * splats around them. Returns { removed, added, curved, spacing } or throws
+ * with a message the user can act on.
+ */
+export function fastFill(S, { ring = 0.6, density = 1, maxAdd = 300000, seed = 11, texture = true } = {}) {
+  const n = S.alive?.length || 0;
+  const sel = [];
+  for (let i = 0; i < n; i++) if (S.alive[i] && S.selected?.[i]) sel.push(i);
+  if (sel.length < 3) throw new Error('Select what should go first (a sticker, a reflection, a hole’s ragged edge), then Fast Fill.');
+  const c = centroid(S, sel);
+  let rad = 0; for (const i of sel) rad = Math.max(rad, Math.hypot(...sub(P(S, i), c)));
+  rad = Math.max(rad, 1e-6);
+  const grid = buildGrid(S, rad / 6);
+  // the ring: unselected splats around the selection
+  const around = nearIndices(S, grid, c, rad * (1 + ring)).filter(i => !S.selected[i]);
+  if (around.length < 12) throw new Error('Not enough of the surface around the selection to rebuild it: select a little less, or zoom out and select the whole area.');
+  const sp = spacingOf(S, around) || rad / 40;
+  const surf = fitSurface(around.map(i => P(S, i)), Math.max(sp * 1.5, rad * 0.02), { seed });
+  if (!surf) throw new Error('Could not find the surface around the selection.');
+  // keep the ring on the surface (not the far side of the object, not background)
+  const onSurf = (p) => { const [u, v, w] = surf.uv(p); return Math.abs(w - surf.h(u, v)) < Math.max(sp * 3, surf.residual * 3); };
+  const ringIdx = around.filter(i => onSurf(P(S, i)));
+  if (ringIdx.length < 8) throw new Error('The area around the selection is not one surface: select a smaller patch.');
+  // footprint of what goes, on the surface, plus any hole inside it
+  const step = sp / Math.sqrt(Math.max(0.25, density));
+  const fp = new Map();
+  let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
+  const key = (a, b) => a + ',' + b;
+  for (const i of sel) {
+    const [u, v] = surf.uv(P(S, i)); const a = Math.round(u / step), b = Math.round(v / step);
+    fp.set(key(a, b), 1); u0 = Math.min(u0, a); v0 = Math.min(v0, b); u1 = Math.max(u1, a); v1 = Math.max(v1, b);
+  }
+  // close small gaps between selected splats, then fill the inside of the outline
+  const W = u1 - u0 + 3, H = v1 - v0 + 3, occ = new Uint8Array(W * H);
+  for (const k of fp.keys()) { const [a, b] = k.split(',').map(Number); occ[(b - v0 + 1) * W + (a - u0 + 1)] = 1; }
+  const grow = (o) => { const g = o.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (!o[y * W + x] && (o[y * W + x - 1] || o[y * W + x + 1] || o[(y - 1) * W + x] || o[(y + 1) * W + x])) g[y * W + x] = 1; return g; };
+  let closed = grow(grow(occ));
+  const outside = new Uint8Array(W * H), q = [];
+  for (let x = 0; x < W; x++) { q.push(x, (H - 1) * W + x); } for (let y = 0; y < H; y++) { q.push(y * W, y * W + W - 1); }
+  while (q.length) { const k = q.pop(); if (outside[k] || closed[k]) continue; outside[k] = 1; const x = k % W, y = (k / W) | 0; if (x > 0) q.push(k - 1); if (x < W - 1) q.push(k + 1); if (y > 0) q.push(k - W); if (y < H - 1) q.push(k + W); }
+  const cells = [];
+  for (let k = 0; k < W * H; k++) if (!outside[k]) cells.push([(k % W) - 1 + u0, ((k / W) | 0) - 1 + v0]);
+  if (cells.length > maxAdd) throw new Error(`That would add ${cells.length.toLocaleString()} splats: select a smaller area.`);
+  // where the surface already has splats (the unselected ring), don't double up
+  const ringUV = ringIdx.map(i => { const [u, v] = surf.uv(P(S, i)); return [u, v, i]; });
+  const rg = new Map(); const rk = (u, v) => Math.floor(u / step) + ',' + Math.floor(v / step);
+  for (const t of ringUV) { const k = rk(t[0], t[1]); let b = rg.get(k); if (!b) rg.set(k, (b = [])); b.push(t); }
+  const nearestRing = (u, v, kmax = 4) => {
+    const out = [];
+    for (let rr = 1; rr < 400 && out.length < kmax; rr *= 2) {
+      out.length = 0;
+      const a0 = Math.floor(u / step) - rr, a1 = Math.floor(u / step) + rr, b0 = Math.floor(v / step) - rr, b1 = Math.floor(v / step) + rr;
+      for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { const bucket = rg.get(a + ',' + b); if (bucket) for (const t of bucket) out.push([Math.hypot(t[0] - u, t[1] - v), t[2]]); }
+    }
+    out.sort((x, y) => x[0] - y[0]);
+    return out.slice(0, kmax);
+  };
+  const r = rng(seed);
+  // Patterned surfaces (bricks, tiles, a grille, fabric): find where on the
+  // surface the pattern lines up with the hole's edge, and copy that patch in
+  // whole, so lines and joints carry on through. Plain surfaces fall back to
+  // copying the nearest splats around the hole.
+  const patch = texture ? findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c) : null;
+  const src = [], pos = [], turns = [];
+  for (const [a, b] of cells) {
+    const u = (a + (r() - 0.5) * 0.6) * step, v = (b + (r() - 0.5) * 0.6) * step;
+    let pick = -1;
+    if (patch) pick = patch.at(u + patch.d[0], v + patch.d[1]);
+    if (pick < 0) {
+      const near = nearestRing(u, v, 5); if (!near.length) continue;
+      // copy one of the closest real splats (a little variety: no hard Voronoi seams)
+      pick = near[Math.min(near.length - 1, Math.floor(r() * r() * near.length))][1];
+    }
+    const p = surf.at(u, v);
+    src.push(pick); pos.push(...p);
+    // turn the copy as much as the surface turns between there and here
+    const [pu, pv] = surf.uv(P(S, pick));
+    turns.push(turnBetween(surf.normalAt(pu, pv), surf.normalAt(u, v)));
+  }
+  // remove what was selected, then add the rebuilt surface
+  for (const i of sel) S.alive[i] = 0;
+  if (S.selected) S.selected.fill(0);
+  const added = appendCopies(S, src, Float32Array.from(pos), { turn: turns, select: true, colorJitter: 0.01, seed });
+  return { removed: sel.length, added, pattern: patch ? { offset: patch.d, match: +patch.score.toFixed(3) } : null, curved: Math.abs(surf.coef[0]) + Math.abs(surf.coef[1]) + Math.abs(surf.coef[2]) > 1e-6, spacing: step, surfaceFit: surf.inliers / surf.of };
+}
+
+/**
+ * The offset (on the surface) whose patch best continues the pattern around a
+ * hole: every ring splat's colour is compared with the colour found at the same
+ * place shifted by the offset. Only offsets whose whole patch is real surface
+ * (not the hole, not off the edge) count. Returns { d:[du,dv], at(u,v)→index, score } or null.
+ */
+function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c) {
+  const isSel = new Set(sel);
+  const pool = nearIndices(S, grid, c, rad * 6).filter(i => !isSel.has(i) && onSurf(P(S, i)));
+  if (pool.length < cells.length * 2 || !S.colors) return null;
+  const g = new Map(), key = (u, v) => Math.floor(u / step) + ',' + Math.floor(v / step);
+  for (const i of pool) { const [u, v] = surf.uv(P(S, i)); const k = key(u, v); let b = g.get(k); if (!b) g.set(k, (b = [])); b.push([u, v, i]); }
+  const at = (u, v) => {
+    let best = -1, bd = (step * 1.5) ** 2; const a = Math.floor(u / step), b = Math.floor(v / step);
+    for (let x = a - 1; x <= a + 1; x++) for (let y = b - 1; y <= b + 1; y++) { const bucket = g.get(x + ',' + y); if (bucket) for (const t of bucket) { const d = (t[0] - u) ** 2 + (t[1] - v) ** 2; if (d < bd) { bd = d; best = t[2]; } } }
+    return best;
+  };
+  const col = (i) => [S.colors[i * 3], S.colors[i * 3 + 1], S.colors[i * 3 + 2]];
+  // compare on the band right around the hole, and require the shifted hole to be all real surface
+  const r0 = rng(21);
+  const band = ringUV.length > 400 ? Array.from({ length: 400 }, () => ringUV[(r0() * ringUV.length) | 0]) : ringUV;
+  const holeS = cells.length > 250 ? Array.from({ length: 250 }, () => cells[(r0() * cells.length) | 0]) : cells;
+  const score = (du, dv) => {
+    let miss = 0;
+    for (const [a, b] of holeS) { const j = at(a * step + du, b * step + dv); if (j < 0 || isSel.has(j)) { if (++miss > holeS.length * 0.05) return Infinity; } }
+    let e = 0, n = 0;
+    for (const [u, v, i] of band) { const j = at(u + du, v + dv); if (j < 0) continue; const A = col(i), B = col(j); e += Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]); n++; }
+    return n > band.length * 0.6 ? e / n : Infinity;
+  };
+  let best = null;
+  const R = rad * 4, coarse = step * 2;
+  for (let du = -R; du <= R; du += coarse) for (let dv = -R; dv <= R; dv += coarse) {
+    if (Math.hypot(du, dv) < rad * 1.1) continue;
+    const sc = score(du, dv); if (sc < (best?.score ?? Infinity)) best = { d: [du, dv], score: sc };
+  }
+  if (!best) return null;
+  // refine around the best
+  for (let it = 0, h = step; it < 3; it++, h /= 2) {
+    const [bu, bv] = best.d;
+    for (let du = bu - 2 * h; du <= bu + 2 * h + 1e-12; du += h) for (let dv = bv - 2 * h; dv <= bv + 2 * h + 1e-12; dv += h) {
+      const sc = score(du, dv); if (sc < best.score) best = { d: [du, dv], score: sc };
+    }
+  }
+  // plain surfaces: no real pattern to continue, the nearest-splat fill is just as good
+  let spread = 0; for (const [, , i] of band) { const A = col(i), B = col(band[0][2]); spread += Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]); }
+  spread /= band.length;
+  if (spread < 0.04) return null;
+  return { d: best.d, score: best.score, at };
+}
+
+// ── Clone Stamp ────────────────────────────────────────────────────────────
+/** Splats of the surface patch within r of p (not the far side). */
+function surfacePatch(S, grid, p, r, sp) {
+  const near = nearIndices(S, grid, p, r);
+  if (near.length < 6) return null;
+  const surf = fitSurface(near.map(i => P(S, i)), Math.max(sp * 1.5, r * 0.04), { curved: false });
+  if (!surf) return null;
+  const keep = near.filter(i => Math.abs(dot(sub(P(S, i), surf.c), surf.n)) < Math.max(sp * 3, r * 0.2));
+  return { idx: keep, n: surf.n, c: surf.c, surf };
+}
+
+/**
+ * Copy the patch around `from` onto the surface at `to` (radius `radius`).
+ * `replace` removes what was on the destination patch first.
+ * Returns { copied, removed }.
+ */
+export function cloneStamp(S, from, to, radius, { replace = true, seed = 13 } = {}) {
+  if (!(radius > 0)) throw new Error('Set a stamp size first.');
+  const grid = buildGrid(S, radius / 3);
+  const sp = spacingOf(S, nearIndices(S, grid, from, radius)) || radius / 30;
+  const A = surfacePatch(S, grid, from, radius, sp);
+  if (!A || A.idx.length < 6) throw new Error('Nothing to copy at the source: Alt+click right on the surface you want to copy.');
+  const B = surfacePatch(S, grid, to, radius * 1.2, sp);
+  // face the destination surface the same way the source faces its own
+  let nB = B ? B.n : A.n;
+  if (dot(nB, A.n) < 0) nB = nB.map(x => -x);
+  const turn = turnBetween(A.n, nB);
+  // a point on the destination surface under `to`
+  const base = B ? (() => { const [u, v] = B.surf.uv(to); return B.surf.at(u, v); })() : to;
+  let removed = 0;
+  if (replace && B) for (const i of B.idx) { if (Math.hypot(...sub(P(S, i), base)) < radius * 0.95 && S.alive[i]) { S.alive[i] = 0; removed++; } }
+  const srcPatch = A.idx.filter(i => Math.hypot(...sub(P(S, i), from)) < radius);
+  const pos = new Float32Array(srcPatch.length * 3);
+  srcPatch.forEach((i, k) => {
+    const d = rotVec(turn, sub(P(S, i), from));
+    pos[k * 3] = base[0] + d[0]; pos[k * 3 + 1] = base[1] + d[1]; pos[k * 3 + 2] = base[2] + d[2];
+  });
+  const copied = appendCopies(S, srcPatch, pos, { turn, select: false, seed });
+  return { copied, removed };
+}
+
+export default { fastFill, cloneStamp, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };

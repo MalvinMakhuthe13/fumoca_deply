@@ -11,6 +11,7 @@
  * Parts animate smoothly and in place in the live Spark mesh (setSplat),
  * open ↔ closed with easing — no swapping whole files.
  */
+import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
 
@@ -44,6 +45,8 @@ export function normalizePart(p) {
       duration: num(m.duration, 0.1, 20, 1.2),
       ease: EASE[m.ease] ? m.ease : 'ease-in-out',
       // a zip pull running along the seam: the points it travels through
+      // acted out by hand (Record): the real timing of the opening, played instead of the ease
+      ...(normalizeCurve(m.curve) ? { curve: normalizeCurve(m.curve) } : {}),
       ...(type === 'path' ? { points: (Array.isArray(m.points) ? m.points.filter(finite3).slice(0, 64).map(v => v.map(Number)) : []) } : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
@@ -56,6 +59,11 @@ export function normalizePart(p) {
     ...(normalizeCells(p.cells) ? { cells: normalizeCells(p.cells) } : {}),
     // the experience around it: a sound, an effect (perfume mist), and its place
     // in a sequence (suitcase: zip → clasps → lid). A press springs back.
+    // exploded view: which way and how far this piece flies out (default: away from the middle)
+    ...(p.explode && (finite3(p.explode.dir) || Number.isFinite(+p.explode.dist)) ? { explode: {
+      ...(finite3(p.explode.dir) && Math.hypot(...p.explode.dir) > 1e-9 ? { dir: p.explode.dir.map(v => v / Math.hypot(...p.explode.dir)) } : {}),
+      ...(Number.isFinite(+p.explode.dist) ? { dist: Math.max(0, Math.min(1e4, +p.explode.dist)) } : {}),
+    } } : {}),
     sound: SOUNDS.includes(p.sound) ? p.sound : 'none',
     // your own recording (uploaded from your machine), used instead of the built-in sound
     ...(normalizeSoundFile(p.soundFile) ? { soundFile: normalizeSoundFile(p.soundFile) } : {}),
@@ -300,7 +308,7 @@ export class PartAnimator {
     }
     // splats that left a part go back to rest
     for (const [id, old] of this.parts) if (!next.has(id)) { if (old.t) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
-    this.parts = next;
+    this.parts = next; this._explodeOrder = null; this._frame = null;
     this.reapply();
   }
 
@@ -311,14 +319,15 @@ export class PartAnimator {
     return lit?.settings?.enabled && lit.lit?.length === this.rest.colors.length ? lit.lit : this.rest.colors;
   }
 
-  _write(members, part, t = 0) {
+  _write(members, part, t = 0, off = null) {
     const splats = this.mesh.packedSplats || this.mesh.splats;
     if (!splats?.setSplat) throw new Error('This Spark build cannot move splats in place.');
     const r = this.rest, C = this._colors(), { c, s, q, col } = this._v;
     const tf = part && t ? partTransform(part, t) : null;
     for (const i of members) {
       const p = [r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]];
-      const np = tf ? tf.apply(p) : p;
+      let np = tf ? tf.apply(p) : p;
+      if (off) np = [np[0] + off[0], np[1] + off[1], np[2] + off[2]];
       let rq = [r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]];
       if (tf) rq = qMul(tf.q, rq);
       c.set(np[0], np[1], np[2]);
@@ -360,7 +369,7 @@ export class PartAnimator {
   }
 
   _writePart(e) {
-    this._write(e.members, e.part, e.t);
+    this._write(e.members, e.part, e.t, this._explodeOffset(e));
     if (e.part.motion.type === 'pick') { this._writeStrands(e, e.t); poseUtensil(this.THREE, e.utensil, e.part.motion, e.t); }
   }
 
@@ -373,7 +382,66 @@ export class PartAnimator {
     return true;
   }
 
-  reapply() { for (const e of this.parts.values()) if (e.t) this._writePart(e); }
+  reapply() { for (const e of this.parts.values()) if (e.t || this.explodeT) this._writePart(e); }
+
+  // ── Exploded view: every part flies out along its own way, one after another ──
+  _objectFrame() {
+    if (this._frame) return this._frame;
+    const r = this.rest, n = r.count, st = Math.max(1, Math.floor(n / 50000)), c = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let k = 0;
+    for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    return (this._frame = { c: c.map(v => v / Math.max(1, k)), size: Math.max(...hi.map((v, a) => v - lo[a])) || 1 });
+  }
+  /** Which way and how far a part goes when fully exploded. */
+  explodeVector(e) {
+    const f = this._objectFrame(), ex = e.part.explode || {};
+    let dir = ex.dir;
+    if (!dir) {
+      const m = e.members, r = this.rest, pc = [0, 0, 0];
+      const st = Math.max(1, Math.floor(m.length / 4000)); let k = 0;
+      for (let j = 0; j < m.length; j += st, k++) for (let a = 0; a < 3; a++) pc[a] += r.positions[m[j] * 3 + a];
+      const d = pc.map((v, a) => v / Math.max(1, k) - f.c[a]), l = Math.hypot(...d);
+      dir = l > f.size * 0.02 ? d.map(v => v / l) : [0, 1, 0];
+    }
+    const dist = (ex.dist ?? 0.35) * f.size * (this.explodeSpread ?? 1);
+    return dir.map(v => v * dist);
+  }
+  _explodeOffset(e) {
+    if (!this.explodeT || e.part.motion.type === 'pick') return null;
+    const list = this._explodeOrder || (this._explodeOrder = [...this.parts.values()].filter(x => x.part.motion.type !== 'pick'));
+    const i = Math.max(0, list.indexOf(e)), n = list.length, stagger = n > 1 ? 0.5 / (n - 1) : 0;
+    // staggered: each part starts a little after the one before
+    const k = Math.min(1, Math.max(0, (this.explodeT * (1 + stagger * (n - 1)) - stagger * i)));
+    const ease = 1 - Math.pow(1 - k, 3);
+    return this.explodeVector(e).map(v => v * ease);
+  }
+  get exploded() { return this.explodeT > 0.5; }
+  /** Explode (1), assemble (0) or 'toggle', animated. */
+  explode(to = 'toggle', { duration = 1.4, spread = null } = {}) {
+    if (spread != null) this.explodeSpread = spread;
+    const target = to === 'toggle' ? (this.explodeT > 0.5 ? 0 : 1) : (to === 'open' || to === 1 || to === true ? 1 : 0);
+    cancelAnimationFrame(this._explodeRaf || 0);
+    this._explodeOrder = null;
+    const from = this.explodeT || 0, t0 = performance.now(), dur = duration * 1000 * Math.max(0.2, Math.abs(target - from));
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:explode', { detail: { mesh: this.mesh, to: target ? 'exploded' : 'assembled' } }));
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const k = Math.min(1, (now - t0) / Math.max(1, dur));
+        this.explodeT = from + (target - from) * (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+        for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e);
+        globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+        if (k < 1) this._explodeRaf = requestAnimationFrame(step);
+        else { this.explodeT = target; for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e); resolve(true); }
+      };
+      this._explodeRaf = requestAnimationFrame(step);
+    });
+  }
+  /** Put the explode at a fraction immediately (Studio slider). */
+  setExplode(t, spread = null) {
+    if (spread != null) this.explodeSpread = spread;
+    this.explodeT = Math.max(0, Math.min(1, t)); this._explodeOrder = null;
+    for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e);
+  }
 
   /** Parts that are (partly) open: their splats and turn — for relighting. */
   openTransforms() {
@@ -396,14 +464,17 @@ export class PartAnimator {
       return this.run(id, 'open', { by, single: true }).then(() => new Promise(r => setTimeout(r, 120))).then(() => this.run(id, 'close', { by, single: true })).finally(() => this._pressing.delete(id));
     }
     cancelAnimationFrame(this.anims.get(id) || 0);
-    const from = e.t, dur = e.part.motion.duration * 1000 * Math.max(0.15, Math.abs(target - from));
+    const from = e.t, curve = e.part.motion.curve;
+    // a recorded opening plays at its own pace (closing plays it backwards); from half-way, the ease takes over
+    const acted = curve && (from <= 1e-3 || from >= 1 - 1e-3) && Math.abs(target - from) > 0.5;
+    const dur = acted ? curve.duration * 1000 : e.part.motion.duration * 1000 * Math.max(0.15, Math.abs(target - from));
     const ease = EASE[e.part.motion.ease];
     const t0 = performance.now();
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:partMove', { detail: { id, to: target ? 'open' : 'closed', by, part: e.part, mesh: this.mesh, THREE: this.THREE, from, duration: dur / 1000 } }));
     return new Promise((resolve) => {
       const step = (now) => {
         const k = Math.min(1, (now - t0) / Math.max(1, dur));
-        e.t = from + (target - from) * ease(k);
+        e.t = acted ? curveAt(curve, target ? k : 1 - k) : from + (target - from) * ease(k);
         this._writePart(e);
         globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
         if (k < 1) this.anims.set(id, requestAnimationFrame(step));
@@ -415,6 +486,33 @@ export class PartAnimator {
       };
       this.anims.set(id, requestAnimationFrame(step));
     });
+  }
+
+  /**
+   * One step of a product (a hotspot on the perfume's nozzle): earlier steps
+   * happen first if they haven't yet (cap off, then spray), later steps are
+   * left alone. Closing a step closes the steps after it first, in reverse.
+   */
+  async runStep(id, { by = 'auto' } = {}) {
+    const e = this.parts.get(id);
+    if (!e) return false;
+    if (!e.part.group) return this.run(id, 'toggle', { by });
+    const g = e.part.group;
+    if ((this._stepping ||= new Set()).has(g)) return false;
+    this._stepping.add(g);
+    try {
+      const list = [...this.parts.values()].filter(x => x.part.group === g).sort((a, b) => a.part.order - b.part.order);
+      const i = list.indexOf(e);
+      const opening = e.part.springBack || e.t <= 0.5;
+      if (opening) {
+        for (const x of list.slice(0, i)) if (!x.part.springBack && x.t < 0.5) { await this.run(x.part.id, 'open', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        await this.run(id, 'open', { by, single: true });
+      } else {
+        for (const x of list.slice(i + 1).reverse()) if (!x.part.springBack && x.t > 0.5) { await this.run(x.part.id, 'close', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        await this.run(id, 'close', { by, single: true });
+      }
+      return true;
+    } finally { this._stepping.delete(g); }
   }
 
   closeAll() { return Promise.all([...this.parts.keys()].map(id => this.run(id, 'close', { single: true }))); }
@@ -438,7 +536,7 @@ export class PartAnimator {
 
   /** After an in-place edit: new geometry, parts re-found in their boxes. */
   refreshGeometry() {
-    if (this.anims.size || [...this.parts.values()].some(e => e.t)) return false;   // not while a part is open
+    if (this.anims.size || this.explodeT || [...this.parts.values()].some(e => e.t)) return false;   // not while a part is open or exploded
     if (!refreshRestGeometry(this.rest, this.mesh)) return false;
     this.posed = Float32Array.from(this.rest.positions);
     for (const e of this.parts.values()) e.areaKey = null;   // geometry changed: re-find members
@@ -449,7 +547,8 @@ export class PartAnimator {
   dispose() {
     this.stopAutoplay?.();
     for (const id of this.anims.keys()) cancelAnimationFrame(this.anims.get(id));
-    for (const e of this.parts.values()) { if (e.t) { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); }
+    cancelAnimationFrame(this._explodeRaf || 0); this.explodeT = 0;
+    for (const e of this.parts.values()) { if (e.t || e.part.motion.type !== 'pick') { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); }
     globalThis.removeEventListener?.('fumoca:lightingApplied', this._onLit);
   }
 }

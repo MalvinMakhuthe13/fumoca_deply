@@ -103,6 +103,31 @@ try {
   const v = await page.evaluate(() => window.actions.validateActions([{ label: 'x', action: { type: 'part' } }, { label: 'y', action: { type: 'lighting' } }]));
   assert.equal(v.valid, false); assert.equal(v.errors.length, 2);
 
+  // act it out: drag “Try it” slowly, then quickly → that timing becomes the opening
+  await page.evaluate(() => { const o = document.getElementById('ptOpen'); o.value = '0'; o.dispatchEvent(new Event('input')); });
+  await page.click('#ptAct');
+  assert.match(await page.textContent('#ptActInfo'), /Recording/);
+  for (const [v, wait] of [[0, 150], [0.05, 120], [0.1, 120], [0.15, 120], [0.4, 60], [0.8, 60], [1, 200]]) {
+    await page.evaluate((x) => { const o = document.getElementById('ptOpen'); o.value = String(x); o.dispatchEvent(new Event('input')); }, v);
+    await page.waitForTimeout(wait);
+  }
+  await page.click('#ptAct');
+  const actedPart = (await page.evaluate(() => window.panel.getParts()))[0];
+  const curve = actedPart.motion.curve;
+  assert.ok(curve && curve.keys.length >= 3, 'acted curve saved: ' + JSON.stringify(curve));
+  assert.ok(curve.duration > 0.3 && curve.duration < 1.5, 'acted length: ' + curve.duration);
+  assert.equal(curve.keys[0].v, 0); assert.equal(curve.keys[curve.keys.length - 1].v, 1);
+  const k40 = curve.keys.reduce((a, k) => (Math.abs(k.t - 0.45) < Math.abs(a.t - 0.45) ? k : a));
+  assert.ok(k40.v < 0.4, 'slow start kept (at 45% of the time it is only ' + k40.v + ' open)');
+  assert.match(await page.textContent('#ptActInfo'), /Acted timing/);
+  // plays through the animator (what the published viewer does) and ends fully open
+  await page.evaluate(() => { const o = document.getElementById('ptOpen'); o.value = '0'; o.dispatchEvent(new Event('input')); });
+  await page.evaluate((pid) => window.actions.runAction({ type: 'part', partId: pid, to: 'open' }), actedPart.id);
+  assert.ok((await page.evaluate(() => window.rows[window.doorStart + 19].c[2])) > 1.8, 'acted opening ends open');
+  // back to Speed / Feel
+  await page.click('#ptActClear');
+  assert.equal((await page.evaluate(() => window.panel.getParts()))[0].motion.curve, undefined, 'acted timing removed');
+
   // delete
   await page.click('#ptDelete');
   assert.match(await page.textContent('#ptList'), /No parts yet/);

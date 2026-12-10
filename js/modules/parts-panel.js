@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND_BYTES } from './part-animator.js';
 import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
+import { toPartCurve } from './motion-recorder.js';
+import { framesFromVideo, learnOpening, loadFeels, saveFeel } from './video-motion.js';
+import { KITS, kitHotspot } from './product-kits.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -33,6 +36,16 @@ const KINDS = {
   // perfume & aerosols: the cap comes off, then a press sprays mist
   perfumeCap: { label: '🧴 Perfume cap (lifts off)', name: 'Perfume cap', type: 'lift', side: 'center', axisKey: 'y', angle: 6, liftSpanFrac: 0.9, ease: 'ease-out', duration: 0.9, group: 'Perfume', order: 1, sound: 'click' },
   perfumeNozzle: { label: '🧴 Perfume nozzle (press → mist)', name: 'Spray nozzle', type: 'slide', axisKey: 'y', distanceFrac: -0.25, ease: 'ease-out', duration: 0.18, group: 'Perfume', order: 2, sound: 'spray', springBack: true, mist: true },
+  // snacks & drinks: tear it open and take one; crack the can (fizz); twist the soda cap (fizz)
+  snackTear: { label: '🥨 Snack bag top (tears open)', name: 'Bag top', type: 'hinge', side: 'left', axisKey: 'z', angle: -150, ease: 'ease-out', duration: 0.9, sound: 'zip' },
+  snackPiece: { label: '🥨 Chip / sweet (taken out)', name: 'Chip', type: 'pick', food: { utensil: 'none', hold: 'top', lift: 1.5, dist: 0.25, angle: 18, droop: 0.02, stretch: 0, zone: 0 }, ease: 'ease-in-out', duration: 1.6 },
+  canRing:  { label: '🥤 Can ring pull (crack + fizz)', name: 'Ring pull', type: 'hinge', side: 'back', axisKey: 'x', angle: -75, ease: 'spring', duration: 0.6, sound: 'click', mist: { dir: 'up', color: '#ffffff', amount: 0.45, spread: 12 } },
+  bottleCap: { label: '🍾 Fizzy bottle cap (twist + fizz)', name: 'Bottle cap', type: 'twist', side: 'center', axisKey: 'y', angle: -720, liftFrac: 1.3, ease: 'ease-in-out', duration: 1.4, sound: 'whoosh', mist: { dir: 'up', color: '#ffffff', amount: 0.4, spread: 14 } },
+  // beauty: lipstick cap off, bullet twists up; compact flips open; pump squirts
+  lipstickCap: { label: '💄 Lipstick cap (pulls off)', name: 'Lipstick cap', type: 'lift', side: 'center', axisKey: 'y', angle: 0, liftSpanFrac: 1.1, ease: 'ease-out', duration: 0.8, sound: 'click' },
+  lipstickBullet: { label: '💄 Lipstick (twists up)', name: 'Lipstick', type: 'twist', side: 'center', axisKey: 'y', angle: -270, liftFrac: 0.45, ease: 'ease-in-out', duration: 1.5 },
+  compactLid: { label: '🪞 Compact / case lid', name: 'Compact lid', type: 'hinge', side: 'back', axisKey: 'x', angle: -110, ease: 'spring', duration: 1.0, sound: 'click' },
+  pumpHead: { label: '🧴 Pump head (press → squirt)', name: 'Pump', type: 'slide', axisKey: 'y', distanceFrac: -0.3, ease: 'ease-out', duration: 0.25, sound: 'click', springBack: true, mist: { dir: 'view', color: '#fff6e8', amount: 0.3, spread: 7 } },
   button:   { label: 'Button / switch (press)', name: 'Button', type: 'slide', axisKey: 'y', distanceFrac: -0.2, ease: 'ease-out', duration: 0.15, sound: 'click', springBack: true },
   // suitcase: zip pull runs round the seam, clasps click, then the lid swings up
   zipPull:  { label: '🧳 Suitcase zip pull (runs round the seam)', name: 'Zip pull', type: 'path', ease: 'ease-in-out', duration: 1.8, group: 'Suitcase', order: 1, sound: 'zip', autoPath: true },
@@ -50,6 +63,23 @@ const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 export function mountPartsPanel(container, { onStatus } = {}) {
   if (!container) return null;
   container.innerHTML = `
+    <div class="section" id="ptKitSec">
+      <div class="sec-head"><span class="sec-label">🛍️ Product kit</span><span class="sec-badge">hotspots</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint">Make a product do what it really does. Pick it, then select each piece when asked: every step gets its motion, sound and effect, and a tap-able hotspot on it. Steps play in order (tap Spray and the cap comes off first).</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><select id="ptKit" class="ac-select" style="flex:1">${Object.entries(KITS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select><button type="button" class="ac-btn lime" id="ptKitStart">Start</button></div>
+        <div id="ptKitRun" style="display:none;margin-top:8px">
+          <div id="ptKitSteps" style="font-size:12px;line-height:1.7"></div>
+          <div class="hint" id="ptKitAsk" style="margin-top:4px;font-weight:600"></div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button type="button" class="ac-btn lime" id="ptKitMake" style="flex:2">Make this step</button>
+            <button type="button" class="ac-btn" id="ptKitSkip" style="flex:1">Skip</button>
+            <button type="button" class="ac-btn" id="ptKitStop" style="flex:1">Done</button>
+          </div>
+        </div>
+        <button type="button" class="ac-btn full" id="ptKitDemo" style="margin-top:6px;display:none">▶ Play the product demo</button>
+      </div>
+    </div>
     <div class="section">
       <div class="sec-head"><span class="sec-label">Moving parts</span><span class="sec-badge">CPU</span></div>
       <div class="sec-body" style="padding:10px">
@@ -83,6 +113,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <input type="range" id="ptDur" min="0.2" max="6" step="0.1" style="width:100%">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Feel</span></div>
         <select id="ptEase" class="ac-select" style="width:100%"><option value="ease-in-out">Smooth</option><option value="spring">Sprung (little bounce)</option><option value="ease-out">Quick then soft</option><option value="linear">Mechanical</option></select>
+        <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Exploded view: flies out</span></div>
+        <select id="ptExDir" class="ac-select" style="width:100%"><option value="auto">Away from the middle (automatic)</option><option value="up">Up</option><option value="down">Down</option><option value="left">Left</option><option value="right">Right</option><option value="front">Front</option><option value="back">Back</option></select>
         <div id="ptPathRows">
           <div class="hint" style="margin-top:6px">The zip pull follows a path. Place outline dots (⬠, O) along the zip, then press “Path = outline dots” — or let Fumoca trace the seam round the case.</div>
           <div style="display:flex;gap:6px;margin-top:4px">
@@ -122,6 +154,32 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div id="ptHoldRow"><div class="ctrl-row"><span class="ctrl-label">Pause open / closed</span><span class="ctrl-val" id="ptHoldVal"></span></div><input type="range" id="ptHold" min="0" max="6" step="0.1" style="width:100%"></div>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Try it</span><span class="ctrl-val" id="ptOpenVal">closed</span></div>
         <input type="range" id="ptOpen" min="0" max="1" step="0.01" value="0" style="width:100%">
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
+          <button type="button" class="ac-btn" id="ptAct" style="flex:1" title="Press, then drag “Try it” to open it the way a real hand would. Press again to stop.">🎬 Act it out</button>
+          <button type="button" class="ac-btn" id="ptActClear" style="flex:1;display:none">Use Speed / Feel again</button>
+        </div>
+        <div class="hint" id="ptActInfo"></div>
+        <div id="ptVid" style="margin-top:8px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <div class="ctrl-row"><span class="ctrl-label">🎥 Learn it from a video</span></div>
+          <div class="hint">Film the real thing opening (a car door, a lid, a drawer) with the phone held still, from where the part moves across the picture. Fumoca follows it and copies its real timing: no AI.</div>
+          <button type="button" class="ac-btn full" id="ptVidPick" style="margin-top:4px">＋ Choose a video</button>
+          <input type="file" id="ptVidFile" accept="video/*,.mp4,.mov,.webm" hidden>
+          <div id="ptVidStage" style="display:none;margin-top:6px">
+            <canvas id="ptVidCanvas" style="width:100%;border-radius:8px;touch-action:none;cursor:crosshair;background:#000"></canvas>
+            <div class="hint" id="ptVidHint">Drag a box around the part that moves, as it is at the start.</div>
+            <button type="button" class="ac-btn lime full" id="ptVidLearn" disabled>Learn the motion</button>
+          </div>
+          <div id="ptVidResult" style="display:none;margin-top:6px">
+            <canvas id="ptVidGraph" width="300" height="80" style="width:100%;background:#11151a;border-radius:8px"></canvas>
+            <div class="hint" id="ptVidInfo"></div>
+            <button type="button" class="ac-btn lime full" id="ptVidUse">Use on this part</button>
+            <div style="display:flex;gap:6px;margin-top:4px"><input id="ptVidName" class="ac-input" placeholder="Name this feel (e.g. Car door)" maxlength="40" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptVidSave">Save feel</button></div>
+          </div>
+          <div id="ptFeelRow" style="display:none;margin-top:6px">
+            <div class="ctrl-row"><span class="ctrl-label">Learned feels (use on any part)</span></div>
+            <div style="display:flex;gap:6px"><select id="ptFeelSel" class="ac-select" style="flex:1"></select><button type="button" class="ac-btn" id="ptFeelUse">Use</button></div>
+          </div>
+        </div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn lime" id="ptPlay" style="flex:1">▶ Open / close</button>
           <button type="button" class="ac-btn" id="ptFlip" style="flex:1" title="Swings or slides the wrong way? Reverse it.">⇄ Other way</button>
@@ -133,6 +191,20 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     <div class="section">
       <div class="sec-head"><span class="sec-label">Parts in this scan</span></div>
       <div class="sec-body" style="padding:10px" id="ptList"><div class="hint">No parts yet.</div></div>
+    </div>
+    <div class="section" id="ptExSec">
+      <div class="sec-head"><span class="sec-label">💥 Exploded view</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint">Every part you made flies out along its own way, one after another, then comes back together. Make the pieces parts first (sole, upper, laces; lid, screen; bottle, cap, nozzle).</div>
+        <div class="ctrl-row"><span class="ctrl-label">Explode</span><span class="ctrl-val" id="ptExVal">0%</span></div>
+        <input type="range" id="ptEx" min="0" max="100" value="0" style="width:100%">
+        <div class="ctrl-row"><span class="ctrl-label">Spread</span><span class="ctrl-val" id="ptExSpreadVal">1.0×</span></div>
+        <input type="range" id="ptExSpread" min="10" max="250" value="100" style="width:100%">
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button type="button" class="ac-btn lime" id="ptExPlay" style="flex:1">💥 Explode / assemble</button>
+          <button type="button" class="ac-btn" id="ptExHot" style="flex:1">＋ Hotspot for it</button>
+        </div>
+      </div>
     </div>
     <div class="hint" id="ptStatus" role="status" style="margin:8px 10px"></div>`;
 
@@ -229,6 +301,15 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     let d = 0; for (let k = 0; k < 3; k++) { xs[k].sort((a, b) => a - b); const e = xs[k][Math.floor(xs[k].length * 0.98)] - xs[k][Math.floor(xs[k].length * 0.02)]; d = Math.max(d, e || 0); }
     return d;
   }
+  // A new part's mist (perfume spray, can fizz, lotion squirt): leaves the side it goes out of.
+  function mistFrom(b, { dir: dirKey = 'view', color = '#e8f1ff', amount = 0.6, spread = 16 } = {}) {
+    const c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4);
+    let dir = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], up: [0, 1, 0] }[dirKey] || [0, 0, 1];
+    if (dirKey === 'view' && window.camera) { dir = [window.camera.position.x - c[0], 0, window.camera.position.z - c[2]]; const l = Math.hypot(dir[0], dir[2]) || 1; dir = [dir[0] / l, 0, dir[2] / l]; }
+    const half = b.max.map((v, i) => (v - b.min[i]) / 2);
+    const reach = dirKey === 'up' ? Math.max(span * 3, objectSize() * 0.8) : Math.max(span * 4, objectSize() * 2);
+    return { type: 'mist', origin: c.map((v, i) => v + dir[i] * half[i]), dir, color, amount, spread, reach, _dirKey: dirKey };
+  }
   // Mist leaves the nozzle on the side it sprays from; perfume carries ~2× the bottle.
   function mistFor(part, dirKey) {
     const b = part.box, c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4);
@@ -304,6 +385,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptEffect').value = ef?.type || 'none';
     q('#ptMistColor').value = ef?.color || '#e8f1ff'; q('#ptMistAmt').value = ef?.amount ?? 0.6; q('#ptMistSpread').value = ef?.spread ?? 16;
     q('#ptMistDir').value = ef?._dirKey || 'view';
+    { const d = editing.explode?.dir, names = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
+      q('#ptExDir').value = d ? (Object.entries(names).find(([, v]) => v.every((x, i) => Math.abs(x - d[i]) < 1e-6))?.[0] || 'auto') : 'auto'; }
     q('#ptPathInfo').textContent = m.type === 'path' ? (m.points?.length >= 2 ? `Path: ${m.points.length} points` : 'No path yet') : '';
     // remember what the hinge controls showed, so only a real change moves the hinge
     editing._shown = { side: q('#ptSide').value, axisKey: q('#ptAxis').value };
@@ -313,7 +396,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       q('#ptReach').max = 2 * sz; q('#ptReach').step = sz / 500; q('#ptReach').value = m.distance;
       q('#ptStretch').value = m.stretch ?? 0; q('#ptDroop').value = m.droop ?? 0;
     }
-    syncEditLabels();
+    syncEditLabels(); showActInfo();
   }
 
   function syncEditLabels() {
@@ -407,27 +490,34 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     }
     const sel = selectionBox();
     if (!sel) { status('Select the part first (at least a few splats), e.g. with the lasso on the door.'); return; }
-    const kind = q('#ptKind').value;
+    makeFrom(sel, q('#ptKind').value);
+  });
+
+  /** A part of a kind from the selection (also used by product kits). Returns the part. */
+  function makeFrom(sel, kind, { name: wanted = null, group = null, order = null, quiet = false } = {}) {
     const base = KINDS[kind];
-    let name = base.name, k = 2;
-    while (parts.some(p => p.name === name)) name = `${base.name} ${k++}`;
+    const baseName = wanted || base.name;
+    let name = baseName, k = 2;
+    while (parts.some(p => p.name === name)) name = `${baseName} ${k++}`;
     // Exact area (cells hugging the selected splats), so only what you picked moves.
     const cells = base.type === 'pick' ? null : cellsFromIndices(window.S.positions, sel.indices);
     const part = { id: 'part_' + Date.now().toString(36), name, box: sel.box, ...(cells ? { cells } : {}), motion: motionFromKind(kind, sel.box) };
     if (base.type === 'pick') Object.assign(part, foodFromSelection(base.food, sel.box));
     // the experience that comes with this kind: sequence, sound, press, mist, zip path
     if (base.group) { part.group = base.group; part.order = base.order ?? 0; }
+    if (group !== null) { part.group = group; part.order = order ?? 0; }
     if (base.sound) part.sound = base.sound;
     if (base.springBack) part.springBack = true;
-    if (base.mist) { part.effect = { type: 'mist' }; part.effect = (() => { const b = sel.box, c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4); let dir = [0, 0, 1]; if (window.camera) { dir = [window.camera.position.x - c[0], 0, window.camera.position.z - c[2]]; const l = Math.hypot(dir[0], dir[2]) || 1; dir = [dir[0] / l, 0, dir[2] / l]; } const half = b.max.map((v, i) => (v - b.min[i]) / 2); return { type: 'mist', origin: c.map((v, i) => v + dir[i] * half[i]), dir, color: '#e8f1ff', amount: 0.6, spread: 16, reach: Math.max(span * 4, objectSize() * 2), _dirKey: 'view' }; })(); }
+    if (base.mist) part.effect = mistFrom(sel.box, base.mist === true ? {} : base.mist);
     if (base.autoPath) part.motion.points = seamPath(part);
     parts = normalizeParts([...parts, part]).map(p => (p.id === part.id ? { ...p, motion: { ...p.motion, side: part.motion.side, axisKey: part.motion.axisKey } } : p));
     changed();
     edit(part.id);
     // Clear the selection so its dots don't sit on top of the part and hide it moving.
     try { const S = window.S; if (S?.selected) { S.selected.fill(0); window.rebuildGeometry?.(); } } catch (_) {}
-    status(`${name} made from ${sel.n.toLocaleString()} selected splats. Press ▶ to try it; adjust the hinge side if it swings the wrong way.`);
-  });
+    if (!quiet) status(`${name} made from ${sel.n.toLocaleString()} selected splats. Press ▶ to try it; adjust the hinge side if it swings the wrong way.`);
+    return parts.find(p => p.id === part.id);
+  }
   const EDIT_IDS = ['ptName', 'ptType', 'ptSide', 'ptAxis', 'ptAngle', 'ptDist', 'ptLift', 'ptDur', 'ptEase', 'ptAuto', 'ptHold', 'ptUtensil', 'ptReach', 'ptStretch', 'ptDroop',
     'ptSound', 'ptSoundOn', 'ptSoundVol', 'ptSpring', 'ptEffect', 'ptMistDir', 'ptMistColor', 'ptMistAmt', 'ptMistSpread', 'ptGroup', 'ptOrder'];
   // zip path
@@ -493,7 +583,254 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#' + id).addEventListener('input', () => { syncEditLabels(); readEdit(); }));
   EDIT_IDS.forEach(id =>
     q('#' + id).addEventListener('change', () => changed()));
-  q('#ptOpen').addEventListener('input', () => { syncEditLabels(); if (editing) ensureAnimator()?.set(editing.id, +q('#ptOpen').value); });
+  q('#ptOpen').addEventListener('input', () => { syncEditLabels(); if (editing) ensureAnimator()?.set(editing.id, +q('#ptOpen').value); if (acting) acting.push({ t: performance.now() / 1000, v: +q('#ptOpen').value }); });
+
+  // ── Act it out: drag “Try it” at your own pace; that timing becomes the part's opening ──
+  let acting = null, actTimer = 0;
+  function showActInfo() {
+    const c = editing?.motion?.curve;
+    q('#ptActClear').style.display = c && !acting ? '' : 'none';
+    q('#ptActInfo').textContent = acting ? '● Recording: drag “Try it” from closed to open (or open to closed), then press Stop.'
+      : c ? `Acted timing: ${c.duration.toFixed(1)} s, ${c.keys.length} keys. It plays instead of Speed / Feel (closing plays it backwards).` : '';
+  }
+  q('#ptAct').addEventListener('click', () => {
+    if (!editing) return;
+    if (!acting) {
+      acting = [{ t: performance.now() / 1000, v: +q('#ptOpen').value }];
+      // keep sampling while the hand pauses, so holds are part of the timing
+      actTimer = setInterval(() => acting && acting.push({ t: performance.now() / 1000, v: +q('#ptOpen').value }), 33);
+      q('#ptAct').textContent = '■ Stop'; q('#ptAct').classList.add('lime'); showActInfo();
+      return;
+    }
+    clearInterval(actTimer);
+    const take = acting; acting = null;
+    q('#ptAct').textContent = '🎬 Act it out'; q('#ptAct').classList.remove('lime');
+    take.push({ t: performance.now() / 1000, v: +q('#ptOpen').value });
+    const curve = toPartCurve(take);
+    if (!curve) { showActInfo(); status('Nothing was acted: press Act it out, then drag “Try it” all the way.'); return; }
+    editing.motion = { ...editing.motion, curve };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? { ...editing, motion: { ...editing.motion } } : p)));
+    editing = parts.find(p => p.id === editing.id) || editing;
+    changed(); showActInfo();
+    status(`Acted opening saved: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
+  });
+  // ── Learn it from a video ──
+  let vid = null, vidBox = null, learned = null;
+  function applyCurve(curve, label) {
+    if (!editing || !curve) return;
+    editing.motion = { ...editing.motion, curve };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? { ...editing, motion: { ...editing.motion } } : p)));
+    editing = parts.find(p => p.id === editing.id) || editing;
+    changed(); showActInfo();
+    status(`${label} timing on “${editing.name}”: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
+  }
+  function renderFeels() {
+    const feels = loadFeels();
+    q('#ptFeelRow').style.display = feels.length ? '' : 'none';
+    q('#ptFeelSel').innerHTML = feels.map((f, i) => `<option value="${i}">${esc(f.name)} · ${f.curve.duration.toFixed(1)} s</option>`).join('');
+  }
+  function drawVid() {
+    const cv = q('#ptVidCanvas'), ctx = cv.getContext('2d');
+    if (!vid?.img) return;
+    ctx.drawImage(vid.img, 0, 0, cv.width, cv.height);
+    if (vidBox) {
+      const [x0, y0, x1, y1] = vidBox;
+      ctx.strokeStyle = '#c8ff00'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.setLineDash([]);
+    }
+  }
+  function drawGraph(curve) {
+    const g = q('#ptVidGraph'), ctx = g.getContext('2d'), W = g.width, H = g.height, top = 10, bot = H - 10;
+    const y = (v) => bot - (v / 1.25) * (bot - top);
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = '#2b313a'; ctx.beginPath(); ctx.moveTo(0, y(1)); ctx.lineTo(W, y(1)); ctx.moveTo(0, y(0)); ctx.lineTo(W, y(0)); ctx.stroke();
+    ctx.fillStyle = '#8a919b'; ctx.font = '10px system-ui'; ctx.fillText('open', 4, y(1) - 3); ctx.fillText('closed', 4, y(0) - 3);
+    ctx.strokeStyle = '#c8ff00'; ctx.lineWidth = 2; ctx.beginPath();
+    curve.keys.forEach((k, i) => { const X = 4 + k.t * (W - 8), Y = y(k.v); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+    ctx.stroke();
+  }
+  q('#ptVidPick').addEventListener('click', () => q('#ptVidFile').click());
+  q('#ptVidFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file) return;
+    q('#ptVidResult').style.display = 'none'; learned = null; vidBox = null;
+    q('#ptVidLearn').disabled = true;
+    status('Reading the video…');
+    try {
+      const r = await framesFromVideo(file, { fps: 30, size: 288, maxSeconds: 8, onProgress: p => status(`Reading the video… ${Math.round(p * 100)}%`) });
+      const img = new Image(); img.src = r.firstImage; await img.decode();
+      vid = { ...r, img };
+      const cv = q('#ptVidCanvas'); cv.width = r.width; cv.height = r.height;
+      q('#ptVidStage').style.display = ''; drawVid();
+      status(`${r.frames.length} frames${r.truncated ? ' (first 8 s)' : ''}. Now drag a box around the part that moves.`);
+    } catch (err) { status(err.message || String(err)); }
+  });
+  {
+    const cv = q('#ptVidCanvas');
+    const at = (ev) => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * cv.width, (ev.clientY - r.top) / r.height * cv.height]; };
+    cv.addEventListener('pointerdown', (ev) => { if (!vid) return; cv.setPointerCapture(ev.pointerId); const p = at(ev); vidBox = [p[0], p[1], p[0], p[1]]; drawVid(); });
+    cv.addEventListener('pointermove', (ev) => { if (!vidBox || !cv.hasPointerCapture(ev.pointerId)) return; const p = at(ev); vidBox[2] = p[0]; vidBox[3] = p[1]; drawVid(); });
+    cv.addEventListener('pointerup', (ev) => {
+      if (!vidBox) return; cv.releasePointerCapture?.(ev.pointerId);
+      const [x0, y0, x1, y1] = vidBox; vidBox = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+      const big = vidBox[2] - vidBox[0] > 12 && vidBox[3] - vidBox[1] > 12;
+      q('#ptVidLearn').disabled = !big;
+      q('#ptVidHint').textContent = big ? 'Good. Press “Learn the motion”.' : 'That box is too small: drag around the whole part.';
+      drawVid();
+    });
+  }
+  function learnInWorker(frames, box, fps) {
+    return new Promise((resolve, reject) => {
+      let w;
+      try { w = new Worker(new URL('./video-motion-worker.js', import.meta.url), { type: 'module' }); }
+      catch (_) { try { resolve(learnOpening(frames, box, { fps })); } catch (e) { reject(e); } return; }
+      w.onmessage = (m) => {
+        const d = m.data;
+        if (d.progress != null) { status(`Following the part… ${Math.round(d.progress * 100)}%`); return; }
+        w.terminate();
+        if (d.error) reject(new Error(d.error)); else resolve(d);
+      };
+      w.onerror = (e) => { w.terminate(); try { resolve(learnOpening(frames, box, { fps })); } catch (err) { reject(err); } };
+      w.postMessage({ frames, box, fps });
+    });
+  }
+  q('#ptVidLearn').addEventListener('click', async () => {
+    if (!vid || !vidBox) return;
+    q('#ptVidLearn').disabled = true;
+    status('Following the part…');
+    try {
+      const res = await learnInWorker(vid.frames, vidBox, vid.fps);
+      if (!res.curve) throw new Error('No clear opening found: film it from closed to fully open.');
+      learned = res.curve;
+      q('#ptVidResult').style.display = ''; drawGraph(learned);
+      const qa = res.quality;
+      q('#ptVidInfo').textContent = `${learned.duration.toFixed(1)} s · ${qa.measure === 'turn' ? `turns ${Math.round(qa.turnedDeg)}°` : `moves ${Math.round(qa.travel)} px`} in the video · ${qa.points} points followed${qa.ok ? '' : ' · the part was hard to follow for a while: check the curve looks right'}`;
+      status('Learned. Use it on this part, or save it as a feel for other parts.');
+    } catch (err) { status(err.message || String(err)); }
+    finally { q('#ptVidLearn').disabled = false; }
+  });
+  q('#ptVidUse').addEventListener('click', () => applyCurve(learned, 'Learned'));
+  q('#ptVidSave').addEventListener('click', () => {
+    if (!learned) return;
+    const name = q('#ptVidName').value.trim() || editing?.name || 'Learned';
+    saveFeel(name, learned); renderFeels();
+    status(`Saved “${name}”. Pick it under Learned feels to give any part this motion.`);
+  });
+  q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
+  renderFeels();
+
+  // ── Exploded view ──
+  const EX_DIRS = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
+  const spread = () => +q('#ptExSpread').value / 100;
+  function exParts() { return parts.filter(p => p.motion.type !== 'pick'); }
+  function withSpread() {
+    // spread is saved on the parts, so the published page explodes the same way
+    const dist = 0.35 * spread();
+    parts = normalizeParts(parts.map(p => (p.motion.type === 'pick' ? p : { ...p, explode: { ...(p.explode || {}), dist } })));
+  }
+  q('#ptEx').addEventListener('input', (e) => {
+    q('#ptExVal').textContent = e.target.value + '%';
+    const a = ensureAnimator(); if (!a) return;
+    a.setExplode(+e.target.value / 100);
+  });
+  q('#ptExSpread').addEventListener('input', (e) => {
+    q('#ptExSpreadVal').textContent = (e.target.value / 100).toFixed(1) + '×';
+    withSpread();
+    const a = ensureAnimator(); if (a) { a.setParts(parts); a.setExplode(+q('#ptEx').value / 100); }
+  });
+  q('#ptExSpread').addEventListener('change', () => changed());
+  q('#ptExPlay').addEventListener('click', async () => {
+    if (exParts().length < 1) { status('Make at least one part first: the exploded view moves your parts apart.'); return; }
+    const a = ensureAnimator(); if (!a) return;
+    withSpread(); a.setParts(parts);
+    await a.explode('toggle');
+    q('#ptEx').value = Math.round(a.explodeT * 100); q('#ptExVal').textContent = q('#ptEx').value + '%';
+  });
+  q('#ptExHot').addEventListener('click', () => {
+    if (exParts().length < 1) { status('Make the parts first, then add the exploded-view hotspot.'); return; }
+    const S = window.S, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const p of parts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p.box.min[k]); hi[k] = Math.max(hi[k], p.box.max[k]); }
+    if (S?.positions) { const n = S.alive?.length || 0, st = Math.max(1, Math.floor(n / 20000)); for (let i = 0; i < n; i += st) if (!S.alive || S.alive[i]) for (let k = 0; k < 3; k++) { const v = S.positions[i * 3 + k]; lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } }
+    withSpread(); changed();
+    window.FumocaHotspotPro?.addHotspots?.([{
+      id: 'hs_explode', title: 'See inside', label: 'See inside', type: 'info',
+      wx: (lo[0] + hi[0]) / 2, wy: hi[1], wz: (lo[2] + hi[2]) / 2,
+      reaction: 'custom', showCard: false, flyOnActivate: false, keepInteractive: true, autoRunActions: true,
+      actions: [{ id: 'exp_explode', fromExperience: true, auto: true, icon: '💥', label: 'See inside', action: { type: 'explode', to: 'toggle' } }],
+    }]);
+    status('“See inside” hotspot added on top: tap it to explode the product and again to put it back together.');
+  });
+  q('#ptExDir').addEventListener('change', () => {
+    if (!editing) return;
+    const v = q('#ptExDir').value, ex = { ...(editing.explode || {}) };
+    if (v === 'auto') delete ex.dir; else ex.dir = EX_DIRS[v];
+    editing = { ...editing, explode: Object.keys(ex).length ? ex : undefined };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? editing : p)));
+    editing = parts.find(p => p.id === editing.id);
+    changed();
+    const a = ensureAnimator(); if (a?.explodeT) a.setExplode(a.explodeT);
+  });
+
+  // ── Product kits ──
+  let kit = null;   // { id, step, made: [partIds], skipped: Set }
+  function renderKit() {
+    q('#ptKitRun').style.display = kit ? '' : 'none';
+    q('#ptKitStart').textContent = kit ? 'Restart' : 'Start';
+    if (!kit) return;
+    const K = KITS[kit.id];
+    q('#ptKitSteps').innerHTML = K.steps.map((st, i) => {
+      const mark = kit.made[i] ? '✅' : kit.skipped.has(i) ? '⏭️' : i === kit.step ? '👉' : '▫️';
+      return `<div>${mark} ${i + 1}. ${esc(st.hotspot)}</div>`;
+    }).join('');
+    const st = K.steps[kit.step];
+    q('#ptKitAsk').textContent = st ? `Step ${kit.step + 1} of ${K.steps.length}: ${st.ask} Then press “Make this step”.` : 'All done. Tap the hotspots to try it, or play the demo.';
+    q('#ptKitMake').disabled = !st; q('#ptKitSkip').disabled = !st || !st.optional;
+    q('#ptKitDemo').style.display = kit.made.some(Boolean) && K.group ? '' : 'none';
+  }
+  q('#ptKitStart').addEventListener('click', () => {
+    kit = { id: q('#ptKit').value, step: 0, made: [], skipped: new Set() };
+    renderKit();
+    status(`${KITS[kit.id].label}: ${KITS[kit.id].steps[0].ask}`);
+  });
+  q('#ptKitMake').addEventListener('click', async () => {
+    if (!kit) return;
+    const K = KITS[kit.id], st = K.steps[kit.step];
+    if (!st) return;
+    if (!sparkMesh()) {
+      status('Turning Photoreal (Spark) on — parts move the photoreal splats…');
+      if (!(await window.FumocaStudioHooks?.ensureSpark?.())) { status('Photoreal (Spark) could not start on this device — parts need it.'); return; }
+      await new Promise(r => setTimeout(r, 600));
+    }
+    const sel = selectionBox();
+    if (!sel) { status(st.ask + ' (Nothing is selected yet: use the lasso, box or brush.)'); return; }
+    const group = K.group ? K.group : '';
+    const part = makeFrom(sel, st.kind, { name: st.name || null, group, order: kit.step + 1, quiet: true });
+    if (!part) { status('That piece could not be made into a part. Try selecting it again.'); return; }
+    kit.made[kit.step] = part.id;
+    window.FumocaHotspotPro?.addHotspots?.([kitHotspot(part, st, K)]);
+    do kit.step++; while (kit.step < K.steps.length && kit.made[kit.step]);
+    renderKit();
+    const next = K.steps[kit.step];
+    status(`✅ ${part.name}: “${st.hotspot}” hotspot added.${next ? ' Next: ' + next.ask : ' Kit finished: tap the hotspots to try it.'}`);
+  });
+  q('#ptKitSkip').addEventListener('click', () => { if (!kit) return; kit.skipped.add(kit.step); kit.step++; renderKit(); const n = KITS[kit.id].steps[kit.step]; status(n ? n.ask : 'Kit finished.'); });
+  q('#ptKitStop').addEventListener('click', () => { if (!kit) return; kit.step = KITS[kit.id].steps.length; renderKit(); status('Kit finished. Tap the hotspots to try it.'); });
+  q('#ptKitDemo').addEventListener('click', async () => {
+    if (!kit) return;
+    const a = ensureAnimator(); if (!a) return;
+    const ids = kit.made.filter(Boolean);
+    // reset, then play each step in order like a visitor tapping through
+    await a.closeAll?.();
+    for (const id of ids) { await a.runStep(id, { by: 'studio' }); await new Promise(r => setTimeout(r, 350)); }
+  });
+
+  q('#ptActClear').addEventListener('click', () => {
+    if (!editing?.motion?.curve) return;
+    const { curve, ...rest } = editing.motion; editing.motion = rest;
+    parts = parts.map(p => (p.id === editing.id ? { ...p, motion: rest } : p));
+    changed(); showActInfo(); status('Back to Speed / Feel timing.');
+  });
   q('#ptPlay').addEventListener('click', async () => {
     if (!editing) return;
     const a = ensureAnimator(); if (!a) return;
@@ -520,6 +857,9 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     if (!editing) return;
     ensureAnimator()?.set(editing.id, 0);
     parts = parts.filter(p => p.id !== editing.id);
+    // its product-kit hotspot goes with it
+    window.FumocaHotspotPro?.removeHotspots?.(['hs_kit_' + editing.id]);
+    if (kit) { const i = kit.made.indexOf(editing.id); if (i >= 0) { kit.made[i] = undefined; kit.step = Math.min(kit.step, i); renderKit(); } }
     edit(null); changed(); status('Part deleted.');
   });
 
@@ -543,6 +883,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     // free moves and laces show up next to parts (hotspots can play them too)
     list: () => [...parts.map(p => ({ id: p.id, name: p.name })), ...(window.FumocaMotionExtrasStudio?.list?.() || [])],
     run: (id, to) => (window.FumocaMotionExtrasStudio?.has?.(id) ? window.FumocaMotionExtrasStudio.run(id, to) : ensureAnimator()?.run(id, to)),
+    runStep: (id) => ensureAnimator()?.runStep?.(id, { by: 'studio' }),
+    explode: (to = 'toggle') => ensureAnimator()?.explode?.(to),
     get animator() { return ensureAnimator(); },
     /** Change a part (used when a second scan's door panel is attached). */
     updatePart(id, patch) {
