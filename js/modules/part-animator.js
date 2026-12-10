@@ -30,7 +30,7 @@ export function normalizePart(p) {
   if (!box || !finite3(box.min) || !finite3(box.max)) return null;
   const min = box.min.map((v, i) => Math.min(v, box.max[i])), max = box.max.map((v, i) => Math.max(v, box.min[i]));
   const m = p.motion || {};
-  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path'].includes(m.type) ? m.type : 'hinge';
+  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path', 'grab'].includes(m.type) ? m.type : 'hinge';
   const axis = finite3(m.axis) && Math.hypot(...m.axis) > 1e-9 ? m.axis.map(v => v / Math.hypot(...m.axis)) : [0, 1, 0];
   const pivot = finite3(m.pivot) ? m.pivot.slice() : min.map((v, i) => (v + max[i]) / 2);
   return {
@@ -64,6 +64,8 @@ export function normalizePart(p) {
       ...(finite3(p.explode.dir) && Math.hypot(...p.explode.dir) > 1e-9 ? { dir: p.explode.dir.map(v => v / Math.hypot(...p.explode.dir)) } : {}),
       ...(Number.isFinite(+p.explode.dist) ? { dist: Math.max(0, Math.min(1e4, +p.explode.dist)) } : {}),
     } } : {}),
+    // a game: put this object somewhere (the bottle in the bin) — a box in the splat's own space
+    ...(p.goal && finite3(p.goal.min) && finite3(p.goal.max) ? { goal: { min: p.goal.min.map(Number), max: p.goal.max.map(Number), message: String(p.goal.message || '').replace(/[<>]/g, '').slice(0, 80) } } : {}),
     sound: SOUNDS.includes(p.sound) ? p.sound : 'none',
     // your own recording (uploaded from your machine), used instead of the built-in sound
     ...(normalizeSoundFile(p.soundFile) ? { soundFile: normalizeSoundFile(p.soundFile) } : {}),
@@ -138,6 +140,7 @@ function rotate(q, v) {
 /** Rigid transform of a part at openness t (0 closed … 1 open). */
 export function partTransform(part, t) {
   const m = part.motion;
+  if (m.type === 'grab') return { q: [0, 0, 0, 1], apply: (p) => p };   // moved by the visitor (setGrabOffset), not by opening
   if (m.type === 'pick') { const tf = pickTransform(m, pickPhases(t).lift); return { q: tf.q, apply: tf.apply }; }
   if (m.type === 'path') {
     // carried along the path (from where it starts) — a zip pull round a case
@@ -369,7 +372,9 @@ export class PartAnimator {
   }
 
   _writePart(e) {
-    this._write(e.members, e.part, e.t, this._explodeOffset(e));
+    const ex = this._explodeOffset(e), g = e.grab;
+    const off = g ? (ex ? [g[0] + ex[0], g[1] + ex[1], g[2] + ex[2]] : g) : ex;
+    this._write(e.members, e.part, e.t, off);
     if (e.part.motion.type === 'pick') { this._writeStrands(e, e.t); poseUtensil(this.THREE, e.utensil, e.part.motion, e.t); }
   }
 
@@ -382,7 +387,20 @@ export class PartAnimator {
     return true;
   }
 
-  reapply() { for (const e of this.parts.values()) if (e.t || this.explodeT) this._writePart(e); }
+  reapply() { for (const e of this.parts.values()) if (e.t || e.grab || this.explodeT) this._writePart(e); }
+
+  /** A picked-up object is where the visitor put it (offset from where it stood). */
+  setGrabOffset(id, o) {
+    const e = this.parts.get(id);
+    if (!e || e.part.motion.type !== 'grab') return false;
+    e.grab = o && Math.hypot(o[0], o[1], o[2]) > 0 ? [o[0], o[1], o[2]] : null;
+    this._write(e.members, null, 0, e.grab || null);
+    if (!e.grab) this._write(e.members, null);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+    return true;
+  }
+  /** Everything picked up goes back where it started. */
+  resetGrabs() { for (const e of this.parts.values()) if (e.grab) { e.grab = null; this._write(e.members, null); } }
 
   // ── Exploded view: every part flies out along its own way, one after another ──
   _objectFrame() {
@@ -455,6 +473,7 @@ export class PartAnimator {
   run(id, to = 'toggle', { by = 'auto', single = false } = {}) {
     const e = this.parts.get(id);
     if (!e) return Promise.resolve(false);
+    if (e.part.motion.type === 'grab') { this.setGrabOffset(id, null); return Promise.resolve(true); }   // a hotspot on it: put it back
     const target = to === 'toggle' ? (e.t > 0.5 ? 0 : 1) : (to === 'open' || to === 1 || to === true ? 1 : 0);
     // part of a sequence (suitcase: zip → clasps → lid): play the whole sequence
     if (e.part.group && !single) return this.runSequence(e.part.group, target ? 'open' : 'close', { by });
@@ -536,7 +555,7 @@ export class PartAnimator {
 
   /** After an in-place edit: new geometry, parts re-found in their boxes. */
   refreshGeometry() {
-    if (this.anims.size || this.explodeT || [...this.parts.values()].some(e => e.t)) return false;   // not while a part is open or exploded
+    if (this.anims.size || this.explodeT || [...this.parts.values()].some(e => e.t || e.grab)) return false;   // not while a part is open or exploded
     if (!refreshRestGeometry(this.rest, this.mesh)) return false;
     this.posed = Float32Array.from(this.rest.positions);
     for (const e of this.parts.values()) e.areaKey = null;   // geometry changed: re-find members
