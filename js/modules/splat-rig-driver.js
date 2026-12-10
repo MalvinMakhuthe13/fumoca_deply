@@ -56,22 +56,52 @@ export function uprightFrame(THREE, mesh) {
   return qNormalize([q.x, q.y, q.z, q.w]);
 }
 
-/** Fit a template rig to rest points, using an upright frame for proportions. */
-export function fitTemplate(name, rest, frame = [0, 0, 0, 1]) {
+/**
+ * Fit a template rig to rest points, using an upright frame for proportions.
+ * opts.keep(i) → false skips a splat (deleted ones); opts.flip turns the frame
+ * upside down (scans saved Y-down).
+ */
+export function fitTemplate(name, rest, frame = [0, 0, 0, 1], opts = {}) {
+  if (opts.flip) frame = qNormalize(qMul(frame, [1, 0, 0, 0]));
+  const { xs, ys, zs } = sampleUpright(rest, frame, opts.keep);
+  const q = (a, f) => a[Math.min(a.length - 1, Math.floor(f * a.length))];
+  [xs, ys, zs].forEach(a => a.sort((u, v) => u - v));
   // robust 2–98% bounds in the upright frame
-  const n = rest.count, step = Math.max(1, Math.floor(n / 60000));
-  const xs = [], ys = [], zs = [];
-  for (let i = 0; i < n; i += step) {
-    const p = rotVec(frame, [rest.positions[i * 3], rest.positions[i * 3 + 1], rest.positions[i * 3 + 2]]);
-    xs.push(p[0]); ys.push(p[1]); zs.push(p[2]);
-  }
-  const q = (a, f) => { a.sort((u, v) => u - v); return a[Math.min(a.length - 1, Math.floor(f * a.length))]; };
   const bounds = { min: [q(xs, 0.02), q(ys, 0.02), q(zs, 0.02)], max: [q(xs, 0.98), q(ys, 0.98), q(zs, 0.98)] };
   const rig = rigFromTemplate(name, bounds);
   const inv = conj(frame);
   rig.bones.forEach(b => { b.head = rotVec(inv, b.head); b.tail = rotVec(inv, b.tail); });
   rig.frame = frame;
   return rig;
+}
+
+function sampleUpright(rest, frame, keep) {
+  const n = rest.count, step = Math.max(1, Math.floor(n / 60000)), xs = [], ys = [], zs = [], pts = [];
+  for (let i = 0; i < n; i += step) {
+    if (keep && !keep(i)) continue;
+    if (rest.opacity && rest.opacity[i] < 0.004) continue;           // hidden (deleted) splats
+    const p = rotVec(frame, [rest.positions[i * 3], rest.positions[i * 3 + 1], rest.positions[i * 3 + 2]]);
+    xs.push(p[0]); ys.push(p[1]); zs.push(p[2]); pts.push(p);
+  }
+  if (xs.length < 20) throw new Error('Not enough visible splats to fit a skeleton.');
+  return { xs, ys, zs, pts };
+}
+
+/**
+ * Is a standing person upside down? The head (top tenth) is much narrower than
+ * the feet and shins (bottom tenth, two legs apart). Only used for 'human'.
+ */
+export function looksUpsideDown(rest, frame = [0, 0, 0, 1], keep = null) {
+  const { ys, pts } = sampleUpright(rest, frame, keep);
+  const s = [...ys].sort((a, b) => a - b), lo = s[Math.floor(s.length * 0.02)], hi = s[Math.floor(s.length * 0.98)], h = hi - lo;
+  const spread = (a, b) => {
+    const xs = [], zs = []; for (const p of pts) if (p[1] >= a && p[1] <= b) { xs.push(p[0]); zs.push(p[2]); }
+    if (xs.length < 10) return 0; xs.sort((u, v) => u - v); zs.sort((u, v) => u - v);
+    const r = (v) => v[Math.floor(v.length * 0.9)] - v[Math.floor(v.length * 0.1)];
+    return Math.hypot(r(xs), r(zs));
+  };
+  const top = spread(hi - h * 0.1, hi), bottom = spread(lo, lo + h * 0.1);
+  return { flipped: top > bottom * 1.25, top, bottom };
 }
 
 /** Convert an upright-frame pose to local space: q_local = F⁻¹ q F. */
@@ -110,7 +140,9 @@ export class SplatRigDriver {
     // a small sample for fast floor checks
     const n = this.rest.count, step = Math.max(1, Math.floor(n / 3000));
     this._probe = [];
-    for (let i = 0; i < n; i += step) this._probe.push(i);
+    const op = this.rest.opacity;   // deleted splats stay in the mesh, hidden: they don't count as the feet
+    for (let i = 0; i < n; i += step) if (!op || op[i] >= 0.004) this._probe.push(i);
+    if (!this._probe.length) this._probe.push(0);
     const f = this.rig.frame || [0, 0, 0, 1];
     this._restFloor = Math.min(...this._probe.map(i => rotVec(f, [this.rest.positions[i * 3], this.rest.positions[i * 3 + 1], this.rest.positions[i * 3 + 2]])[1]));
   }
