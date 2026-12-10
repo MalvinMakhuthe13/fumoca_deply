@@ -871,6 +871,13 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         </div>
       </div>
 
+      <!-- REPAIR: Fast Fill + Clone Stamp (Photoshop for splats, no AI) -->
+      <div class="section" id="sec-repair">
+        <div class="sec-head"><span class="sec-label">🩹 Repair · Fast Fill · Clone Stamp</span><span class="sec-badge">CPU</span></div>
+        <div class="sec-body" id="repairBody"></div>
+      </div>
+      <script type="module" src="js/modules/splat-repair-panel.js"></script>
+
       <!-- GAP FILL / COLLECT FROM IMAGE -->
       <div class="section" id="sec-gapfill">
         <div class="sec-head"><span class="sec-label">🧴 Fill gaps · Collect from image</span><span class="sec-badge">CPU</span></div>
@@ -5466,6 +5473,8 @@ function _measurementPointAt(clientX, clientY) {
   if (!Number.isFinite(sourceIndex) || sourceIndex < 0 || sourceIndex * 3 + 2 >= S.positions.length) return { point: hit.point.clone(), index: null };
   return { point: new THREE.Vector3(S.positions[sourceIndex * 3], S.positions[sourceIndex * 3 + 1], S.positions[sourceIndex * 3 + 2]), index: sourceIndex };
 }
+// the splat under the cursor (Clone Stamp and other tools)
+window.FumocaPickSplat = (clientX, clientY) => _measurementPointAt(clientX, clientY);
 function _measurementPosition(endpoint) {
   if (endpoint?.index != null && S.positions && endpoint.index * 3 + 2 < S.positions.length) {
     return new THREE.Vector3(S.positions[endpoint.index * 3], S.positions[endpoint.index * 3 + 1], S.positions[endpoint.index * 3 + 2]);

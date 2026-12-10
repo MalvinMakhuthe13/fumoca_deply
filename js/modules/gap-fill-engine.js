@@ -131,7 +131,7 @@
       const rot = new Float32Array((oldCount + added) * 4);
       rot.set(S.rotation);
       for (let i = oldCount; i < oldCount + added; i++) {
-        rot[i * 4 + 3] = 1; // identity quat w
+        rot[i * 4] = 1; // identity quat: Studio stores rotations as w,x,y,z
       }
       S.rotation = rot;
     }
