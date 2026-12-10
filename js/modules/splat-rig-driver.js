@@ -47,6 +47,16 @@ export function readRest(mesh) {
   return { count, positions, rotations, scales, opacity, colors };
 }
 
+/**
+ * Studio keeps deleted splats in the photoreal mesh (hidden) so indices match the
+ * editor. Anything that rewrites splats in place must keep them hidden: returns
+ * the editor's alive mask when it lines up with this mesh, else null.
+ */
+export function aliveMask(rest) {
+  const S = globalThis.S;
+  return S?.alive?.length && S.alive.length === rest?.count ? S.alive : null;
+}
+
 /** Rotation part of an object's world matrix as [x,y,z,w] (local → world). */
 export function uprightFrame(THREE, mesh) {
   if (!mesh?.matrixWorld || !THREE) return [0, 0, 0, 1];
@@ -193,7 +203,7 @@ export class SplatRigDriver {
     skin(this.rest, this.rest.count, this.weights, solved, this.out);
     const splats = this.mesh.packedSplats || this.mesh.splats;
     if (!splats?.setSplat) throw new Error('This Spark build cannot update splats in place.');
-    const { c, s, q, col } = this._v, r = this.rest, o = this.out, W = this.weights;
+    const { c, s, q, col } = this._v, r = this.rest, o = this.out, W = this.weights, A = aliveMask(r);
     // If the splat is lit (Look tab), keep writing the lit colours.
     const lit = globalThis._fumocaLightingByMesh?.get?.(this.mesh);
     const C = lit?.settings?.enabled && lit.lit?.length === r.colors.length ? lit.lit : r.colors;
@@ -206,7 +216,7 @@ export class SplatRigDriver {
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(o.rotations[j + 1], o.rotations[j + 2], o.rotations[j + 3], o.rotations[j]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
       written++;
     }
     if (written) {

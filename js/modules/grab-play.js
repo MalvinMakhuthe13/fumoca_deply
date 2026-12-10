@@ -31,7 +31,7 @@ export class GrabWorld {
    * rest: { positions: Float32Array, count, opacity?: Float32Array }
    * objects: [{ id, members: number[] | Int32Array, goal?: { min, max } }]
    */
-  constructor(rest, objects, { up = [0, 1, 0], cell = 0, samples = 1500 } = {}) {
+  constructor(rest, objects, { up = [0, 1, 0], cell = 0, samples = 1500, knownUp = false } = {}) {
     this.rest = rest; this.up = norm(up); this.down = mul(this.up, -1);
     const P = rest.positions, n = rest.count ?? P.length / 3, op = rest.opacity;
     const inObj = new Uint8Array(n);
@@ -93,7 +93,8 @@ export class GrabWorld {
     this.flipped = false;
     const vote = [...this.objects.values()].reduce((v, o) => {
       const d = this.cell * 2, below = this._overlap(o, mul(this.up, -d)), above = this._overlap(o, mul(this.up, d));
-      return v + (below > above * 1.5 + 2 ? 1 : above > below * 1.5 + 2 ? -1 : 0);
+      // an object resting on something is direct evidence: it outweighs the mass guess below
+      return v + (below > above * 1.5 + 2 ? 2 : above > below * 1.5 + 2 ? -2 : 0);
     }, 0);
     // A second clue that doesn't depend on a few objects: a scene carries its stuff near the floor
     // (furniture, stands, the ground under a car), not near the ceiling or the sky.
@@ -107,7 +108,8 @@ export class GrabWorld {
       massVote = high > low * 1.3 ? -1.5 : low > high * 1.3 ? 1.5 : 0;
     }
     this.orientation = { objects: vote, mass: massVote };
-    if (vote + massVote < 0) { this.up = mul(this.up, -1); this.down = mul(this.up, -1); this.flipped = true; }
+    // the user already set it flat (Sit flat): up is up
+    if (!knownUp && vote + massVote < 0) { this.up = mul(this.up, -1); this.down = mul(this.up, -1); this.flipped = true; }
     for (const o of this.objects.values()) { o.low = lowOf(o); this._makeHalo(o); }
     // the floor: nearly the lowest solid point along up (a few stray splats below don't count)
     const hs = []; const stp = Math.max(1, Math.floor(still.length / 200000));

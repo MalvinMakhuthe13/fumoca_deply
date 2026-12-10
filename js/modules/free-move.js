@@ -8,7 +8,7 @@
  * Writes in place to the live Spark mesh (setSplat), the same way moving
  * parts do, and plays in the published viewer.
  */
-import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
+import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { normalizeSoundFile, SOUNDS } from './part-animator.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(x => Number.isFinite(+x));
@@ -215,12 +215,12 @@ export class FreeMover {
     return s;
   }
   _put(splats, i, x, y, z, q) {
-    const r = this.rest, C = this._colors(), { c, s, q: Q, col } = this._v;
+    const r = this.rest, C = this._colors(), { c, s, q: Q, col } = this._v, A = aliveMask(r);
     let rq = [r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]];
     if (q) rq = qmul(q, rq);
     c.set(x, y, z); s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
     Q.set(rq[0], rq[1], rq[2], rq[3]); col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-    splats.setSplat(i, c, s, Q, r.opacity[i], col);
+    splats.setSplat(i, c, s, Q, A && !A[i] ? 0 : r.opacity[i], col);
   }
   _writeRest(idx) {
     if (!idx?.length) return;

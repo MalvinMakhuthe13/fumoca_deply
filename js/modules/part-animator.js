@@ -12,7 +12,7 @@
  * open ↔ closed with easing — no swapping whole files.
  */
 import { normalizeCurve, curveAt } from './motion-recorder.js';
-import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
+import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -394,7 +394,7 @@ export class PartAnimator {
   _write(members, part, t = 0, off = null) {
     const splats = this.mesh.packedSplats || this.mesh.splats;
     if (!splats?.setSplat) throw new Error('This Spark build cannot move splats in place.');
-    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v;
+    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, A = aliveMask(r);
     const tf = part && t ? partTransform(part, t) : null;
     for (const i of members) {
       const p = [r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]];
@@ -407,7 +407,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(rq[0], rq[1], rq[2], rq[3]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true;
     this.mesh.updateVersion?.();
@@ -417,7 +417,7 @@ export class PartAnimator {
   _writeStrands(e, t) {
     const st = e.strands; if (!st?.idx.length) return;
     const splats = this.mesh.packedSplats || this.mesh.splats;
-    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, m = e.part.motion;
+    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, m = e.part.motion, A = aliveMask(r);
     const u = pickPhases(t).lift, pull = strandPull(u) * m.stretch;
     const tf = pull > 0 ? pickTransform(m, u) : null;
     for (let k = 0; k < st.idx.length; k++) {
@@ -435,7 +435,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3] * grow, r.scales[i * 3 + 1] * grow, r.scales[i * 3 + 2] * grow);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true;
   }

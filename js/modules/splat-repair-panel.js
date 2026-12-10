@@ -35,13 +35,22 @@ export function mountRepairPanel(body) {
   q('#rpSize').addEventListener('input', (e) => { q('#rpSizeVal').textContent = e.target.value + '%'; });
 
   /** After splats were added: Studio + Spark redraw from the arrays (one undo step). */
+  let reloadTimer = 0;
   function finish() {
     const s = S();
     if (s.fileType !== 'ply') { s.fileType = 'ply'; }
     s.sourceBuffer = null;        // rows were added: export rebuilds the file from the arrays
     window.commitStudioHistory?.();
     try { window.rebuildGeometry?.(); window.FumocaGaussianRenderer?.invalidateSort?.(); } catch (e) { console.warn('[repair] rebuild', e); }
-    window.dispatchEvent(new CustomEvent('fumoca:splatsAdded'));
+    // Photoreal holds the old rows (it can only move splats in place): reload it from the
+    // arrays, or the removed object keeps showing and the copied splats stay invisible.
+    // Clone Stamp calls this on every dab: reload once the strokes pause.
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      const hooks = window.FumocaStudioHooks;
+      Promise.resolve(hooks?.commit?.()).catch((e) => console.warn('[repair] photoreal reload', e))
+        .finally(() => window.dispatchEvent(new CustomEvent('fumoca:splatsAdded')));
+    }, 250);
   }
 
   q('#rpFill').addEventListener('click', () => {
