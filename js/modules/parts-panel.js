@@ -8,6 +8,7 @@ import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND
 import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
 import { toPartCurve } from './motion-recorder.js';
+import { framesFromVideo, learnOpening, loadFeels, saveFeel } from './video-motion.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -128,6 +129,27 @@ export function mountPartsPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn" id="ptActClear" style="flex:1;display:none">Use Speed / Feel again</button>
         </div>
         <div class="hint" id="ptActInfo"></div>
+        <div id="ptVid" style="margin-top:8px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <div class="ctrl-row"><span class="ctrl-label">🎥 Learn it from a video</span></div>
+          <div class="hint">Film the real thing opening (a car door, a lid, a drawer) with the phone held still, from where the part moves across the picture. Fumoca follows it and copies its real timing: no AI.</div>
+          <button type="button" class="ac-btn full" id="ptVidPick" style="margin-top:4px">＋ Choose a video</button>
+          <input type="file" id="ptVidFile" accept="video/*,.mp4,.mov,.webm" hidden>
+          <div id="ptVidStage" style="display:none;margin-top:6px">
+            <canvas id="ptVidCanvas" style="width:100%;border-radius:8px;touch-action:none;cursor:crosshair;background:#000"></canvas>
+            <div class="hint" id="ptVidHint">Drag a box around the part that moves, as it is at the start.</div>
+            <button type="button" class="ac-btn lime full" id="ptVidLearn" disabled>Learn the motion</button>
+          </div>
+          <div id="ptVidResult" style="display:none;margin-top:6px">
+            <canvas id="ptVidGraph" width="300" height="80" style="width:100%;background:#11151a;border-radius:8px"></canvas>
+            <div class="hint" id="ptVidInfo"></div>
+            <button type="button" class="ac-btn lime full" id="ptVidUse">Use on this part</button>
+            <div style="display:flex;gap:6px;margin-top:4px"><input id="ptVidName" class="ac-input" placeholder="Name this feel (e.g. Car door)" maxlength="40" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptVidSave">Save feel</button></div>
+          </div>
+          <div id="ptFeelRow" style="display:none;margin-top:6px">
+            <div class="ctrl-row"><span class="ctrl-label">Learned feels (use on any part)</span></div>
+            <div style="display:flex;gap:6px"><select id="ptFeelSel" class="ac-select" style="flex:1"></select><button type="button" class="ac-btn" id="ptFeelUse">Use</button></div>
+          </div>
+        </div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn lime" id="ptPlay" style="flex:1">▶ Open / close</button>
           <button type="button" class="ac-btn" id="ptFlip" style="flex:1" title="Swings or slides the wrong way? Reverse it.">⇄ Other way</button>
@@ -530,6 +552,112 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     changed(); showActInfo();
     status(`Acted opening saved: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
   });
+  // ── Learn it from a video ──
+  let vid = null, vidBox = null, learned = null;
+  function applyCurve(curve, label) {
+    if (!editing || !curve) return;
+    editing.motion = { ...editing.motion, curve };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? { ...editing, motion: { ...editing.motion } } : p)));
+    editing = parts.find(p => p.id === editing.id) || editing;
+    changed(); showActInfo();
+    status(`${label} timing on “${editing.name}”: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
+  }
+  function renderFeels() {
+    const feels = loadFeels();
+    q('#ptFeelRow').style.display = feels.length ? '' : 'none';
+    q('#ptFeelSel').innerHTML = feels.map((f, i) => `<option value="${i}">${esc(f.name)} · ${f.curve.duration.toFixed(1)} s</option>`).join('');
+  }
+  function drawVid() {
+    const cv = q('#ptVidCanvas'), ctx = cv.getContext('2d');
+    if (!vid?.img) return;
+    ctx.drawImage(vid.img, 0, 0, cv.width, cv.height);
+    if (vidBox) {
+      const [x0, y0, x1, y1] = vidBox;
+      ctx.strokeStyle = '#c8ff00'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+      ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.setLineDash([]);
+    }
+  }
+  function drawGraph(curve) {
+    const g = q('#ptVidGraph'), ctx = g.getContext('2d'), W = g.width, H = g.height, top = 10, bot = H - 10;
+    const y = (v) => bot - (v / 1.25) * (bot - top);
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = '#2b313a'; ctx.beginPath(); ctx.moveTo(0, y(1)); ctx.lineTo(W, y(1)); ctx.moveTo(0, y(0)); ctx.lineTo(W, y(0)); ctx.stroke();
+    ctx.fillStyle = '#8a919b'; ctx.font = '10px system-ui'; ctx.fillText('open', 4, y(1) - 3); ctx.fillText('closed', 4, y(0) - 3);
+    ctx.strokeStyle = '#c8ff00'; ctx.lineWidth = 2; ctx.beginPath();
+    curve.keys.forEach((k, i) => { const X = 4 + k.t * (W - 8), Y = y(k.v); if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+    ctx.stroke();
+  }
+  q('#ptVidPick').addEventListener('click', () => q('#ptVidFile').click());
+  q('#ptVidFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (!file) return;
+    q('#ptVidResult').style.display = 'none'; learned = null; vidBox = null;
+    q('#ptVidLearn').disabled = true;
+    status('Reading the video…');
+    try {
+      const r = await framesFromVideo(file, { fps: 30, size: 288, maxSeconds: 8, onProgress: p => status(`Reading the video… ${Math.round(p * 100)}%`) });
+      const img = new Image(); img.src = r.firstImage; await img.decode();
+      vid = { ...r, img };
+      const cv = q('#ptVidCanvas'); cv.width = r.width; cv.height = r.height;
+      q('#ptVidStage').style.display = ''; drawVid();
+      status(`${r.frames.length} frames${r.truncated ? ' (first 8 s)' : ''}. Now drag a box around the part that moves.`);
+    } catch (err) { status(err.message || String(err)); }
+  });
+  {
+    const cv = q('#ptVidCanvas');
+    const at = (ev) => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * cv.width, (ev.clientY - r.top) / r.height * cv.height]; };
+    cv.addEventListener('pointerdown', (ev) => { if (!vid) return; cv.setPointerCapture(ev.pointerId); const p = at(ev); vidBox = [p[0], p[1], p[0], p[1]]; drawVid(); });
+    cv.addEventListener('pointermove', (ev) => { if (!vidBox || !cv.hasPointerCapture(ev.pointerId)) return; const p = at(ev); vidBox[2] = p[0]; vidBox[3] = p[1]; drawVid(); });
+    cv.addEventListener('pointerup', (ev) => {
+      if (!vidBox) return; cv.releasePointerCapture?.(ev.pointerId);
+      const [x0, y0, x1, y1] = vidBox; vidBox = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+      const big = vidBox[2] - vidBox[0] > 12 && vidBox[3] - vidBox[1] > 12;
+      q('#ptVidLearn').disabled = !big;
+      q('#ptVidHint').textContent = big ? 'Good. Press “Learn the motion”.' : 'That box is too small: drag around the whole part.';
+      drawVid();
+    });
+  }
+  function learnInWorker(frames, box, fps) {
+    return new Promise((resolve, reject) => {
+      let w;
+      try { w = new Worker(new URL('./video-motion-worker.js', import.meta.url), { type: 'module' }); }
+      catch (_) { try { resolve(learnOpening(frames, box, { fps })); } catch (e) { reject(e); } return; }
+      w.onmessage = (m) => {
+        const d = m.data;
+        if (d.progress != null) { status(`Following the part… ${Math.round(d.progress * 100)}%`); return; }
+        w.terminate();
+        if (d.error) reject(new Error(d.error)); else resolve(d);
+      };
+      w.onerror = (e) => { w.terminate(); try { resolve(learnOpening(frames, box, { fps })); } catch (err) { reject(err); } };
+      w.postMessage({ frames, box, fps });
+    });
+  }
+  q('#ptVidLearn').addEventListener('click', async () => {
+    if (!vid || !vidBox) return;
+    q('#ptVidLearn').disabled = true;
+    status('Following the part…');
+    try {
+      const res = await learnInWorker(vid.frames, vidBox, vid.fps);
+      if (!res.curve) throw new Error('No clear opening found: film it from closed to fully open.');
+      learned = res.curve;
+      q('#ptVidResult').style.display = ''; drawGraph(learned);
+      const qa = res.quality;
+      q('#ptVidInfo').textContent = `${learned.duration.toFixed(1)} s · ${qa.measure === 'turn' ? `turns ${Math.round(qa.turnedDeg)}°` : `moves ${Math.round(qa.travel)} px`} in the video · ${qa.points} points followed${qa.ok ? '' : ' · the part was hard to follow for a while: check the curve looks right'}`;
+      status('Learned. Use it on this part, or save it as a feel for other parts.');
+    } catch (err) { status(err.message || String(err)); }
+    finally { q('#ptVidLearn').disabled = false; }
+  });
+  q('#ptVidUse').addEventListener('click', () => applyCurve(learned, 'Learned'));
+  q('#ptVidSave').addEventListener('click', () => {
+    if (!learned) return;
+    const name = q('#ptVidName').value.trim() || editing?.name || 'Learned';
+    saveFeel(name, learned); renderFeels();
+    status(`Saved “${name}”. Pick it under Learned feels to give any part this motion.`);
+  });
+  q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
+  renderFeels();
+
   q('#ptActClear').addEventListener('click', () => {
     if (!editing?.motion?.curve) return;
     const { curve, ...rest } = editing.motion; editing.motion = rest;

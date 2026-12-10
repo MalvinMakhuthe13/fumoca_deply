@@ -340,6 +340,10 @@ jobs:
         run: node --experimental-default-type=module tests/part-animator.test.mjs
       - name: Test act-it-out motion recording (hand mocap)
         run: node --experimental-default-type=module tests/motion-recorder.test.mjs
+      - name: Test learning a part's motion from video (point tracking, no AI)
+        run: node --experimental-default-type=module tests/video-motion.test.mjs
+      - name: Test learning from a real video file in Chromium
+        run: node tests/browser/video-motion.browser.mjs
       - name: Test Studio Parts tab + interactive hotspot actions in Chromium
         run: node tests/browser/parts-panel.browser.mjs
       - name: Product guide (tutorial) unit tests
