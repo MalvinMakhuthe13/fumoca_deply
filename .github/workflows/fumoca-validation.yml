@@ -336,6 +336,10 @@ jobs:
         run: node tests/browser/spark-inplace-edit.browser.mjs
       - name: Test lighting, shadows and viewer settings
         run: node --experimental-default-type=module tests/splat-lighting.test.mjs && node --experimental-default-type=module tests/view-settings.test.mjs
+      - name: Test splat repair (Fast Fill, Clone Stamp)
+        run: node --experimental-default-type=module tests/splat-repair.test.mjs
+      - name: Test splat repair in the real Studio (load, fill, undo, export)
+        run: node tests/browser/splat-repair-studio.browser.mjs
       - name: Test moving parts (doors, lids, caps)
         run: node --experimental-default-type=module tests/part-animator.test.mjs
       - name: Test Studio Parts tab + interactive hotspot actions in Chromium
