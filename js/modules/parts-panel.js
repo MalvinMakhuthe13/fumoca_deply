@@ -4,7 +4,7 @@
  * couch — and wire them to hotspots in the viewer. CPU only, no AI.
  */
 import * as THREE from 'three';
-import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND_BYTES } from './part-animator.js';
+import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND_BYTES, fitPanelHinge, guessSceneUp } from './part-animator.js';
 import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
 import { toPartCurve } from './motion-recorder.js';
@@ -61,6 +61,9 @@ const KINDS = {
   fork:     { label: '🍴 On a fork (steak, salad, cake)', name: 'Fork bite', type: 'pick', food: { utensil: 'fork', hold: 'top', lift: 1.0, dist: 0.3, angle: 10, droop: 0.06, stretch: 0.15, zone: 0.06 }, ease: 'ease-in-out', duration: 1.8 },
 };
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+// which part kinds get their hinge fitted to the scanned panel, and how
+const PANEL_FIT = { carDoor: 'door', houseDoor: 'door', fridge: 'door', cupboard: 'door', boot: 'hatch', bonnet: 'bonnet',
+  boxLid: 'lid', binLid: 'lid', caseLid: 'lid', laptop: 'lid', toiletLid: 'lid', compactLid: 'lid' };
 
 export function mountPartsPanel(container, { onStatus } = {}) {
   if (!container) return null;
@@ -98,7 +101,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Motion</span></div>
         <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option></select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Hinge / pivot on</span></div>
-        <select id="ptSide" class="ac-select" style="width:100%">${['left', 'right', 'front', 'back', 'top', 'bottom', 'center'].map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)} edge</option>`).join('').replace('Center edge', 'Centre')}</select>
+        <select id="ptSide" class="ac-select" style="width:100%"><option value="fitted">Fitted to the panel (automatic)</option>${['left', 'right', 'front', 'back', 'top', 'bottom', 'center'].map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)} edge</option>`).join('').replace('Center edge', 'Centre')}</select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Axis</span></div>
         <select id="ptAxis" class="ac-select" style="width:100%"><option value="auto">Automatic</option><option value="x">Left–right (X)</option><option value="y">Up–down (Y)</option><option value="z">Front–back (Z)</option></select>
         <div id="ptAngleRow"><div class="ctrl-row"><span class="ctrl-label">Opens by</span><span class="ctrl-val" id="ptAngleVal"></span></div><input type="range" id="ptAngle" min="-720" max="720" step="1" style="width:100%"></div>
@@ -411,7 +414,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       q('#ptReach').max = 2 * sz; q('#ptReach').step = sz / 500; q('#ptReach').value = m.distance;
       q('#ptStretch').value = m.stretch ?? 0; q('#ptDroop').value = m.droop ?? 0;
     }
-    syncEditLabels(); showActInfo();
+    syncEditLabels(); showActInfo(); renderFeels();
   }
 
   function syncEditLabels() {
@@ -454,7 +457,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     // a measured hinge (from two scans) or one set earlier stays unless the
     // hinge side / axis controls were actually changed
     const hingeChanged = !editing._shown || editing._shown.side !== side || editing._shown.axisKey !== axisKey;
-    const h = hingeChanged ? suggestHinge(editing.box, side) : { pivot: editing.motion.pivot, axis: editing.motion.axis };
+    const h = hingeChanged && side !== 'fitted' ? suggestHinge(editing.box, side) : { pivot: editing.motion.pivot, axis: editing.motion.axis };
     editing._shown = { side, axisKey };
     editing.sound = q('#ptSound').value; editing.springBack = q('#ptSpring').checked;
     if (editing.soundFile) { editing.soundFile = { ...editing.soundFile, on: q('#ptSoundOn').value, volume: +q('#ptSoundVol').value }; q('#ptSoundVolVal').textContent = Math.round(+q('#ptSoundVol').value * 100) + '%'; }
@@ -520,6 +523,20 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     // Exact area (cells hugging the selected splats), so only what you picked moves.
     const cells = base.type === 'pick' ? null : cellsFromIndices(window.S.positions, sel.indices);
     const part = { id: 'part_' + Date.now().toString(36), name, box: sel.box, ...(cells ? { cells } : {}), motion: motionFromKind(kind, sel.box) };
+    // doors, boots, bonnets and lids: hinge fitted to the real panel (scans are rarely lined up with the grid)
+    const fit = PANEL_FIT[kind];
+    if (fit) {
+      try {
+        const S = window.S, span = Math.max(...sel.box.max.map((v, i) => v - sel.box.min[i]));
+        const c0 = sel.box.min.map((v, i) => (v + sel.box.max[i]) / 2), inSel = new Set(sel.indices), mid = [0, 0, 0];
+        let m = 0; const st = Math.max(1, Math.floor(S.alive.length / 60000));
+        for (let i = 0; i < S.alive.length; i += st) { if (!S.alive[i] || inSel.has(i)) continue; const p = [S.positions[i * 3], S.positions[i * 3 + 1], S.positions[i * 3 + 2]]; if (Math.hypot(p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]) < span * 2.5) { mid[0] += p[0]; mid[1] += p[1]; mid[2] += p[2]; m++; } }
+        const viewer = window.camera ? (() => { const v = window.camera.position.clone(); const mesh = sparkMesh(); if (mesh) { mesh.updateMatrixWorld?.(true); v.applyMatrix4(mesh.matrixWorld.clone().invert()); } return [v.x, v.y, v.z]; })() : null;
+        const steep = fit === 'hatch';
+        const h = fitPanelHinge(S.positions, sel.indices, fit, { up: guessSceneUp(S.positions, S.alive), centre: m ? mid.map(v => v / m) : null, viewer, angle: steep ? Math.max(Math.abs(part.motion.angle), 80) : part.motion.angle });
+        if (h) part.motion = { ...part.motion, pivot: h.pivot, axis: h.axis, angle: h.angle, side: 'fitted', axisKey: 'auto' };
+      } catch (e) { console.warn('[parts] hinge fit', e); }
+    }
     if (base.type === 'pick') Object.assign(part, foodFromSelection(base.food, sel.box));
     // the experience that comes with this kind: sequence, sound, press, mist, zip path
     if (base.group) { part.group = base.group; part.order = base.order ?? 0; }
