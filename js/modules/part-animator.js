@@ -59,6 +59,11 @@ export function normalizePart(p) {
     ...(normalizeCells(p.cells) ? { cells: normalizeCells(p.cells) } : {}),
     // the experience around it: a sound, an effect (perfume mist), and its place
     // in a sequence (suitcase: zip → clasps → lid). A press springs back.
+    // exploded view: which way and how far this piece flies out (default: away from the middle)
+    ...(p.explode && (finite3(p.explode.dir) || Number.isFinite(+p.explode.dist)) ? { explode: {
+      ...(finite3(p.explode.dir) && Math.hypot(...p.explode.dir) > 1e-9 ? { dir: p.explode.dir.map(v => v / Math.hypot(...p.explode.dir)) } : {}),
+      ...(Number.isFinite(+p.explode.dist) ? { dist: Math.max(0, Math.min(1e4, +p.explode.dist)) } : {}),
+    } } : {}),
     sound: SOUNDS.includes(p.sound) ? p.sound : 'none',
     // your own recording (uploaded from your machine), used instead of the built-in sound
     ...(normalizeSoundFile(p.soundFile) ? { soundFile: normalizeSoundFile(p.soundFile) } : {}),
@@ -303,7 +308,7 @@ export class PartAnimator {
     }
     // splats that left a part go back to rest
     for (const [id, old] of this.parts) if (!next.has(id)) { if (old.t) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
-    this.parts = next;
+    this.parts = next; this._explodeOrder = null; this._frame = null;
     this.reapply();
   }
 
@@ -314,14 +319,15 @@ export class PartAnimator {
     return lit?.settings?.enabled && lit.lit?.length === this.rest.colors.length ? lit.lit : this.rest.colors;
   }
 
-  _write(members, part, t = 0) {
+  _write(members, part, t = 0, off = null) {
     const splats = this.mesh.packedSplats || this.mesh.splats;
     if (!splats?.setSplat) throw new Error('This Spark build cannot move splats in place.');
     const r = this.rest, C = this._colors(), { c, s, q, col } = this._v;
     const tf = part && t ? partTransform(part, t) : null;
     for (const i of members) {
       const p = [r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]];
-      const np = tf ? tf.apply(p) : p;
+      let np = tf ? tf.apply(p) : p;
+      if (off) np = [np[0] + off[0], np[1] + off[1], np[2] + off[2]];
       let rq = [r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]];
       if (tf) rq = qMul(tf.q, rq);
       c.set(np[0], np[1], np[2]);
@@ -363,7 +369,7 @@ export class PartAnimator {
   }
 
   _writePart(e) {
-    this._write(e.members, e.part, e.t);
+    this._write(e.members, e.part, e.t, this._explodeOffset(e));
     if (e.part.motion.type === 'pick') { this._writeStrands(e, e.t); poseUtensil(this.THREE, e.utensil, e.part.motion, e.t); }
   }
 
@@ -376,7 +382,66 @@ export class PartAnimator {
     return true;
   }
 
-  reapply() { for (const e of this.parts.values()) if (e.t) this._writePart(e); }
+  reapply() { for (const e of this.parts.values()) if (e.t || this.explodeT) this._writePart(e); }
+
+  // ── Exploded view: every part flies out along its own way, one after another ──
+  _objectFrame() {
+    if (this._frame) return this._frame;
+    const r = this.rest, n = r.count, st = Math.max(1, Math.floor(n / 50000)), c = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let k = 0;
+    for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    return (this._frame = { c: c.map(v => v / Math.max(1, k)), size: Math.max(...hi.map((v, a) => v - lo[a])) || 1 });
+  }
+  /** Which way and how far a part goes when fully exploded. */
+  explodeVector(e) {
+    const f = this._objectFrame(), ex = e.part.explode || {};
+    let dir = ex.dir;
+    if (!dir) {
+      const m = e.members, r = this.rest, pc = [0, 0, 0];
+      const st = Math.max(1, Math.floor(m.length / 4000)); let k = 0;
+      for (let j = 0; j < m.length; j += st, k++) for (let a = 0; a < 3; a++) pc[a] += r.positions[m[j] * 3 + a];
+      const d = pc.map((v, a) => v / Math.max(1, k) - f.c[a]), l = Math.hypot(...d);
+      dir = l > f.size * 0.02 ? d.map(v => v / l) : [0, 1, 0];
+    }
+    const dist = (ex.dist ?? 0.35) * f.size * (this.explodeSpread ?? 1);
+    return dir.map(v => v * dist);
+  }
+  _explodeOffset(e) {
+    if (!this.explodeT || e.part.motion.type === 'pick') return null;
+    const list = this._explodeOrder || (this._explodeOrder = [...this.parts.values()].filter(x => x.part.motion.type !== 'pick'));
+    const i = Math.max(0, list.indexOf(e)), n = list.length, stagger = n > 1 ? 0.5 / (n - 1) : 0;
+    // staggered: each part starts a little after the one before
+    const k = Math.min(1, Math.max(0, (this.explodeT * (1 + stagger * (n - 1)) - stagger * i)));
+    const ease = 1 - Math.pow(1 - k, 3);
+    return this.explodeVector(e).map(v => v * ease);
+  }
+  get exploded() { return this.explodeT > 0.5; }
+  /** Explode (1), assemble (0) or 'toggle', animated. */
+  explode(to = 'toggle', { duration = 1.4, spread = null } = {}) {
+    if (spread != null) this.explodeSpread = spread;
+    const target = to === 'toggle' ? (this.explodeT > 0.5 ? 0 : 1) : (to === 'open' || to === 1 || to === true ? 1 : 0);
+    cancelAnimationFrame(this._explodeRaf || 0);
+    this._explodeOrder = null;
+    const from = this.explodeT || 0, t0 = performance.now(), dur = duration * 1000 * Math.max(0.2, Math.abs(target - from));
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:explode', { detail: { mesh: this.mesh, to: target ? 'exploded' : 'assembled' } }));
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const k = Math.min(1, (now - t0) / Math.max(1, dur));
+        this.explodeT = from + (target - from) * (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+        for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e);
+        globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+        if (k < 1) this._explodeRaf = requestAnimationFrame(step);
+        else { this.explodeT = target; for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e); resolve(true); }
+      };
+      this._explodeRaf = requestAnimationFrame(step);
+    });
+  }
+  /** Put the explode at a fraction immediately (Studio slider). */
+  setExplode(t, spread = null) {
+    if (spread != null) this.explodeSpread = spread;
+    this.explodeT = Math.max(0, Math.min(1, t)); this._explodeOrder = null;
+    for (const e of this.parts.values()) if (e.part.motion.type !== 'pick') this._writePart(e);
+  }
 
   /** Parts that are (partly) open: their splats and turn — for relighting. */
   openTransforms() {
@@ -471,7 +536,7 @@ export class PartAnimator {
 
   /** After an in-place edit: new geometry, parts re-found in their boxes. */
   refreshGeometry() {
-    if (this.anims.size || [...this.parts.values()].some(e => e.t)) return false;   // not while a part is open
+    if (this.anims.size || this.explodeT || [...this.parts.values()].some(e => e.t)) return false;   // not while a part is open or exploded
     if (!refreshRestGeometry(this.rest, this.mesh)) return false;
     this.posed = Float32Array.from(this.rest.positions);
     for (const e of this.parts.values()) e.areaKey = null;   // geometry changed: re-find members
@@ -482,7 +547,8 @@ export class PartAnimator {
   dispose() {
     this.stopAutoplay?.();
     for (const id of this.anims.keys()) cancelAnimationFrame(this.anims.get(id));
-    for (const e of this.parts.values()) { if (e.t) { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); }
+    cancelAnimationFrame(this._explodeRaf || 0); this.explodeT = 0;
+    for (const e of this.parts.values()) { if (e.t || e.part.motion.type !== 'pick') { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); }
     globalThis.removeEventListener?.('fumoca:lightingApplied', this._onLit);
   }
 }

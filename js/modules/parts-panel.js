@@ -113,6 +113,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <input type="range" id="ptDur" min="0.2" max="6" step="0.1" style="width:100%">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Feel</span></div>
         <select id="ptEase" class="ac-select" style="width:100%"><option value="ease-in-out">Smooth</option><option value="spring">Sprung (little bounce)</option><option value="ease-out">Quick then soft</option><option value="linear">Mechanical</option></select>
+        <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Exploded view: flies out</span></div>
+        <select id="ptExDir" class="ac-select" style="width:100%"><option value="auto">Away from the middle (automatic)</option><option value="up">Up</option><option value="down">Down</option><option value="left">Left</option><option value="right">Right</option><option value="front">Front</option><option value="back">Back</option></select>
         <div id="ptPathRows">
           <div class="hint" style="margin-top:6px">The zip pull follows a path. Place outline dots (⬠, O) along the zip, then press “Path = outline dots” — or let Fumoca trace the seam round the case.</div>
           <div style="display:flex;gap:6px;margin-top:4px">
@@ -189,6 +191,20 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     <div class="section">
       <div class="sec-head"><span class="sec-label">Parts in this scan</span></div>
       <div class="sec-body" style="padding:10px" id="ptList"><div class="hint">No parts yet.</div></div>
+    </div>
+    <div class="section" id="ptExSec">
+      <div class="sec-head"><span class="sec-label">💥 Exploded view</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint">Every part you made flies out along its own way, one after another, then comes back together. Make the pieces parts first (sole, upper, laces; lid, screen; bottle, cap, nozzle).</div>
+        <div class="ctrl-row"><span class="ctrl-label">Explode</span><span class="ctrl-val" id="ptExVal">0%</span></div>
+        <input type="range" id="ptEx" min="0" max="100" value="0" style="width:100%">
+        <div class="ctrl-row"><span class="ctrl-label">Spread</span><span class="ctrl-val" id="ptExSpreadVal">1.0×</span></div>
+        <input type="range" id="ptExSpread" min="10" max="250" value="100" style="width:100%">
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button type="button" class="ac-btn lime" id="ptExPlay" style="flex:1">💥 Explode / assemble</button>
+          <button type="button" class="ac-btn" id="ptExHot" style="flex:1">＋ Hotspot for it</button>
+        </div>
+      </div>
     </div>
     <div class="hint" id="ptStatus" role="status" style="margin:8px 10px"></div>`;
 
@@ -369,6 +385,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptEffect').value = ef?.type || 'none';
     q('#ptMistColor').value = ef?.color || '#e8f1ff'; q('#ptMistAmt').value = ef?.amount ?? 0.6; q('#ptMistSpread').value = ef?.spread ?? 16;
     q('#ptMistDir').value = ef?._dirKey || 'view';
+    { const d = editing.explode?.dir, names = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
+      q('#ptExDir').value = d ? (Object.entries(names).find(([, v]) => v.every((x, i) => Math.abs(x - d[i]) < 1e-6))?.[0] || 'auto') : 'auto'; }
     q('#ptPathInfo').textContent = m.type === 'path' ? (m.points?.length >= 2 ? `Path: ${m.points.length} points` : 'No path yet') : '';
     // remember what the hinge controls showed, so only a real change moves the hinge
     editing._shown = { side: q('#ptSide').value, axisKey: q('#ptAxis').value };
@@ -702,6 +720,58 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
   renderFeels();
 
+  // ── Exploded view ──
+  const EX_DIRS = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
+  const spread = () => +q('#ptExSpread').value / 100;
+  function exParts() { return parts.filter(p => p.motion.type !== 'pick'); }
+  function withSpread() {
+    // spread is saved on the parts, so the published page explodes the same way
+    const dist = 0.35 * spread();
+    parts = normalizeParts(parts.map(p => (p.motion.type === 'pick' ? p : { ...p, explode: { ...(p.explode || {}), dist } })));
+  }
+  q('#ptEx').addEventListener('input', (e) => {
+    q('#ptExVal').textContent = e.target.value + '%';
+    const a = ensureAnimator(); if (!a) return;
+    a.setExplode(+e.target.value / 100);
+  });
+  q('#ptExSpread').addEventListener('input', (e) => {
+    q('#ptExSpreadVal').textContent = (e.target.value / 100).toFixed(1) + '×';
+    withSpread();
+    const a = ensureAnimator(); if (a) { a.setParts(parts); a.setExplode(+q('#ptEx').value / 100); }
+  });
+  q('#ptExSpread').addEventListener('change', () => changed());
+  q('#ptExPlay').addEventListener('click', async () => {
+    if (exParts().length < 1) { status('Make at least one part first: the exploded view moves your parts apart.'); return; }
+    const a = ensureAnimator(); if (!a) return;
+    withSpread(); a.setParts(parts);
+    await a.explode('toggle');
+    q('#ptEx').value = Math.round(a.explodeT * 100); q('#ptExVal').textContent = q('#ptEx').value + '%';
+  });
+  q('#ptExHot').addEventListener('click', () => {
+    if (exParts().length < 1) { status('Make the parts first, then add the exploded-view hotspot.'); return; }
+    const S = window.S, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const p of parts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p.box.min[k]); hi[k] = Math.max(hi[k], p.box.max[k]); }
+    if (S?.positions) { const n = S.alive?.length || 0, st = Math.max(1, Math.floor(n / 20000)); for (let i = 0; i < n; i += st) if (!S.alive || S.alive[i]) for (let k = 0; k < 3; k++) { const v = S.positions[i * 3 + k]; lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } }
+    withSpread(); changed();
+    window.FumocaHotspotPro?.addHotspots?.([{
+      id: 'hs_explode', title: 'See inside', label: 'See inside', type: 'info',
+      wx: (lo[0] + hi[0]) / 2, wy: hi[1], wz: (lo[2] + hi[2]) / 2,
+      reaction: 'custom', showCard: false, flyOnActivate: false, keepInteractive: true, autoRunActions: true,
+      actions: [{ id: 'exp_explode', fromExperience: true, auto: true, icon: '💥', label: 'See inside', action: { type: 'explode', to: 'toggle' } }],
+    }]);
+    status('“See inside” hotspot added on top: tap it to explode the product and again to put it back together.');
+  });
+  q('#ptExDir').addEventListener('change', () => {
+    if (!editing) return;
+    const v = q('#ptExDir').value, ex = { ...(editing.explode || {}) };
+    if (v === 'auto') delete ex.dir; else ex.dir = EX_DIRS[v];
+    editing = { ...editing, explode: Object.keys(ex).length ? ex : undefined };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? editing : p)));
+    editing = parts.find(p => p.id === editing.id);
+    changed();
+    const a = ensureAnimator(); if (a?.explodeT) a.setExplode(a.explodeT);
+  });
+
   // ── Product kits ──
   let kit = null;   // { id, step, made: [partIds], skipped: Set }
   function renderKit() {
@@ -814,6 +884,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     list: () => [...parts.map(p => ({ id: p.id, name: p.name })), ...(window.FumocaMotionExtrasStudio?.list?.() || [])],
     run: (id, to) => (window.FumocaMotionExtrasStudio?.has?.(id) ? window.FumocaMotionExtrasStudio.run(id, to) : ensureAnimator()?.run(id, to)),
     runStep: (id) => ensureAnimator()?.runStep?.(id, { by: 'studio' }),
+    explode: (to = 'toggle') => ensureAnimator()?.explode?.(to),
     get animator() { return ensureAnimator(); },
     /** Change a part (used when a second scan's door panel is attached). */
     updatePart(id, patch) {

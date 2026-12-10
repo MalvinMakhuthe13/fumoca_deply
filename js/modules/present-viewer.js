@@ -49,6 +49,8 @@ function installPartsApi() {
       if (x?.has?.(String(id))) return x.run(String(id), to, by);
       return window._fumocaPartAnimator?.run(id, to, by);
     },
+    /** Exploded view: every part flies out, or they come back together. */
+    explode(to = 'toggle') { return window._fumocaPartAnimator?.explode?.(to); },
     /** A product step (earlier steps first): see PartAnimator.runStep. */
     runStep(id) {
       const a = window._fumocaPartAnimator;

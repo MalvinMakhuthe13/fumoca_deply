@@ -391,6 +391,13 @@ export async function runAction(action, context = {}) {
       return parts.run(String(action.partId), ['open', 'close', 'toggle'].includes(action.to) ? action.to : 'toggle');
     }
 
+    case 'explode': {
+      // Exploded view: the product's parts fly apart (or back together)
+      const parts = window.FumocaParts;
+      if (!parts?.explode) { console.warn('[FumocaHotspotActions] explode action: no moving parts loaded'); return; }
+      return parts.explode(['open', 'close', 'toggle'].includes(action.to) ? action.to : 'toggle');
+    }
+
     case 'lighting': {
       // Light switch (a lamp) or a whole-scene mood change.
       const look = window.FumocaLook;
@@ -512,7 +519,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);
