@@ -15,6 +15,11 @@
  * ═══════════════════════════════════════════════════════════════════
  */
 
+import { qrDataUrl, qrSvg } from './qr-code.js';
+import { normalizeCta, CTA_PRESETS } from './embed-cta.js';
+
+const escAttr = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 const FumocaEmbedManager = (() => {
 
   // ── Create or fetch embed token for a splat ───────────────────────
@@ -60,7 +65,7 @@ const FumocaEmbedManager = (() => {
     const url   = `${base}/embed/viewer.html?token=${embed.token}`;
     const w     = options.width  || '100%';
     const h     = options.height || '520px';
-    const title = splatRecord?.title || 'Fumoca 3D Experience';
+    const title = escAttr(splatRecord?.title || 'Fumoca 3D Experience').replace(/--/g, '—');
 
     return `<!-- Fumoca 3D Experience: ${title} -->
 <iframe
@@ -78,16 +83,15 @@ const FumocaEmbedManager = (() => {
   // ── Generate QR code data URL for the embed URL ───────────────────
   async function generateQRDataUrl(embed, baseUrl) {
     const url = `${baseUrl || location.origin}/embed/viewer.html?token=${embed?.token}`;
-    // Use Google Charts QR API (no API key, free)
-    const qrUrl = `https://chart.googleapis.com/chart?cht=qr&chs=300x300&chl=${encodeURIComponent(url)}&choe=UTF-8`;
-    return { qrUrl, targetUrl: url };
+    // made here: no outside QR service (Google's chart QR is switched off) and the link isn't sent anywhere
+    return { qrUrl: qrDataUrl(url, { px: 6 }), qrSvg: qrSvg(url), targetUrl: url };
   }
 
   // ── Track embed view (called from embed/viewer.html) ──────────────
   async function trackEmbedView(token) {
     const sb = window._fumocaSupabase;
     if (!sb || !token) return;
-    await sb.rpc('increment_embed_view', { p_token: token }).catch(() => {
+    await sb.rpc('increment_embed_view', { p_token: token }).then((r) => { if (r?.error) throw r.error; }).catch(() => {
       // Fallback if RPC not available
       sb.from('embeds').select('view_count').eq('token', token).single()
         .then(({ data }) => {
@@ -104,34 +108,108 @@ const FumocaEmbedManager = (() => {
     const sb     = window._fumocaSupabase;
     const embed  = await getOrCreateEmbed(splatRecord);
     const snippet = generateIframeSnippet(embed, splatRecord);
-    const { qrUrl, targetUrl } = await generateQRDataUrl(embed);
+    const { qrUrl, qrSvg: svg, targetUrl } = await generateQRDataUrl(embed);
+    const cta = normalizeCta(embed?.embed_config?.cta) || null;
 
     container.innerHTML = `
       <div class="embed-section">
-        <div class="sec-label">Embed Code</div>
+        <div class="sec-label">Embed code (paste into the client's website)</div>
         <textarea id="embedSnippet" readonly
           style="width:100%;height:100px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.1);
-                 border-radius:10px;padding:10px;color:#c8ff00;font:12px monospace;resize:vertical;"
-        >${snippet}</textarea>
-        <button onclick="FumocaEmbedManager.copySnippet()" class="ac-btn lime full" style="margin-top:6px;">
-          📋 Copy iframe Code
-        </button>
+                 border-radius:10px;padding:10px;color:#c8ff00;font:12px monospace;resize:vertical;"></textarea>
+        <button type="button" id="emCopy" class="ac-btn lime full" style="margin-top:6px;">📋 Copy embed code</button>
       </div>
       <div class="embed-section" style="margin-top:12px;">
-        <div class="sec-label">QR Code (for physical placement)</div>
-        <img src="${qrUrl}" alt="QR Code" style="width:140px;height:140px;border-radius:10px;display:block;margin:8px 0;">
-        <div style="font-size:11px;color:rgba(255,255,255,.4);word-break:break-all;">${targetUrl}</div>
-        <button onclick="FumocaEmbedManager.copyLink('${targetUrl}')" class="ac-btn full" style="margin-top:6px;">
-          ⎘ Copy Link
-        </button>
-      </div>
-      <div class="embed-section" style="margin-top:12px;">
-        <div class="sec-label">Embed Stats</div>
-        <div style="font-size:13px;color:rgba(255,255,255,.7);">
-          Views: <strong>${embed?.view_count || 0}</strong> &nbsp;·&nbsp;
-          Token: <code style="font-size:10px;opacity:.5;">${embed?.token?.slice(0,12)}…</code>
+        <div class="sec-label">🛒 Button on the embed (what visitors do next)</div>
+        <div style="font-size:11px;color:rgba(255,255,255,.55);margin:4px 0 6px">After playing with the product, visitors get one clear button: buy, book or chat. Taps are counted below.</div>
+        <select id="emCtaKind" class="ac-select" style="width:100%">
+          <option value="">No button</option><option value="link">Open a link (shop, booking page)</option><option value="whatsapp">Chat on WhatsApp</option>
+        </select>
+        <div id="emCtaRows" style="margin-top:6px;display:grid;gap:6px">
+          <div style="display:flex;gap:6px"><input id="emCtaLabel" class="ac-input" list="emCtaPresets" placeholder="Button text" maxlength="32" style="flex:2;padding:6px 8px"><input id="emCtaPrice" class="ac-input" placeholder="Price (optional)" maxlength="24" style="flex:1;padding:6px 8px"></div>
+          <datalist id="emCtaPresets">${CTA_PRESETS.map(p => `<option value="${escAttr(p)}">`).join('')}</datalist>
+          <input id="emCtaUrl" class="ac-input" placeholder="https://client-shop.co.za/product" style="padding:6px 8px">
+          <input id="emCtaPhone" class="ac-input" placeholder="WhatsApp number with country code, e.g. 27821234567" style="padding:6px 8px">
+          <input id="emCtaMsg" class="ac-input" placeholder="First message, e.g. Hi, I saw the 3D … is it in stock?" maxlength="300" style="padding:6px 8px">
+          <div id="emCtaPreview" style="display:flex;justify-content:flex-end"></div>
+          <button type="button" id="emCtaSave" class="ac-btn lime full">Save button</button>
+          <div id="emCtaMsgOut" style="font-size:11px;color:rgba(255,255,255,.6)"></div>
         </div>
+      </div>
+      <div class="embed-section" style="margin-top:12px;">
+        <div class="sec-label">QR code (shop window, flyer, packaging)</div>
+        <img id="emQr" alt="QR code for this experience" style="width:150px;height:150px;border-radius:10px;display:block;margin:8px 0;background:#fff;image-rendering:pixelated">
+        <div id="emLink" style="font-size:11px;color:rgba(255,255,255,.4);word-break:break-all;"></div>
+        <div style="display:flex;gap:6px;margin-top:6px">
+          <button type="button" id="emCopyLink" class="ac-btn" style="flex:1">⎘ Copy link</button>
+          <button type="button" id="emQrSvg" class="ac-btn" style="flex:1">⬇ QR for print (SVG)</button>
+        </div>
+      </div>
+      <div class="embed-section" style="margin-top:12px;">
+        <div class="sec-label">📈 What visitors did</div>
+        <div id="emStats" style="font-size:13px;color:rgba(255,255,255,.75);line-height:1.7"></div>
       </div>`;
+    const $ = (id) => container.querySelector('#' + id);
+    $('embedSnippet').value = snippet;
+    $('emQr').src = qrUrl;
+    $('emLink').textContent = targetUrl;
+    $('emCopy').addEventListener('click', copySnippet);
+    $('emCopyLink').addEventListener('click', () => copyLink(targetUrl));
+    $('emQrSvg').addEventListener('click', () => {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+      a.download = `${(splatRecord.title || 'fumoca').replace(/[^\w-]+/g, '-')}-qr.svg`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+
+    // call to action
+    const fill = (c) => {
+      $('emCtaKind').value = c?.kind || '';
+      $('emCtaLabel').value = c?.label || ''; $('emCtaPrice').value = c?.price || '';
+      $('emCtaUrl').value = c?.url || ''; $('emCtaPhone').value = c?.phone || ''; $('emCtaMsg').value = c?.message || '';
+    };
+    const read = () => ({ kind: $('emCtaKind').value, label: $('emCtaLabel').value, price: $('emCtaPrice').value, url: $('emCtaUrl').value, phone: $('emCtaPhone').value, message: $('emCtaMsg').value });
+    const sync = () => {
+      const k = $('emCtaKind').value;
+      $('emCtaRows').style.display = k ? 'grid' : 'none';
+      $('emCtaUrl').style.display = k === 'link' ? '' : 'none';
+      $('emCtaPhone').style.display = $('emCtaMsg').style.display = k === 'whatsapp' ? '' : 'none';
+      const c = normalizeCta(read()), pv = $('emCtaPreview'); pv.replaceChildren();
+      if (c) {
+        const b = document.createElement('span');
+        b.style.cssText = `display:inline-flex;gap:8px;padding:9px 14px;border-radius:999px;font:800 13px system-ui;background:${c.kind === 'whatsapp' ? '#25d366' : '#c8ff00'};color:${c.kind === 'whatsapp' ? '#fff' : '#0b0d10'}`;
+        b.textContent = c.label + (c.price ? '  ·  ' + c.price : '');
+        pv.appendChild(b);
+      }
+      $('emCtaMsgOut').textContent = k && !c ? (k === 'whatsapp' ? 'Enter the WhatsApp number with its country code (e.g. 27…).' : 'Enter the full link, starting with https://') : '';
+    };
+    fill(cta); sync();
+    ['emCtaKind', 'emCtaLabel', 'emCtaPrice', 'emCtaUrl', 'emCtaPhone', 'emCtaMsg'].forEach(id => $(id).addEventListener('input', sync));
+    $('emCtaKind').addEventListener('change', sync);
+    $('emCtaSave').addEventListener('click', async () => {
+      const raw = read(), c = raw.kind ? normalizeCta(raw) : null;
+      if (raw.kind && !c) { sync(); return; }
+      const next = { ...(embed.embed_config || {}), cta: c };
+      if (!c) delete next.cta;
+      const { error } = await sb.from('embeds').update({ embed_config: next, updated_at: new Date().toISOString() }).eq('id', embed.id);
+      if (error) { $('emCtaMsgOut').textContent = 'Could not save: ' + (error.message || error); return; }
+      embed.embed_config = next;
+      $('emCtaMsgOut').textContent = c ? '✓ Saved. The button shows on the embed now.' : '✓ Button removed.';
+      _toast(c ? '🛒 Button saved' : 'Button removed');
+    });
+
+    // what visitors did (needs supabase_migration_embed_events.sql for the interaction counts)
+    const stats = $('emStats');
+    const row = (k, v) => { const d = document.createElement('div'); d.textContent = `${k}: `; const b = document.createElement('strong'); b.textContent = Number(v || 0).toLocaleString(); d.appendChild(b); return d; };
+    try {
+      const { data, error } = await sb.rpc('embed_stats', { p_token: embed.token });
+      if (error || !data?.[0]) throw error || new Error('no stats');
+      const s0 = data[0];
+      stats.replaceChildren(row('Views', s0.views), row('Played with the product', s0.interactions), row('Exploded view', s0.explodes),
+        row('Stayed 30 s+', s0.engaged), row('Tapped the button', s0.cta_clicks));
+      if (s0.views) { const r = document.createElement('div'); r.style.color = '#c8ff00'; r.textContent = `${Math.round((s0.cta_clicks / s0.views) * 1000) / 10}% of viewers tapped the button`; stats.appendChild(r); }
+    } catch (_) {
+      stats.replaceChildren(row('Views', embed?.view_count));
+      const n = document.createElement('div'); n.style.cssText = 'font-size:11px;color:rgba(255,255,255,.45)'; n.textContent = 'Interaction and button counts appear once the embed-events database update is applied.'; stats.appendChild(n);
+    }
   }
 
   function copySnippet() {
