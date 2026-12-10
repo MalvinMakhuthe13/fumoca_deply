@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND_BYTES } from './part-animator.js';
 import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
+import { toPartCurve } from './motion-recorder.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -122,6 +123,11 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div id="ptHoldRow"><div class="ctrl-row"><span class="ctrl-label">Pause open / closed</span><span class="ctrl-val" id="ptHoldVal"></span></div><input type="range" id="ptHold" min="0" max="6" step="0.1" style="width:100%"></div>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Try it</span><span class="ctrl-val" id="ptOpenVal">closed</span></div>
         <input type="range" id="ptOpen" min="0" max="1" step="0.01" value="0" style="width:100%">
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px">
+          <button type="button" class="ac-btn" id="ptAct" style="flex:1" title="Press, then drag “Try it” to open it the way a real hand would. Press again to stop.">🎬 Act it out</button>
+          <button type="button" class="ac-btn" id="ptActClear" style="flex:1;display:none">Use Speed / Feel again</button>
+        </div>
+        <div class="hint" id="ptActInfo"></div>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn lime" id="ptPlay" style="flex:1">▶ Open / close</button>
           <button type="button" class="ac-btn" id="ptFlip" style="flex:1" title="Swings or slides the wrong way? Reverse it.">⇄ Other way</button>
@@ -313,7 +319,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       q('#ptReach').max = 2 * sz; q('#ptReach').step = sz / 500; q('#ptReach').value = m.distance;
       q('#ptStretch').value = m.stretch ?? 0; q('#ptDroop').value = m.droop ?? 0;
     }
-    syncEditLabels();
+    syncEditLabels(); showActInfo();
   }
 
   function syncEditLabels() {
@@ -493,7 +499,43 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#' + id).addEventListener('input', () => { syncEditLabels(); readEdit(); }));
   EDIT_IDS.forEach(id =>
     q('#' + id).addEventListener('change', () => changed()));
-  q('#ptOpen').addEventListener('input', () => { syncEditLabels(); if (editing) ensureAnimator()?.set(editing.id, +q('#ptOpen').value); });
+  q('#ptOpen').addEventListener('input', () => { syncEditLabels(); if (editing) ensureAnimator()?.set(editing.id, +q('#ptOpen').value); if (acting) acting.push({ t: performance.now() / 1000, v: +q('#ptOpen').value }); });
+
+  // ── Act it out: drag “Try it” at your own pace; that timing becomes the part's opening ──
+  let acting = null, actTimer = 0;
+  function showActInfo() {
+    const c = editing?.motion?.curve;
+    q('#ptActClear').style.display = c && !acting ? '' : 'none';
+    q('#ptActInfo').textContent = acting ? '● Recording: drag “Try it” from closed to open (or open to closed), then press Stop.'
+      : c ? `Acted timing: ${c.duration.toFixed(1)} s, ${c.keys.length} keys. It plays instead of Speed / Feel (closing plays it backwards).` : '';
+  }
+  q('#ptAct').addEventListener('click', () => {
+    if (!editing) return;
+    if (!acting) {
+      acting = [{ t: performance.now() / 1000, v: +q('#ptOpen').value }];
+      // keep sampling while the hand pauses, so holds are part of the timing
+      actTimer = setInterval(() => acting && acting.push({ t: performance.now() / 1000, v: +q('#ptOpen').value }), 33);
+      q('#ptAct').textContent = '■ Stop'; q('#ptAct').classList.add('lime'); showActInfo();
+      return;
+    }
+    clearInterval(actTimer);
+    const take = acting; acting = null;
+    q('#ptAct').textContent = '🎬 Act it out'; q('#ptAct').classList.remove('lime');
+    take.push({ t: performance.now() / 1000, v: +q('#ptOpen').value });
+    const curve = toPartCurve(take);
+    if (!curve) { showActInfo(); status('Nothing was acted: press Act it out, then drag “Try it” all the way.'); return; }
+    editing.motion = { ...editing.motion, curve };
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? { ...editing, motion: { ...editing.motion } } : p)));
+    editing = parts.find(p => p.id === editing.id) || editing;
+    changed(); showActInfo();
+    status(`Acted opening saved: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
+  });
+  q('#ptActClear').addEventListener('click', () => {
+    if (!editing?.motion?.curve) return;
+    const { curve, ...rest } = editing.motion; editing.motion = rest;
+    parts = parts.map(p => (p.id === editing.id ? { ...p, motion: rest } : p));
+    changed(); showActInfo(); status('Back to Speed / Feel timing.');
+  });
   q('#ptPlay').addEventListener('click', async () => {
     if (!editing) return;
     const a = ensureAnimator(); if (!a) return;

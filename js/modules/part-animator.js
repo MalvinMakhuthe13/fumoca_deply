@@ -11,6 +11,7 @@
  * Parts animate smoothly and in place in the live Spark mesh (setSplat),
  * open ↔ closed with easing — no swapping whole files.
  */
+import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
 
@@ -44,6 +45,8 @@ export function normalizePart(p) {
       duration: num(m.duration, 0.1, 20, 1.2),
       ease: EASE[m.ease] ? m.ease : 'ease-in-out',
       // a zip pull running along the seam: the points it travels through
+      // acted out by hand (Record): the real timing of the opening, played instead of the ease
+      ...(normalizeCurve(m.curve) ? { curve: normalizeCurve(m.curve) } : {}),
       ...(type === 'path' ? { points: (Array.isArray(m.points) ? m.points.filter(finite3).slice(0, 64).map(v => v.map(Number)) : []) } : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
@@ -396,14 +399,17 @@ export class PartAnimator {
       return this.run(id, 'open', { by, single: true }).then(() => new Promise(r => setTimeout(r, 120))).then(() => this.run(id, 'close', { by, single: true })).finally(() => this._pressing.delete(id));
     }
     cancelAnimationFrame(this.anims.get(id) || 0);
-    const from = e.t, dur = e.part.motion.duration * 1000 * Math.max(0.15, Math.abs(target - from));
+    const from = e.t, curve = e.part.motion.curve;
+    // a recorded opening plays at its own pace (closing plays it backwards); from half-way, the ease takes over
+    const acted = curve && (from <= 1e-3 || from >= 1 - 1e-3) && Math.abs(target - from) > 0.5;
+    const dur = acted ? curve.duration * 1000 : e.part.motion.duration * 1000 * Math.max(0.15, Math.abs(target - from));
     const ease = EASE[e.part.motion.ease];
     const t0 = performance.now();
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:partMove', { detail: { id, to: target ? 'open' : 'closed', by, part: e.part, mesh: this.mesh, THREE: this.THREE, from, duration: dur / 1000 } }));
     return new Promise((resolve) => {
       const step = (now) => {
         const k = Math.min(1, (now - t0) / Math.max(1, dur));
-        e.t = from + (target - from) * ease(k);
+        e.t = acted ? curveAt(curve, target ? k : 1 - k) : from + (target - from) * ease(k);
         this._writePart(e);
         globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
         if (k < 1) this.anims.set(id, requestAnimationFrame(step));
