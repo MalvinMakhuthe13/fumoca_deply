@@ -80,4 +80,32 @@ const lowAt = (w) => 0.81 + w.pose('bottle')[1];
   assert.ok(f.length < 6 * 60, 'comes to rest');
 }
 
+// 7. the same room stored upside down (Brush / COLMAP scans are often y-down): it still falls onto the table
+{
+  const flip = Float32Array.from(positions, (v, i) => (i % 3 === 1 ? -v : v));
+  const w = new GrabWorld({ positions: flip, count: flip.length / 3 }, [{ id: 'bottle', members: bottle }], { up: [0, 1, 0] });
+  assert.equal(w.flipped, true, 'worked out that the scan is upside down');
+  w.carry('bottle', [0, -0.4, 0]);   // "up" in this file is −y
+  w.release('bottle');
+  const bottom = -(1.1 + w.pose('bottle')[1]);   // the bottle's base: -y of its top (1.1) after the move… measured as height above the floor
+  assert.ok(Math.abs(w.pose('bottle')[1]) < w.cell * 2, 'back on the table, not on the ceiling: ' + w.pose('bottle')[1].toFixed(3));
+}
+
+// 8. a noisy real-looking scan: stray splats inside and around the bottle, a patchy wall — still stops at the wall
+{
+  const r = (() => { let q = 5; return () => ((q = (q * 1103515245 + 12345) >>> 0) / 2 ** 32); })();
+  const noisy = Array.from(positions);
+  for (let i = 0; i < 400; i++) noisy.push((r() - 0.5) * 0.2, 0.8 + r() * 0.35, (r() - 0.5) * 0.2);   // floaters in and around the bottle
+  for (let i = 0; i < 300; i++) noisy.push((r() - 0.5) * 8, r() * 30 - 10, (r() - 0.5) * 8);           // far floaters (make the scene look huge)
+  const P2 = Float32Array.from(noisy), opacity = new Float32Array(P2.length / 3).fill(1);
+  // thin out the wall to a patchy 40% (the rest transparent: not there)
+  for (let i = 0; i < P2.length / 3; i++) if (Math.abs(P2[i * 3] - 2) < 1e-6 && r() < 0.6) opacity[i] = 0;
+  const w = new GrabWorld({ positions: P2, count: P2.length / 3, opacity }, [{ id: 'bottle', members: bottle }]);
+  assert.equal(w.flipped, false);
+  w.carry('bottle', [0, 0.5, 0]); w.carry('bottle', [3, 0.5, 0]);
+  assert.ok(w.pose('bottle')[0] + 0.06 <= 2.0 + w.cell * 1.5, 'stopped at the patchy wall: ' + (w.pose('bottle')[0] + 0.06).toFixed(3));
+  w.carry('bottle', [-1.2, 0.5, 0]); w.release('bottle');
+  assert.ok(Math.abs(lowAt(w)) < w.cell * 2.5, 'lands on the floor despite far floaters: ' + lowAt(w).toFixed(3));
+}
+
 console.log('grab-play: all tests passed');
