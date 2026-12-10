@@ -26,6 +26,15 @@ export function qFromEulerDeg(x = 0, y = 0, z = 0) {
   const [cx, sx, cy, sy, cz, sz] = [x, x, y, y, z, z].map((v, i) => (i % 2 ? Math.sin : Math.cos)(v * Math.PI / 360));
   return qNormalize([sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz, cx * cy * sz + sx * sy * cz, cx * cy * cz - sx * sy * sz]); // XYZ order
 }
+// inverse of qFromEulerDeg (XYZ order): so a pose from a clip can be held and moved further
+export function quatToEulerDeg([x, y, z, w]) {
+  const d = 180 / Math.PI;
+  const m11 = 1 - 2 * (y * y + z * z), m12 = 2 * (x * y - z * w), m13 = 2 * (x * z + y * w);
+  const m22 = 1 - 2 * (x * x + z * z), m23 = 2 * (y * z - x * w), m32 = 2 * (y * z + x * w), m33 = 1 - 2 * (x * x + y * y);
+  const ey = Math.asin(Math.max(-1, Math.min(1, m13)));
+  if (Math.abs(m13) < 0.9999999) return [Math.atan2(-m23, m33) * d, ey * d, Math.atan2(-m12, m11) * d];
+  return [Math.atan2(m32, m22) * d, ey * d, 0];
+}
 export function qSlerp(a, b, t) {
   let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
   let bb = b;

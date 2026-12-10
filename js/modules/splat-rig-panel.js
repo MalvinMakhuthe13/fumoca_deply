@@ -4,8 +4,9 @@
  * are saved with the NIF and play back in the public viewer.
  */
 import * as THREE from 'three';
-import { TEMPLATES, PRESETS_FOR, presetClip, normalizeClip, sampleClip, sampleRoot, solvePose, posedJoints, qFromEulerDeg, qIdentity } from './splat-rig.js';
+import { TEMPLATES, PRESETS_FOR, presetClip, normalizeClip, sampleClip, sampleRoot, solvePose, posedJoints, qFromEulerDeg, qIdentity, quatToEulerDeg } from './splat-rig.js';
 import { SplatRigDriver, fitTemplate, uprightFrame, poseToLocal, normalizeRigState, readRest } from './splat-rig-driver.js';
+import { MotionRecorder, toRigClip } from './motion-recorder.js';
 
 const EPS = 1e-6;
 const conj = (q) => [-q[0], -q[1], -q[2], q[3]];
@@ -51,6 +52,20 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn lime" id="rigPlay" style="flex:1">▶ Play</button>
           <button type="button" class="ac-btn" id="rigKey" style="flex:1" title="Save the current pose as a keyframe at this time">◆ Add key</button>
           <button type="button" class="ac-btn" id="rigClear" style="flex:1">Clear</button>
+        </div>
+        <div class="rig-act" style="margin-top:10px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <div class="ctrl-row"><span class="ctrl-label">🎬 Act it out</span><span class="ctrl-val" id="rigActTime"></span></div>
+          <div class="hint">Press Record, then drag the pad (or any pose slider) the way it should move. Your timing is kept exactly: slow starts, pushes, little bounces.</div>
+          <div style="display:flex;gap:6px;margin:6px 0">
+            <select id="rigActWhat" class="ac-select" style="flex:1"><option value="bone">Pad moves: selected bone</option><option value="root">Pad moves: whole object</option></select>
+            <label style="display:flex;gap:4px;align-items:center;font-size:11px"><input type="checkbox" id="rigActLoop" checked> Loop</label>
+          </div>
+          <div id="rigActPad" style="position:relative;height:150px;border-radius:10px;background:#11151a;border:1px dashed #3a414b;touch-action:none;cursor:grab;user-select:none">
+            <div style="position:absolute;left:50%;top:0;bottom:0;border-left:1px solid #252b33"></div><div style="position:absolute;top:50%;left:0;right:0;border-top:1px solid #252b33"></div>
+            <div id="rigActDot" style="position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;left:50%;top:50%;border-radius:50%;background:#c8ff00;box-shadow:0 0 10px #c8ff0088;pointer-events:none"></div>
+            <div id="rigActCount" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;font:800 46px/1 system-ui;color:#fff;pointer-events:none"></div>
+          </div>
+          <button type="button" class="ac-btn full" id="rigActRec" style="margin-top:6px">● Record</button>
         </div>
         <div class="hint" style="margin-top:8px">Move the whole object (key it like a bone pose):</div>
         <div id="rigRoot"></div>
@@ -283,6 +298,111 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
     renderAll(); apply(); changed();
     status(`Key added at ${time.toFixed(2)} s.`);
   }
+
+  // ── Act it out: record the pose live while the user moves it ──
+  const recorder = new MotionRecorder({ rate: 30 });
+  let actRaf = 0, actCount = 0, padHome = null, takeBackup = null;
+  const sizeOf = () => bounds ? Math.max(...[0, 1, 2].map(k => (bounds.max[k] - bounds.min[k]) || 1)) : 1;
+  const actValues = () => {
+    const v = { root: manualRoot.slice() };
+    for (const [b, e] of Object.entries(manual)) v['bone:' + b] = qFromEulerDeg(...e);
+    return v;
+  };
+  function padTo(nx, ny) {                       // nx, ny in -1…1 (right, up)
+    const dot = q('#rigActDot');
+    dot.style.left = (50 + nx * 50) + '%'; dot.style.top = (50 - ny * 50) + '%';
+    if (!rig) return;
+    if (q('#rigActWhat').value === 'root') {
+      const h = padHome || manualRoot.slice(), s = sizeOf() * 0.5;
+      manualRoot = [h[0] + nx * s, h[1] + Math.max(-0.2, ny) * s, h[2]];
+      if (driver) driver.manualRoot = manualRoot;
+    } else {
+      const name = rig.bones[selected].name, h = padHome || (manual[name] || [0, 0, 0]).slice();
+      manual[name] = [h[0] - ny * 90, h[1] + nx * 120, h[2]];
+      if (driver) driver.manualPose = manualPose();
+    }
+    if (driver && !driver.playing) apply();
+    drawOverlay();
+  }
+  function padPointer(ev) {
+    const r = q('#rigActPad').getBoundingClientRect();
+    padTo(Math.max(-1, Math.min(1, ((ev.clientX - r.left) / r.width) * 2 - 1)), Math.max(-1, Math.min(1, 1 - ((ev.clientY - r.top) / r.height) * 2)));
+  }
+  const pad = q('#rigActPad');
+  pad.addEventListener('pointerdown', (ev) => {
+    if (!rig) return;
+    pad.setPointerCapture(ev.pointerId); pad.style.cursor = 'grabbing';
+    padHome = q('#rigActWhat').value === 'root' ? manualRoot.slice() : (manual[rig.bones[selected].name] || [0, 0, 0]).slice();
+    padPointer(ev);
+  });
+  pad.addEventListener('pointermove', (ev) => { if (pad.hasPointerCapture?.(ev.pointerId)) padPointer(ev); });
+  const padUp = (ev) => {
+    if (!pad.hasPointerCapture?.(ev.pointerId)) return;
+    pad.releasePointerCapture(ev.pointerId); pad.style.cursor = 'grab';
+    q('#rigActDot').style.left = '50%'; q('#rigActDot').style.top = '50%';
+    padHome = null; renderBoneControls();
+  };
+  pad.addEventListener('pointerup', padUp); pad.addEventListener('pointercancel', padUp);
+
+  function actLoop() {
+    if (!recorder.recording) return;
+    recorder.sample(actValues());
+    q('#rigActTime').textContent = '● ' + recorder.elapsed.toFixed(1) + ' s';
+    actRaf = requestAnimationFrame(actLoop);
+  }
+  function startRecording() {
+    if (!rig || recorder.recording || actCount) return;
+    ensureDriver();
+    if (driver?.playing) { driver.stop(); q('#rigPlay').textContent = '▶ Play'; }
+    // a take starts from the pose you see now; the old motion is replaced when you stop
+    const posed = currentPose();
+    takeBackup = { clip, time, manual: JSON.parse(JSON.stringify(manual)), root: manualRoot.slice() };
+    if (clip) {
+      for (const b of rig.bones) if (posed[b.name] && !manual[b.name]) {
+        const qq = posed[b.name]; if (Math.abs(qq[3]) < 0.99995) manual[b.name] = quatToEulerDeg(qq);
+      }
+      manualRoot = currentRoot(); clip = null; time = 0;
+      if (driver) { driver.manualPose = manualPose(); driver.manualRoot = manualRoot; driver.setClip(null, speed); }
+    }
+    let n = 3; actCount = 1;
+    const c = q('#rigActCount'); c.style.display = 'flex'; c.textContent = n;
+    const tick = () => {
+      n--;
+      if (n > 0) { c.textContent = n; actCount = setTimeout(tick, 650); return; }
+      c.style.display = 'none'; actCount = 0;
+      recorder.start(); recorder.sample(actValues(), { force: true });
+      q('#rigActRec').textContent = '■ Stop'; q('#rigActRec').classList.add('lime');
+      status('Recording… move it now. Press Stop when done.');
+      actLoop();
+    };
+    actCount = setTimeout(tick, 650);
+  }
+  function restoreBackup() {
+    if (!takeBackup) return;
+    clip = takeBackup.clip; time = takeBackup.time; manualRoot = takeBackup.root;
+    for (const k of Object.keys(manual)) delete manual[k];
+    Object.assign(manual, takeBackup.manual); takeBackup = null;
+    if (driver) { driver.manualPose = manualPose(); driver.manualRoot = manualRoot; driver.setClip(clip, speed); }
+    renderAll(); apply();
+  }
+  function stopRecording() {
+    if (actCount) { clearTimeout(actCount); actCount = 0; q('#rigActCount').style.display = 'none'; restoreBackup(); return; }
+    if (!recorder.recording) return;
+    cancelAnimationFrame(actRaf);
+    const take = recorder.stop(actValues());
+    q('#rigActRec').textContent = '● Record'; q('#rigActRec').classList.remove('lime'); q('#rigActTime').textContent = '';
+    const made = toRigClip(take, { name: 'Acted', loop: q('#rigActLoop').checked, size: sizeOf() });
+    if (!made) { restoreBackup(); status('Nothing moved during the take, so your motion is unchanged. Press Record, then drag the pad or a pose slider.'); return; }
+    takeBackup = null;
+    clip = normalizeClip(made, rig);
+    for (const k of Object.keys(manual)) delete manual[k];
+    manualRoot = [0, 0, 0]; time = 0;
+    if (driver) { driver.manualPose = {}; driver.manualRoot = manualRoot; driver.setClip(clip, speed); }
+    renderAll(); apply(); changed();
+    const keys = Object.values(clip.tracks).reduce((a, t) => a + t.length, 0) + (clip.root?.length || 0);
+    status(`Recorded ${clip.duration.toFixed(1)} s → ${keys} keys. Press ▶ Play to watch it.`);
+  }
+  q('#rigActRec').addEventListener('click', () => (recorder.recording || actCount ? stopRecording() : startRecording()));
 
   q('#rigFit').addEventListener('click', fit);
   q('#rigGround').addEventListener('change', (e) => { ground = e.target.checked; if (driver) { driver.groundCollision = ground; if (!driver.playing) apply(); } changed(); });

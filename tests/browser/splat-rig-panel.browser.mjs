@@ -159,6 +159,27 @@ try {
   assert.equal(await page.evaluate(() => window.panel.setState({ rig: { bones: [{ name: '<img src=x onerror=alert(1)>', head: [0, 0, 0], tail: [0, 1, 0], parent: 'nope' }] } })), false);
   assert.equal(await page.evaluate(() => document.querySelector('#tab-rig img')), null, 'no injected markup');
 
+  // Act it out: record a take by dragging the pad, get a clip with the hand's timing
+  await page.selectOption('#rigBone', { label: 'head' });
+  await page.click('#rigActRec');                        // 3-2-1 countdown, then recording
+  await page.waitForFunction(() => document.getElementById('rigActRec').textContent.includes('Stop') && document.getElementById('rigActCount').style.display === 'none', null, { timeout: 5000 });
+  const pad = await page.locator('#rigActPad').boundingBox();
+  await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 2);
+  await page.mouse.down();
+  for (let i = 0; i <= 30; i++) { await page.mouse.move(pad.x + pad.width / 2 + (pad.width * 0.45) * Math.sin(i / 30 * Math.PI), pad.y + pad.height / 2); await page.waitForTimeout(25); }
+  await page.mouse.up();
+  await page.click('#rigActRec');
+  const acted = await page.evaluate(() => window.panel.getState());
+  assert.equal(acted.clip.name, 'Acted', 'acted clip made');
+  assert.ok(acted.clip.tracks.head?.length >= 3, 'head turn recorded as keys: ' + acted.clip.tracks.head?.length);
+  assert.ok(acted.clip.duration > 0.5 && acted.clip.duration < 4, 'take length kept: ' + acted.clip.duration);
+  assert.ok(/Recorded/.test(await page.textContent('#rigStatus')), 'status says recorded');
+  // a take where nothing moved keeps the previous motion
+  await page.click('#rigActRec');
+  await page.waitForFunction(() => document.getElementById('rigActRec').textContent.includes('Stop') && document.getElementById('rigActCount').style.display === 'none', null, { timeout: 5000 });
+  await page.waitForTimeout(200); await page.click('#rigActRec');
+  assert.equal((await page.evaluate(() => window.panel.getState())).clip.name, 'Acted', 'empty take changes nothing');
+
   assert.deepEqual(errors, [], 'no page errors');
   console.log('splat-rig-panel browser: all checks passed');
 } finally {
