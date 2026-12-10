@@ -1,3 +1,4 @@
+import { qrDataUrl, qrMatrix } from './qr-code.js';
 /**
  * FUMOCA Social Hub v80
  * ════════════════════════════════════════════════════════════════════════════
@@ -54,8 +55,10 @@ function _embedUrl(token) {
 
 // ── QR code ───────────────────────────────────────────────────────────────────
 
+// made here (Google's chart QR service is switched off, and the link stays private)
 function qrUrl(targetUrl, size = 280) {
-  return `https://chart.googleapis.com/chart?cht=qr&chs=${size}x${size}&chl=${encodeURIComponent(targetUrl)}&choe=UTF-8`;
+  try { const n = qrMatrix(targetUrl).size + 8; return qrDataUrl(targetUrl, { px: Math.max(2, Math.round(size / n)) }); }
+  catch (_) { return ''; }
 }
 
 // ── Open Graph / meta tags ────────────────────────────────────────────────────

@@ -336,6 +336,10 @@ jobs:
         run: node tests/browser/spark-inplace-edit.browser.mjs
       - name: Test lighting, shadows and viewer settings
         run: node --experimental-default-type=module tests/splat-lighting.test.mjs && node --experimental-default-type=module tests/view-settings.test.mjs
+      - name: Test embeds that sell (button rules, local QR codes)
+        run: node --experimental-default-type=module tests/embed-cta.test.mjs
+      - name: Test the embed player and Studio's embed panel in Chromium (database faked)
+        run: node tests/browser/embed-player.browser.mjs && node tests/browser/embed-manager.browser.mjs
       - name: Test moving parts (doors, lids, caps)
         run: node --experimental-default-type=module tests/part-animator.test.mjs
       - name: Test Studio Parts tab + interactive hotspot actions in Chromium
