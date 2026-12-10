@@ -344,6 +344,8 @@ jobs:
         run: node --experimental-default-type=module tests/video-motion.test.mjs
       - name: Test learning from a real video file in Chromium
         run: node tests/browser/video-motion.browser.mjs
+      - name: Test product kits (steps in order, hotspots on each piece)
+        run: node --experimental-default-type=module tests/product-kits.test.mjs && node tests/browser/product-kits.browser.mjs
       - name: Test Studio Parts tab + interactive hotspot actions in Chromium
         run: node tests/browser/parts-panel.browser.mjs
       - name: Product guide (tutorial) unit tests

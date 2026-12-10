@@ -9,6 +9,7 @@ import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
 import { toPartCurve } from './motion-recorder.js';
 import { framesFromVideo, learnOpening, loadFeels, saveFeel } from './video-motion.js';
+import { KITS, kitHotspot } from './product-kits.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -35,6 +36,16 @@ const KINDS = {
   // perfume & aerosols: the cap comes off, then a press sprays mist
   perfumeCap: { label: '🧴 Perfume cap (lifts off)', name: 'Perfume cap', type: 'lift', side: 'center', axisKey: 'y', angle: 6, liftSpanFrac: 0.9, ease: 'ease-out', duration: 0.9, group: 'Perfume', order: 1, sound: 'click' },
   perfumeNozzle: { label: '🧴 Perfume nozzle (press → mist)', name: 'Spray nozzle', type: 'slide', axisKey: 'y', distanceFrac: -0.25, ease: 'ease-out', duration: 0.18, group: 'Perfume', order: 2, sound: 'spray', springBack: true, mist: true },
+  // snacks & drinks: tear it open and take one; crack the can (fizz); twist the soda cap (fizz)
+  snackTear: { label: '🥨 Snack bag top (tears open)', name: 'Bag top', type: 'hinge', side: 'left', axisKey: 'z', angle: -150, ease: 'ease-out', duration: 0.9, sound: 'zip' },
+  snackPiece: { label: '🥨 Chip / sweet (taken out)', name: 'Chip', type: 'pick', food: { utensil: 'none', hold: 'top', lift: 1.5, dist: 0.25, angle: 18, droop: 0.02, stretch: 0, zone: 0 }, ease: 'ease-in-out', duration: 1.6 },
+  canRing:  { label: '🥤 Can ring pull (crack + fizz)', name: 'Ring pull', type: 'hinge', side: 'back', axisKey: 'x', angle: -75, ease: 'spring', duration: 0.6, sound: 'click', mist: { dir: 'up', color: '#ffffff', amount: 0.45, spread: 12 } },
+  bottleCap: { label: '🍾 Fizzy bottle cap (twist + fizz)', name: 'Bottle cap', type: 'twist', side: 'center', axisKey: 'y', angle: -720, liftFrac: 1.3, ease: 'ease-in-out', duration: 1.4, sound: 'whoosh', mist: { dir: 'up', color: '#ffffff', amount: 0.4, spread: 14 } },
+  // beauty: lipstick cap off, bullet twists up; compact flips open; pump squirts
+  lipstickCap: { label: '💄 Lipstick cap (pulls off)', name: 'Lipstick cap', type: 'lift', side: 'center', axisKey: 'y', angle: 0, liftSpanFrac: 1.1, ease: 'ease-out', duration: 0.8, sound: 'click' },
+  lipstickBullet: { label: '💄 Lipstick (twists up)', name: 'Lipstick', type: 'twist', side: 'center', axisKey: 'y', angle: -270, liftFrac: 0.45, ease: 'ease-in-out', duration: 1.5 },
+  compactLid: { label: '🪞 Compact / case lid', name: 'Compact lid', type: 'hinge', side: 'back', axisKey: 'x', angle: -110, ease: 'spring', duration: 1.0, sound: 'click' },
+  pumpHead: { label: '🧴 Pump head (press → squirt)', name: 'Pump', type: 'slide', axisKey: 'y', distanceFrac: -0.3, ease: 'ease-out', duration: 0.25, sound: 'click', springBack: true, mist: { dir: 'view', color: '#fff6e8', amount: 0.3, spread: 7 } },
   button:   { label: 'Button / switch (press)', name: 'Button', type: 'slide', axisKey: 'y', distanceFrac: -0.2, ease: 'ease-out', duration: 0.15, sound: 'click', springBack: true },
   // suitcase: zip pull runs round the seam, clasps click, then the lid swings up
   zipPull:  { label: '🧳 Suitcase zip pull (runs round the seam)', name: 'Zip pull', type: 'path', ease: 'ease-in-out', duration: 1.8, group: 'Suitcase', order: 1, sound: 'zip', autoPath: true },
@@ -52,6 +63,23 @@ const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 export function mountPartsPanel(container, { onStatus } = {}) {
   if (!container) return null;
   container.innerHTML = `
+    <div class="section" id="ptKitSec">
+      <div class="sec-head"><span class="sec-label">🛍️ Product kit</span><span class="sec-badge">hotspots</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint">Make a product do what it really does. Pick it, then select each piece when asked: every step gets its motion, sound and effect, and a tap-able hotspot on it. Steps play in order (tap Spray and the cap comes off first).</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><select id="ptKit" class="ac-select" style="flex:1">${Object.entries(KITS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select><button type="button" class="ac-btn lime" id="ptKitStart">Start</button></div>
+        <div id="ptKitRun" style="display:none;margin-top:8px">
+          <div id="ptKitSteps" style="font-size:12px;line-height:1.7"></div>
+          <div class="hint" id="ptKitAsk" style="margin-top:4px;font-weight:600"></div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button type="button" class="ac-btn lime" id="ptKitMake" style="flex:2">Make this step</button>
+            <button type="button" class="ac-btn" id="ptKitSkip" style="flex:1">Skip</button>
+            <button type="button" class="ac-btn" id="ptKitStop" style="flex:1">Done</button>
+          </div>
+        </div>
+        <button type="button" class="ac-btn full" id="ptKitDemo" style="margin-top:6px;display:none">▶ Play the product demo</button>
+      </div>
+    </div>
     <div class="section">
       <div class="sec-head"><span class="sec-label">Moving parts</span><span class="sec-badge">CPU</span></div>
       <div class="sec-body" style="padding:10px">
@@ -257,6 +285,15 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     let d = 0; for (let k = 0; k < 3; k++) { xs[k].sort((a, b) => a - b); const e = xs[k][Math.floor(xs[k].length * 0.98)] - xs[k][Math.floor(xs[k].length * 0.02)]; d = Math.max(d, e || 0); }
     return d;
   }
+  // A new part's mist (perfume spray, can fizz, lotion squirt): leaves the side it goes out of.
+  function mistFrom(b, { dir: dirKey = 'view', color = '#e8f1ff', amount = 0.6, spread = 16 } = {}) {
+    const c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4);
+    let dir = { front: [0, 0, 1], back: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0], up: [0, 1, 0] }[dirKey] || [0, 0, 1];
+    if (dirKey === 'view' && window.camera) { dir = [window.camera.position.x - c[0], 0, window.camera.position.z - c[2]]; const l = Math.hypot(dir[0], dir[2]) || 1; dir = [dir[0] / l, 0, dir[2] / l]; }
+    const half = b.max.map((v, i) => (v - b.min[i]) / 2);
+    const reach = dirKey === 'up' ? Math.max(span * 3, objectSize() * 0.8) : Math.max(span * 4, objectSize() * 2);
+    return { type: 'mist', origin: c.map((v, i) => v + dir[i] * half[i]), dir, color, amount, spread, reach, _dirKey: dirKey };
+  }
   // Mist leaves the nozzle on the side it sprays from; perfume carries ~2× the bottle.
   function mistFor(part, dirKey) {
     const b = part.box, c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4);
@@ -435,27 +472,34 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     }
     const sel = selectionBox();
     if (!sel) { status('Select the part first (at least a few splats), e.g. with the lasso on the door.'); return; }
-    const kind = q('#ptKind').value;
+    makeFrom(sel, q('#ptKind').value);
+  });
+
+  /** A part of a kind from the selection (also used by product kits). Returns the part. */
+  function makeFrom(sel, kind, { name: wanted = null, group = null, order = null, quiet = false } = {}) {
     const base = KINDS[kind];
-    let name = base.name, k = 2;
-    while (parts.some(p => p.name === name)) name = `${base.name} ${k++}`;
+    const baseName = wanted || base.name;
+    let name = baseName, k = 2;
+    while (parts.some(p => p.name === name)) name = `${baseName} ${k++}`;
     // Exact area (cells hugging the selected splats), so only what you picked moves.
     const cells = base.type === 'pick' ? null : cellsFromIndices(window.S.positions, sel.indices);
     const part = { id: 'part_' + Date.now().toString(36), name, box: sel.box, ...(cells ? { cells } : {}), motion: motionFromKind(kind, sel.box) };
     if (base.type === 'pick') Object.assign(part, foodFromSelection(base.food, sel.box));
     // the experience that comes with this kind: sequence, sound, press, mist, zip path
     if (base.group) { part.group = base.group; part.order = base.order ?? 0; }
+    if (group !== null) { part.group = group; part.order = order ?? 0; }
     if (base.sound) part.sound = base.sound;
     if (base.springBack) part.springBack = true;
-    if (base.mist) { part.effect = { type: 'mist' }; part.effect = (() => { const b = sel.box, c = b.min.map((v, i) => (v + b.max[i]) / 2), span = Math.max(...b.max.map((v, i) => v - b.min[i]), 1e-4); let dir = [0, 0, 1]; if (window.camera) { dir = [window.camera.position.x - c[0], 0, window.camera.position.z - c[2]]; const l = Math.hypot(dir[0], dir[2]) || 1; dir = [dir[0] / l, 0, dir[2] / l]; } const half = b.max.map((v, i) => (v - b.min[i]) / 2); return { type: 'mist', origin: c.map((v, i) => v + dir[i] * half[i]), dir, color: '#e8f1ff', amount: 0.6, spread: 16, reach: Math.max(span * 4, objectSize() * 2), _dirKey: 'view' }; })(); }
+    if (base.mist) part.effect = mistFrom(sel.box, base.mist === true ? {} : base.mist);
     if (base.autoPath) part.motion.points = seamPath(part);
     parts = normalizeParts([...parts, part]).map(p => (p.id === part.id ? { ...p, motion: { ...p.motion, side: part.motion.side, axisKey: part.motion.axisKey } } : p));
     changed();
     edit(part.id);
     // Clear the selection so its dots don't sit on top of the part and hide it moving.
     try { const S = window.S; if (S?.selected) { S.selected.fill(0); window.rebuildGeometry?.(); } } catch (_) {}
-    status(`${name} made from ${sel.n.toLocaleString()} selected splats. Press ▶ to try it; adjust the hinge side if it swings the wrong way.`);
-  });
+    if (!quiet) status(`${name} made from ${sel.n.toLocaleString()} selected splats. Press ▶ to try it; adjust the hinge side if it swings the wrong way.`);
+    return parts.find(p => p.id === part.id);
+  }
   const EDIT_IDS = ['ptName', 'ptType', 'ptSide', 'ptAxis', 'ptAngle', 'ptDist', 'ptLift', 'ptDur', 'ptEase', 'ptAuto', 'ptHold', 'ptUtensil', 'ptReach', 'ptStretch', 'ptDroop',
     'ptSound', 'ptSoundOn', 'ptSoundVol', 'ptSpring', 'ptEffect', 'ptMistDir', 'ptMistColor', 'ptMistAmt', 'ptMistSpread', 'ptGroup', 'ptOrder'];
   // zip path
@@ -658,6 +702,59 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
   renderFeels();
 
+  // ── Product kits ──
+  let kit = null;   // { id, step, made: [partIds], skipped: Set }
+  function renderKit() {
+    q('#ptKitRun').style.display = kit ? '' : 'none';
+    q('#ptKitStart').textContent = kit ? 'Restart' : 'Start';
+    if (!kit) return;
+    const K = KITS[kit.id];
+    q('#ptKitSteps').innerHTML = K.steps.map((st, i) => {
+      const mark = kit.made[i] ? '✅' : kit.skipped.has(i) ? '⏭️' : i === kit.step ? '👉' : '▫️';
+      return `<div>${mark} ${i + 1}. ${esc(st.hotspot)}</div>`;
+    }).join('');
+    const st = K.steps[kit.step];
+    q('#ptKitAsk').textContent = st ? `Step ${kit.step + 1} of ${K.steps.length}: ${st.ask} Then press “Make this step”.` : 'All done. Tap the hotspots to try it, or play the demo.';
+    q('#ptKitMake').disabled = !st; q('#ptKitSkip').disabled = !st || !st.optional;
+    q('#ptKitDemo').style.display = kit.made.some(Boolean) && K.group ? '' : 'none';
+  }
+  q('#ptKitStart').addEventListener('click', () => {
+    kit = { id: q('#ptKit').value, step: 0, made: [], skipped: new Set() };
+    renderKit();
+    status(`${KITS[kit.id].label}: ${KITS[kit.id].steps[0].ask}`);
+  });
+  q('#ptKitMake').addEventListener('click', async () => {
+    if (!kit) return;
+    const K = KITS[kit.id], st = K.steps[kit.step];
+    if (!st) return;
+    if (!sparkMesh()) {
+      status('Turning Photoreal (Spark) on — parts move the photoreal splats…');
+      if (!(await window.FumocaStudioHooks?.ensureSpark?.())) { status('Photoreal (Spark) could not start on this device — parts need it.'); return; }
+      await new Promise(r => setTimeout(r, 600));
+    }
+    const sel = selectionBox();
+    if (!sel) { status(st.ask + ' (Nothing is selected yet: use the lasso, box or brush.)'); return; }
+    const group = K.group ? K.group : '';
+    const part = makeFrom(sel, st.kind, { name: st.name || null, group, order: kit.step + 1, quiet: true });
+    if (!part) { status('That piece could not be made into a part. Try selecting it again.'); return; }
+    kit.made[kit.step] = part.id;
+    window.FumocaHotspotPro?.addHotspots?.([kitHotspot(part, st, K)]);
+    do kit.step++; while (kit.step < K.steps.length && kit.made[kit.step]);
+    renderKit();
+    const next = K.steps[kit.step];
+    status(`✅ ${part.name}: “${st.hotspot}” hotspot added.${next ? ' Next: ' + next.ask : ' Kit finished: tap the hotspots to try it.'}`);
+  });
+  q('#ptKitSkip').addEventListener('click', () => { if (!kit) return; kit.skipped.add(kit.step); kit.step++; renderKit(); const n = KITS[kit.id].steps[kit.step]; status(n ? n.ask : 'Kit finished.'); });
+  q('#ptKitStop').addEventListener('click', () => { if (!kit) return; kit.step = KITS[kit.id].steps.length; renderKit(); status('Kit finished. Tap the hotspots to try it.'); });
+  q('#ptKitDemo').addEventListener('click', async () => {
+    if (!kit) return;
+    const a = ensureAnimator(); if (!a) return;
+    const ids = kit.made.filter(Boolean);
+    // reset, then play each step in order like a visitor tapping through
+    await a.closeAll?.();
+    for (const id of ids) { await a.runStep(id, { by: 'studio' }); await new Promise(r => setTimeout(r, 350)); }
+  });
+
   q('#ptActClear').addEventListener('click', () => {
     if (!editing?.motion?.curve) return;
     const { curve, ...rest } = editing.motion; editing.motion = rest;
@@ -690,6 +787,9 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     if (!editing) return;
     ensureAnimator()?.set(editing.id, 0);
     parts = parts.filter(p => p.id !== editing.id);
+    // its product-kit hotspot goes with it
+    window.FumocaHotspotPro?.removeHotspots?.(['hs_kit_' + editing.id]);
+    if (kit) { const i = kit.made.indexOf(editing.id); if (i >= 0) { kit.made[i] = undefined; kit.step = Math.min(kit.step, i); renderKit(); } }
     edit(null); changed(); status('Part deleted.');
   });
 
@@ -713,6 +813,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     // free moves and laces show up next to parts (hotspots can play them too)
     list: () => [...parts.map(p => ({ id: p.id, name: p.name })), ...(window.FumocaMotionExtrasStudio?.list?.() || [])],
     run: (id, to) => (window.FumocaMotionExtrasStudio?.has?.(id) ? window.FumocaMotionExtrasStudio.run(id, to) : ensureAnimator()?.run(id, to)),
+    runStep: (id) => ensureAnimator()?.runStep?.(id, { by: 'studio' }),
     get animator() { return ensureAnimator(); },
     /** Change a part (used when a second scan's door panel is attached). */
     updatePart(id, patch) {

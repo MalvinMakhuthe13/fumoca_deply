@@ -2123,6 +2123,24 @@ window.FumocaHotspotPro = {
   openPanel,
   openNestedSplat,
   getHotspots:() => state.hotspots.slice(),
+  /** Add or replace hotspots made by Studio tools (product kits), then save. */
+  addHotspots(list) {
+    for (const h of Array.isArray(list) ? list : []) {
+      const n = normalizeHotspot(h, state.hotspots.length);
+      const i = state.hotspots.findIndex((x) => x.id === n.id);
+      if (i >= 0) state.hotspots[i] = n; else state.hotspots.push(n);
+    }
+    window._fumocaHotspots = state.hotspots.slice();
+    renderHotspots(); renderPanel(); saveRemote();
+    return state.hotspots.length;
+  },
+  removeHotspots(ids) {
+    const drop = new Set(ids || []);
+    const before = state.hotspots.length;
+    state.hotspots = state.hotspots.filter((h) => !drop.has(h.id));
+    if (state.hotspots.length !== before) { window._fumocaHotspots = state.hotspots.slice(); renderHotspots(); renderPanel(); saveRemote(); }
+    return before - state.hotspots.length;
+  },
   areMarkersVisible:() => state.markersVisible,
   setMarkersVisible(value) {
     state.markersVisible = !!value;

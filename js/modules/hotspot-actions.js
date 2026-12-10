@@ -386,6 +386,8 @@ export async function runAction(action, context = {}) {
       // Smoothly open / close a moving part (car door, bonnet, cap, recliner…)
       const parts = window.FumocaParts;
       if (!parts?.run || !action.partId) { console.warn('[FumocaHotspotActions] part action: no moving parts loaded'); return; }
+      // a product step (perfume: cap off → spray): earlier steps run first when needed
+      if (action.step && parts.runStep) return parts.runStep(String(action.partId));
       return parts.run(String(action.partId), ['open', 'close', 'toggle'].includes(action.to) ? action.to : 'toggle');
     }
 
