@@ -705,7 +705,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       learned = res.curve;
       q('#ptVidResult').style.display = ''; drawGraph(learned);
       const qa = res.quality;
-      q('#ptVidInfo').textContent = `${learned.duration.toFixed(1)} s · ${qa.measure === 'turn' ? `turns ${Math.round(qa.turnedDeg)}°` : `moves ${Math.round(qa.travel)} px`} in the video · ${qa.points} points followed${qa.ok ? '' : ' · the part was hard to follow for a while: check the curve looks right'}`;
+      q('#ptVidInfo').textContent = `${learned.duration.toFixed(1)} s · ${qa.measure === 'turn' ? `turns ${Math.round(qa.turnedDeg)}°` : `moves ${Math.round(qa.travel)} px`} in the video · ${qa.points} points followed${qa.cutAt != null ? ` · the video cuts to another shot at ${qa.cutAt.toFixed(1)} s, so it used up to there` : ''}${qa.ok ? '' : ' · the part was hard to follow for a while: check the curve looks right'}`;
       status('Learned. Use it on this part, or save it as a feel for other parts.');
     } catch (err) { status(err.message || String(err)); }
     finally { q('#ptVidLearn').disabled = false; }

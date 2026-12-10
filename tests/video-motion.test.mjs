@@ -86,7 +86,23 @@ const times = Array.from({ length: Math.round(2.1 * fps) }, (_, i) => i / fps);
   assert.throws(() => V.learnOpening(flat, [10, 10, 40, 30]), /Not enough detail/);
 }
 
-// 5. feels library is safe without storage
+// 5. edits: a cut to another shot ends the analysis; a pan or a light change doesn't count as one
+{
+  const a = render(W, H, { rect: [40, 45, 90, 75], pivot: [0, 0] });
+  const other = V.makeFrame(W, H, Float32Array.from({ length: W * H }, (_, i) => texture(77)((i % W) * 1.3, Math.floor(i / W) * 1.3)));
+  assert.equal(V.isCut(a, other), true, 'different shot');
+  assert.equal(V.isCut(a, render(W, H, { rect: [40, 45, 90, 75], pivot: [0, 0], shake: [2, 1] })), false, 'small pan');
+  assert.equal(V.isCut(a, V.makeFrame(W, H, a.data.map(v => Math.min(1, v + 0.2)))), false, 'brighter');
+  // a drawer opening, then the video cuts away: the opening is kept, the cut isn't
+  const rect = [40, 45, 90, 75];
+  const frames = times.map((t, i) => render(W, H, { off: [truth(t) * 45, 0], shake: shakeAt(i), rect, pivot: [0, 0] }));
+  for (let k = 0; k < 15; k++) frames.push(other);
+  const res = V.learnOpening(frames, [38, 43, 92, 77], { fps });
+  assert.ok(Math.abs(res.quality.cutAt - times.length / fps) < 0.05, 'cut found at ' + res.quality.cutAt);
+  check(res, 'drawer before a cut');
+}
+
+// 6. feels library is safe without storage
 {
   assert.deepEqual(V.loadFeels(), []);
 }

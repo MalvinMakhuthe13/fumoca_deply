@@ -162,6 +162,26 @@ function ransacRigid(P, tol, rand, iters = 80) {
   if (!best || bestN < 3) return null;
   return rigidFrom(P.filter(l => rigidErr(best, l) < tol));
 }
+/** Small thumbnail (average pooling), for comparing whole pictures. */
+function thumb(F, tw = 24, th = 16) {
+  const out = new Float32Array(tw * th), cnt = new Float32Array(tw * th);
+  for (let y = 0; y < F.h; y++) { const ty = Math.min(th - 1, (y * th / F.h) | 0); for (let x = 0; x < F.w; x++) { const k = ty * tw + Math.min(tw - 1, (x * tw / F.w) | 0); out[k] += F.data[y * F.w + x]; cnt[k]++; } }
+  for (let k = 0; k < out.length; k++) out[k] /= cnt[k] || 1;
+  return out;
+}
+/**
+ * A cut between two frames: the two pictures are unrelated (their thumbnails
+ * hardly correlate). A pan, a moving part or a change of light keeps them related.
+ */
+export function isCut(A, B) {
+  if (A.w !== B.w || A.h !== B.h) return true;
+  const a = thumb(A), b = thumb(B), n = a.length;
+  let ma = 0, mb = 0; for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  if (saa < 1e-8 || sbb < 1e-8) return Math.abs(ma - mb) > 0.3;   // flat frames: only a big change counts
+  return sab / Math.sqrt(saa * sbb) < 0.35;
+}
 const median = (a) => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 /**
@@ -183,9 +203,15 @@ export function learnOpening(frames, box, { fps = 30, minPoints = 8, moveEps = 0
   const path = [[0, 0]], angles = [0];
   // the box rides along with the part, so new points can be found when old ones are lost
   let cur = box.slice();
+  let cutAt = null;
   for (let f = 1; f < frames.length; f++) {
+    // an edit (a car review cuts to another shot): the picture changes all at once.
+    // Stop there: what comes after isn't this opening.
+    if (isCut(frames[f - 1], frames[f])) { cutAt = f; break; }
     const pyr = pyramid(frames[f]);
     const pn = trackPoints(pyrPrev, pyr, part), bn = trackPoints(pyrPrev, pyr, bg);
+    const lostAll = (pn.filter(x => !x).length + bn.filter(x => !x).length) / Math.max(1, pn.length + bn.length);
+    if (lostAll > 0.85 && f > 2) { cutAt = f; break; }
     const bdx = [], bdy = [];
     bn.forEach((p, i) => { if (p) { bdx.push(p[0] - bg[i][0]); bdy.push(p[1] - bg[i][1]); } });
     const sx = bdx.length >= 4 ? median(bdx) : 0, sy = bdy.length >= 4 ? median(bdy) : 0;   // camera shake
@@ -277,7 +303,7 @@ export function learnOpening(frames, box, { fps = 30, minPoints = 8, moveEps = 0
   const curve = toPartCurve(samples, { tol: 0.012 });
   return {
     samples, curve, path,
-    quality: { measure, turnedDeg: +turned.toFixed(1), points: firstPart, lostFrames: lost, frames: frames.length, shake: +(shakeSum / frames.length).toFixed(2), travel: +travel.toFixed(1),
+    quality: { cutAt: cutAt != null ? +(cutAt / fps).toFixed(2) : null, measure, turnedDeg: +turned.toFixed(1), points: firstPart, lostFrames: lost, frames: frames.length, shake: +(shakeSum / frames.length).toFixed(2), travel: +travel.toFixed(1),
       ok: lost < frames.length * 0.2 },
   };
 }
