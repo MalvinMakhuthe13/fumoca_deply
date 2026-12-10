@@ -8577,7 +8577,6 @@ if (!window._fumocaBooted) {
   import { mountLidarImport } from './js/modules/lidar-import.js';
   import { buildLidarQualityReport, formatLidarQualitySummary } from './js/modules/lidar-quality-report.mjs';
   import { mountCameraPathUI } from './js/modules/camera-paths.js';
-  import { mountMeshPrintPanel } from './js/modules/studio-mesh-print.js?v=20261203-even01';
   import { boostSparseCapture } from './js/modules/sparse-quality.js';
   import { mountBreakFrameUI } from './js/modules/break-frame.js';
 
@@ -8603,7 +8602,13 @@ if (!window._fumocaBooted) {
 
   // Mesh / print
   const meshRoot = document.getElementById('studioMeshPrintRoot');
-  if (meshRoot) mountMeshPrintPanel(meshRoot, { onStatus: status });
+  // loaded on its own: it pulls the Supabase library from a CDN, and if that is slow or
+  // blocked it must not stop Rig, Parts, Look and the other panels below from starting
+  if (meshRoot) {
+    import('./js/modules/studio-mesh-print.js?v=20261203-even01')
+      .then((m) => m.mountMeshPrintPanel(meshRoot, { onStatus: status }))
+      .catch((e) => console.warn('[Studio] mesh & print panel', e));
+  }
   if (meshRoot) {
     const solidRoot = document.createElement('div');
     meshRoot.insertAdjacentElement('beforebegin', solidRoot);

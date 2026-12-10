@@ -246,8 +246,26 @@ export function fastFill(S, { ring = 0.6, density = 1, maxAdd = 300000, seed = 1
   const onSurf = (p) => { const [u, v, w] = surf.uv(p); return Math.abs(w - surf.h(u, v)) < Math.max(sp * 3, surf.residual * 3); };
   const ringIdx = around.filter(i => onSurf(P(S, i)));
   if (ringIdx.length < 8) throw new Error('The area around the selection is not one surface: select a smaller patch.');
+  // How densely the surface around is covered (splats per unit area), so the
+  // rebuilt patch matches it: scans with fewer, bigger splats (Brush) get fewer,
+  // scans with many small ones get many. Nearest-neighbour gaps alone overcount
+  // where splats cluster.
+  // density on the surface from the 8th-nearest neighbour (k-NN estimate: k / πr²)
+  const K = 8, rr = rng(seed + 5);
+  // brute force over (a sample of) the ring: sparse scans have big gaps, so no local window
+  const ringS = ringIdx.length > 3000 ? Array.from({ length: 3000 }, () => ringIdx[(rr() * ringIdx.length) | 0]) : ringIdx;
+  const ruv = ringS.map(i => surf.uv(P(S, i))), dens = [];
+  const scale = ringIdx.length / ringS.length;   // sampled ring: distances are to a thinned set
+  for (let s2 = 0; s2 < Math.min(200, ruv.length); s2++) {
+    const j = (rr() * ruv.length) | 0, [u, v] = ruv[j], d = [];
+    for (let o = 0; o < ruv.length; o++) if (o !== j) d.push(Math.hypot(ruv[o][0] - u, ruv[o][1] - v));
+    if (d.length >= K) { d.sort((x, y) => x - y); if (d[K - 1] > 0) dens.push(scale * K / (Math.PI * d[K - 1] * d[K - 1])); }
+  }
+  dens.sort((x, y) => x - y);
+  const perArea = dens.length ? dens[dens.length >> 1] : 0;
+  const natural = perArea > 0 ? 1 / Math.sqrt(perArea) : sp;
+  const step = Math.min(sp * 6, Math.max(sp * 0.5, natural)) / Math.sqrt(Math.max(0.25, density));
   // footprint of what goes, on the surface, plus any hole inside it
-  const step = sp / Math.sqrt(Math.max(0.25, density));
   const fp = new Map();
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
   const key = (a, b) => a + ',' + b;
@@ -259,23 +277,33 @@ export function fastFill(S, { ring = 0.6, density = 1, maxAdd = 300000, seed = 1
   const W = u1 - u0 + 3, H = v1 - v0 + 3, occ = new Uint8Array(W * H);
   for (const k of fp.keys()) { const [a, b] = k.split(',').map(Number); occ[(b - v0 + 1) * W + (a - u0 + 1)] = 1; }
   const grow = (o) => { const g = o.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (!o[y * W + x] && (o[y * W + x - 1] || o[y * W + x + 1] || o[(y - 1) * W + x] || o[(y + 1) * W + x])) g[y * W + x] = 1; return g; };
-  let closed = grow(grow(occ));
+  let closed = grow(occ);   // close the gaps between selected splats (one cell)
   const outside = new Uint8Array(W * H), q = [];
   for (let x = 0; x < W; x++) { q.push(x, (H - 1) * W + x); } for (let y = 0; y < H; y++) { q.push(y * W, y * W + W - 1); }
   while (q.length) { const k = q.pop(); if (outside[k] || closed[k]) continue; outside[k] = 1; const x = k % W, y = (k / W) | 0; if (x > 0) q.push(k - 1); if (x < W - 1) q.push(k + 1); if (y > 0) q.push(k - W); if (y < H - 1) q.push(k + W); }
-  const cells = [];
-  for (let k = 0; k < W * H; k++) if (!outside[k]) cells.push([(k % W) - 1 + u0, ((k / W) | 0) - 1 + v0]);
+  let cells = [], inside = 0;
+  for (let k = 0; k < W * H; k++) if (!outside[k]) { cells.push([(k % W) - 1 + u0, ((k / W) | 0) - 1 + v0]); if (!closed[k]) inside++; }
+  // Replacing something (a sticker, a scratch) rather than filling an empty hole: what was
+  // there shows how many splats this spot needs, so stay within ½–2× of it.
+  if (inside < cells.length * 0.3 && cells.length > sel.length * 2) {
+    const keep = sel.length * 2 / cells.length, rt = rng(seed + 9);
+    cells = cells.filter(() => rt() < keep);
+  }
   if (cells.length > maxAdd) throw new Error(`That would add ${cells.length.toLocaleString()} splats: select a smaller area.`);
   // where the surface already has splats (the unselected ring), don't double up
   const ringUV = ringIdx.map(i => { const [u, v] = surf.uv(P(S, i)); return [u, v, i]; });
-  const rg = new Map(); const rk = (u, v) => Math.floor(u / step) + ',' + Math.floor(v / step);
-  for (const t of ringUV) { const k = rk(t[0], t[1]); let b = rg.get(k); if (!b) rg.set(k, (b = [])); b.push(t); }
+  // nearest ring splats: numeric grid, searched shell by shell outwards (a big hole's
+  // middle is far from any real splat; rescanning ever bigger squares was very slow)
+  const gc = Math.max(step * 2, rad / 12), rg = new Map(), gkey = (a, b) => a * 1000003 + b;
+  for (const t of ringUV) { const k = gkey(Math.floor(t[0] / gc), Math.floor(t[1] / gc)); let bk = rg.get(k); if (!bk) rg.set(k, (bk = [])); bk.push(t); }
   const nearestRing = (u, v, kmax = 4) => {
-    const out = [];
-    for (let rr = 1; rr < 400 && out.length < kmax; rr *= 2) {
-      out.length = 0;
-      const a0 = Math.floor(u / step) - rr, a1 = Math.floor(u / step) + rr, b0 = Math.floor(v / step) - rr, b1 = Math.floor(v / step) + rr;
-      for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { const bucket = rg.get(a + ',' + b); if (bucket) for (const t of bucket) out.push([Math.hypot(t[0] - u, t[1] - v), t[2]]); }
+    const a0 = Math.floor(u / gc), b0 = Math.floor(v / gc), out = [];
+    const scan = (a, b) => { const bk = rg.get(gkey(a, b)); if (bk) for (const t of bk) out.push([Math.hypot(t[0] - u, t[1] - v), t[2]]); };
+    for (let rr = 0; rr < 4000; rr++) {
+      if (rr === 0) scan(a0, b0);
+      else { for (let x = a0 - rr; x <= a0 + rr; x++) { scan(x, b0 - rr); scan(x, b0 + rr); } for (let y = b0 - rr + 1; y <= b0 + rr - 1; y++) { scan(a0 - rr, y); scan(a0 + rr, y); } }
+      if (out.length >= kmax) { out.sort((x, y) => x[0] - y[0]); if (out[kmax - 1][0] <= rr * gc) break; }   // nothing closer can be further out
+      if (rr > 0 && out.length === 0 && rr * gc > rad * 20) break;
     }
     out.sort((x, y) => x[0] - y[0]);
     return out.slice(0, kmax);
@@ -329,8 +357,8 @@ function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c
   const col = (i) => [S.colors[i * 3], S.colors[i * 3 + 1], S.colors[i * 3 + 2]];
   // compare on the band right around the hole, and require the shifted hole to be all real surface
   const r0 = rng(21);
-  const band = ringUV.length > 400 ? Array.from({ length: 400 }, () => ringUV[(r0() * ringUV.length) | 0]) : ringUV;
-  const holeS = cells.length > 250 ? Array.from({ length: 250 }, () => cells[(r0() * cells.length) | 0]) : cells;
+  const band = ringUV.length > 250 ? Array.from({ length: 250 }, () => ringUV[(r0() * ringUV.length) | 0]) : ringUV;
+  const holeS = cells.length > 150 ? Array.from({ length: 150 }, () => cells[(r0() * cells.length) | 0]) : cells;
   const score = (du, dv) => {
     let miss = 0;
     for (const [a, b] of holeS) { const j = at(a * step + du, b * step + dv); if (j < 0 || isSel.has(j)) { if (++miss > holeS.length * 0.05) return Infinity; } }
@@ -339,14 +367,14 @@ function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c
     return n > band.length * 0.6 ? e / n : Infinity;
   };
   let best = null;
-  const R = rad * 4, coarse = step * 2;
+  const R = rad * 4, coarse = Math.max(step * 2, R / 20);   // at most ~41×41 tries, then refine
   for (let du = -R; du <= R; du += coarse) for (let dv = -R; dv <= R; dv += coarse) {
     if (Math.hypot(du, dv) < rad * 1.1) continue;
     const sc = score(du, dv); if (sc < (best?.score ?? Infinity)) best = { d: [du, dv], score: sc };
   }
   if (!best) return null;
-  // refine around the best
-  for (let it = 0, h = step; it < 3; it++, h /= 2) {
+  // refine around the best, down to half a splat spacing
+  for (let h = coarse / 2; h >= step / 2; h /= 2) {
     const [bu, bv] = best.d;
     for (let du = bu - 2 * h; du <= bu + 2 * h + 1e-12; du += h) for (let dv = bv - 2 * h; dv <= bv + 2 * h + 1e-12; dv += h) {
       const sc = score(du, dv); if (sc < best.score) best = { d: [du, dv], score: sc };

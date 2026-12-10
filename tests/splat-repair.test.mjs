@@ -29,7 +29,9 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   for (let i = stickerStart; i < n0; i++) S.selected[i] = 1;
   const res = R.fastFill(S);
   assert.equal(res.removed, 400);
-  assert.ok(res.added > 150 && res.added < 1500, 'added ' + res.added);
+  // rebuilt at the wall's own density (900 splats per unit² around a ~0.25-radius patch), not the sticker's
+  const expect = 900 * Math.PI * 0.25 * 0.25;
+  assert.ok(res.added > expect * 0.6 && res.added < expect * 1.6, `added ${res.added} vs ~${Math.round(expect)} for the wall's density`);
   const added = live(S).filter(i => i >= n0);
   assert.equal(added.length, res.added);
   let red = 0, offWall = 0;
