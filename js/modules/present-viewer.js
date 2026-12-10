@@ -189,6 +189,13 @@ export function initPresentViewer() {
           if (!a) return;
           window._fumocaPartAnimator = a;
           installPartsApi();
+          // games: objects visitors can pick up, carry and throw
+          if (data.parts.some(p => p?.motion?.type === 'grab')) {
+            Promise.all([import('three'), import('./grab-runtime.js')]).then(([THREE, g]) => {
+              const dom = window._fumocaViewerRenderer?.domElement || window._fumocaPublishedSpark?.renderer?.domElement || document.querySelector('canvas');
+              window._fumocaGrabPlay = g.startGrabPlay(THREE, { mesh: window._fumocaPublishedSparkMesh, animator: a, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom });
+            }).catch(error => console.warn('[present-viewer] pick-up play failed', error));
+          }
           // Linked insides (cabin, rooms, inside a fridge) fade in as their doors open.
           if (Array.isArray(data.links) && data.links.length) {
             return Promise.all([import('three'), import('./scan-link.js')]).then(([THREE, sl]) => {

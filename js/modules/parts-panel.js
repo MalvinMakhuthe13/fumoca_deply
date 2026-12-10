@@ -46,6 +46,8 @@ const KINDS = {
   lipstickBullet: { label: '💄 Lipstick (twists up)', name: 'Lipstick', type: 'twist', side: 'center', axisKey: 'y', angle: -270, liftFrac: 0.45, ease: 'ease-in-out', duration: 1.5 },
   compactLid: { label: '🪞 Compact / case lid', name: 'Compact lid', type: 'hinge', side: 'back', axisKey: 'x', angle: -110, ease: 'spring', duration: 1.0, sound: 'click' },
   pumpHead: { label: '🧴 Pump head (press → squirt)', name: 'Pump', type: 'slide', axisKey: 'y', distanceFrac: -0.3, ease: 'ease-out', duration: 0.25, sound: 'click', springBack: true, mist: { dir: 'view', color: '#fff6e8', amount: 0.3, spread: 7 } },
+  // games: visitors pick it up, carry it, throw it; it falls and lands on things
+  grabbable: { label: '🎮 Can be picked up (games)', name: 'Object', type: 'grab', ease: 'ease-out', duration: 0.6 },
   button:   { label: 'Button / switch (press)', name: 'Button', type: 'slide', axisKey: 'y', distanceFrac: -0.2, ease: 'ease-out', duration: 0.15, sound: 'click', springBack: true },
   // suitcase: zip pull runs round the seam, clasps click, then the lid swings up
   zipPull:  { label: '🧳 Suitcase zip pull (runs round the seam)', name: 'Zip pull', type: 'path', ease: 'ease-in-out', duration: 1.8, group: 'Suitcase', order: 1, sound: 'zip', autoPath: true },
@@ -94,7 +96,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       <div class="sec-body" style="padding:10px">
         <input id="ptName" class="ac-input" style="width:100%;padding:6px 8px" maxlength="60">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Motion</span></div>
-        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option></select>
+        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option></select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Hinge / pivot on</span></div>
         <select id="ptSide" class="ac-select" style="width:100%">${['left', 'right', 'front', 'back', 'top', 'bottom', 'center'].map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)} edge</option>`).join('').replace('Center edge', 'Centre')}</select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Axis</span></div>
@@ -113,6 +115,13 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <input type="range" id="ptDur" min="0.2" max="6" step="0.1" style="width:100%">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Feel</span></div>
         <select id="ptEase" class="ac-select" style="width:100%"><option value="ease-in-out">Smooth</option><option value="spring">Sprung (little bounce)</option><option value="ease-out">Quick then soft</option><option value="linear">Mechanical</option></select>
+        <div id="ptGrabRows" style="display:none;margin-top:6px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <div class="ctrl-row"><span class="ctrl-label">🎮 Game goal (optional)</span></div>
+          <div class="hint">Where should visitors put it? Select that place (the bin, the shelf, the basket), then press the button. Landing it there scores.</div>
+          <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn" id="ptGoalSet" style="flex:2">Goal = current selection</button><button type="button" class="ac-btn" id="ptGoalClear" style="flex:1">No goal</button></div>
+          <input id="ptGoalMsg" class="ac-input" placeholder="Message when it's done, e.g. In the bin!" maxlength="80" style="width:100%;padding:6px 8px;margin-top:4px">
+          <div class="hint" id="ptGoalInfo"></div>
+        </div>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Exploded view: flies out</span></div>
         <select id="ptExDir" class="ac-select" style="width:100%"><option value="auto">Away from the middle (automatic)</option><option value="up">Up</option><option value="down">Down</option><option value="left">Left</option><option value="right">Right</option><option value="front">Front</option><option value="back">Back</option></select>
         <div id="ptPathRows">
@@ -191,6 +200,10 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     <div class="section">
       <div class="sec-head"><span class="sec-label">Parts in this scan</span></div>
       <div class="sec-body" style="padding:10px" id="ptList"><div class="hint">No parts yet.</div></div>
+      <div style="padding:0 10px 10px;display:none" id="ptPlayRow">
+        <button type="button" class="ac-btn lime full" id="ptGrabPlay">🎮 Play: pick things up</button>
+        <div class="hint" style="margin-top:4px">Press an object in the viewport and drag it; let go (or flick) to drop or throw it. Published pages work like this for visitors.</div>
+      </div>
     </div>
     <div class="section" id="ptExSec">
       <div class="sec-head"><span class="sec-label">💥 Exploded view</span></div>
@@ -387,6 +400,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptMistDir').value = ef?._dirKey || 'view';
     { const d = editing.explode?.dir, names = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
       q('#ptExDir').value = d ? (Object.entries(names).find(([, v]) => v.every((x, i) => Math.abs(x - d[i]) < 1e-6))?.[0] || 'auto') : 'auto'; }
+    q('#ptGoalMsg').value = editing.goal?.message || '';
+    q('#ptGoalInfo').textContent = editing.goal ? '✓ Goal set. Try it with 🎮 Play.' : 'No goal: it can just be picked up and played with.';
     q('#ptPathInfo').textContent = m.type === 'path' ? (m.points?.length >= 2 ? `Path: ${m.points.length} points` : 'No path yet') : '';
     // remember what the hinge controls showed, so only a real change moves the hinge
     editing._shown = { side: q('#ptSide').value, axisKey: q('#ptAxis').value };
@@ -411,6 +426,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptPathRows').style.display = t === 'path' ? '' : 'none';
     if (t === 'path') { q('#ptAngleRow').style.display = 'none'; q('#ptSide').style.display = 'none'; q('#ptAxis').style.display = 'none'; }
     q('#ptMistRows').style.display = q('#ptEffect').value === 'mist' ? '' : 'none';
+    q('#ptGrabRows').style.display = t === 'grab' ? '' : 'none';
+    if (t === 'grab') { for (const id of ['#ptAngleRow', '#ptDistRow', '#ptLiftRow']) q(id).style.display = 'none'; q('#ptSide').style.display = 'none'; q('#ptAxis').style.display = 'none'; }
     q('#ptMistAmtVal').textContent = Math.round(+q('#ptMistAmt').value * 100) + '%';
     q('#ptMistSpreadVal').textContent = Math.round(+q('#ptMistSpread').value) + '°';
     q('#ptSide').closest('select') && (q('#ptSide').style.display = t === 'pick' ? 'none' : '');
@@ -470,6 +487,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   }
 
   function renderList() {
+    { const row = container.querySelector('#ptPlayRow'); if (row) row.style.display = parts.some(p => p.motion.type === 'grab') ? '' : 'none'; }
     if (!parts.length) { q('#ptList').innerHTML = '<div class="hint">No parts yet.</div>'; return; }
     const info = new Map((animator?.list() || []).map(x => [x.id, x]));
     q('#ptList').innerHTML = parts.map(p => `
@@ -719,6 +737,37 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   });
   q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
   renderFeels();
+
+  // ── Games: pick things up ──
+  let play = null;
+  function setGoal(goal) {
+    if (!editing) return;
+    editing = { ...editing, goal };
+    if (!goal) delete editing.goal;
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? editing : p)));
+    editing = parts.find(p => p.id === editing.id);
+    changed(); edit(editing.id);
+  }
+  q('#ptGoalSet').addEventListener('click', () => {
+    const sel = selectionBox();
+    if (!sel) { status('Select the goal first (the bin, the shelf…) with the lasso or box, then press this.'); return; }
+    setGoal({ min: sel.box.min, max: sel.box.max, message: q('#ptGoalMsg').value.trim() });
+    try { const S = window.S; if (S?.selected) { S.selected.fill(0); window.rebuildGeometry?.(); } } catch (_) {}
+    status(`Goal set for ${editing.name}. Press 🎮 Play and drop it there.`);
+  });
+  q('#ptGoalClear').addEventListener('click', () => setGoal(null));
+  q('#ptGoalMsg').addEventListener('change', () => { if (editing?.goal) setGoal({ ...editing.goal, message: q('#ptGoalMsg').value.trim() }); });
+  q('#ptGrabPlay').addEventListener('click', async () => {
+    if (play) { play.stop(); play.reset(); play = null; q('#ptGrabPlay').textContent = '🎮 Play: pick things up'; status('Play stopped: everything is back where it started.'); return; }
+    const a = ensureAnimator(); if (!a) return;
+    const btn = q('#ptGrabPlay'); btn.disabled = true; btn.textContent = 'Starting…';
+    const { startGrabPlay } = await import('./grab-runtime.js').finally(() => { btn.disabled = false; btn.textContent = '🎮 Play: pick things up'; });
+    play = startGrabPlay(THREE, { mesh: a.mesh, animator: a, camera: () => window.camera, controls: () => window.controls, dom: document.getElementById('viewport') || document.body });
+    if (!play) { status('Make an object “Can be picked up” first.'); return; }
+    window._fumocaGrabPlayStudio = play;
+    q('#ptGrabPlay').textContent = '■ Stop playing';
+    status('Playing: press an object in the viewport and drag it. Flick to throw.');
+  });
 
   // ── Exploded view ──
   const EX_DIRS = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
