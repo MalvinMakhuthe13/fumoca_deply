@@ -476,7 +476,10 @@ export class PartAnimator {
     if (this._frame) return this._frame;
     const r = this.rest, n = r.count, st = Math.max(1, Math.floor(n / 50000)), c = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     let k = 0;
-    for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    // deleted splats stay in the mesh (hidden) so indices match the editor: they don't count
+    const S = globalThis.S, gone = S?.alive?.length === n ? (i) => !S.alive[i] : (i) => r.opacity?.[i] < 0.004;
+    for (let i = 0; i < n; i += st) { if (gone(i)) continue; k++; for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } }
+    if (!k) { for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } }
     return (this._frame = { c: c.map(v => v / Math.max(1, k)), size: Math.max(...hi.map((v, a) => v - lo[a])) || 1 });
   }
   /** Which way and how far a part goes when fully exploded. */

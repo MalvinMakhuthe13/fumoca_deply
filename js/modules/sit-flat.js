@@ -77,11 +77,14 @@ export function findBase(positions, alive, { selected = null, opacity = null, ma
       for (const p of pts) if (Math.abs(dot(nrm, p) - d) < thr) inl++;
       if (inl < N * 0.03) return;
       const { pos, neg } = sideOf(nrm, d), one = Math.max(pos, neg) / Math.max(1, pos + neg);
-      const score = inl * one ** 8;
+      // scanners keep gravity on the Y axis (Y-up or Y-down) far more often than
+      // not, so a wall or an object's long side gets less say than a floor or a sole
+      const score = inl * one ** 8 * (0.4 + 0.6 * nrm[1] * nrm[1]);
       if (!best || score > best.score) best = { score, nrm, d, inl };
     };
-    // the current floor (in case it is already right)
-    { const ys = pts.map(p => p[1]).sort((a, b) => a - b); consider([0, 1, 0], ys[Math.floor(ys.length * 0.02)]); }
+    // the current floor (in case it is already right), and the other end (a Y-down scan)
+    { const ys = pts.map(p => p[1]).sort((a, b) => a - b);
+      consider([0, 1, 0], ys[Math.floor(ys.length * 0.02)]); consider([0, -1, 0], -ys[Math.ceil((ys.length - 1) * 0.98)]); }
     for (let it = 0; it < 500; it++) {
       const a = pts[Math.floor(r() * N)], b = pts[Math.floor(r() * N)], c = pts[Math.floor(r() * N)];
       const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];

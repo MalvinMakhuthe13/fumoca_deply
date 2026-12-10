@@ -41,4 +41,16 @@ S = place(scene(), [0.2, 0.9, -0.4], 0, [0, 0, 0]); S.kind.forEach((k, i) => { i
 res = sitFlat(S); assert.equal(res.base.source, 'selection'); check(S, 'from selection');
 // 5) already flat: tiny or no change
 S = place(scene(), [0, 1, 0], 0, [0, 0, 0]); res = sitFlat(S); assert.ok(res.angleDeg < 1, 'already flat: ' + res.angleDeg);
+// 6) a room saved Y-down (floor at the largest y), walls holding more splats than the floor
+{ const P = [], n = 40000;
+  for (let i = 0; i < n; i++) { const w = r();
+    if (w < 0.12) P.push([r() * 10 - 5, 3, r() * 10 - 5]);                         // floor (Y-down: y = +3)
+    else if (w < 0.7) P.push([r() < 0.5 ? -5 : 5, 3 - r() * 4, r() * 10 - 5]);      // two long walls
+    else if (w < 0.8) P.push([r() * 10 - 5, 3 - r() * 4, r() < 0.5 ? -5 : 5]);      // two short walls
+    else if (w < 0.9) P.push([r() * 2 - 1, 3 - r() * 0.8, r() * 1.4 - 0.7]);       // a table standing on the floor
+    else P.push([r() * 10 - 5, -1 + (r() - 0.5) * 0.05, r() * 10 - 5]); }          // thin ceiling
+  const positions = new Float32Array(P.flat()), alive = new Uint8Array(n).fill(1);
+  const b = findBase(positions, alive);
+  assert.ok(b.up[1] < -0.95, 'Y-down room: the floor is the base, not a wall: ' + b.up.map(v => v.toFixed(2)));
+}
 console.log('sit-flat: all tests passed');

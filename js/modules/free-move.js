@@ -110,11 +110,19 @@ export function falloff(d, radius, soft) {
 }
 
 /** Splats each pin reaches, with weights — found once per pin shape. */
-export function pinReach(positions, count, pins) {
+/** Deleted splats stay in the mesh (hidden) so indices match the editor; they don't follow a pin. */
+export function hiddenTest(rest) {
+  const S = globalThis.S, op = rest?.opacity;
+  if (S?.alive?.length === rest?.count) return (i) => !S.alive[i];
+  return op ? (i) => op[i] < 0.004 : null;
+}
+
+export function pinReach(positions, count, pins, skip = null) {
   const touched = new Map();
   pins.forEach((p, k) => {
     const [ax, ay, az] = p.at, r = p.radius, r2 = r * r;
     for (let i = 0; i < count; i++) {
+      if (skip && skip(i)) continue;
       const dx = positions[i * 3] - ax, dy = positions[i * 3 + 1] - ay, dz = positions[i * 3 + 2] - az;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= r2) continue;
@@ -184,7 +192,7 @@ export class FreeMover {
     this.clips = next;
     for (const c of next.values()) {
       const key = reachKey(c);
-      if (this.reach.get(c.id)?.key !== key) this.reach.set(c.id, { key, ...pinReach(this.rest.positions, this.rest.count, c.pins) });
+      if (this.reach.get(c.id)?.key !== key) this.reach.set(c.id, { key, ...pinReach(this.rest.positions, this.rest.count, c.pins, hiddenTest(this.rest)) });
     }
     this.reapply();
   }
