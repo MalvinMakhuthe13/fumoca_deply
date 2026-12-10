@@ -123,6 +123,24 @@ try {
   await page.click('#ptDelete');
   assert.ok(!(await page.evaluate(() => window.__hs)).some(h => h.title === 'Take one'), 'hotspot removed with its part');
 
+  // exploded view: the parts fly apart and come back; a "See inside" hotspot does it on the page
+  const capAt = () => page.evaluate(() => window.rows[window.idx.cap[0]].c);
+  const moved = async (from) => { const c = await capAt(); return Math.hypot(c[0] - from[0], c[1] - from[1], c[2] - from[2]); };
+  const capRest = await capAt();
+  await page.click('#ptExPlay'); await page.waitForTimeout(1800);
+  assert.ok((await moved(capRest)) > 0.1, 'cap flew out when exploded');
+  assert.ok((await page.evaluate(() => window.panel.getParts())).every(p => p.motion.type === 'pick' || p.explode?.dist > 0), 'spread saved on the parts');
+  await page.click('#ptExPlay'); await page.waitForTimeout(1800);
+  assert.ok((await moved(capRest)) < 1e-6, 'assembled');
+  await page.click('#ptExHot');
+  const exH = (await page.evaluate(() => window.__hs)).find(h => h.id === 'hs_explode');
+  assert.deepEqual(exH.actions[0].action, { type: 'explode', to: 'toggle' });
+  await page.evaluate((h) => window.actions.runAction(h.actions[0].action), exH);
+  assert.ok((await moved(capRest)) > 0.1, 'hotspot explodes');
+  await page.evaluate((h) => window.actions.runAction(h.actions[0].action), exH);
+  assert.ok((await moved(capRest)) < 1e-6, 'and assembles');
+  assert.equal((await page.evaluate(() => window.actions.validateActions([{ label: 'x', action: { type: 'explode' } }]))).valid, true);
+
   assert.deepEqual(errors, []);
   console.log('product-kits browser: all checks passed');
 } finally {

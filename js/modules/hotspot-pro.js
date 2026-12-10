@@ -1537,10 +1537,11 @@ async function commitHotspotEditor() {
     const kept = (Array.isArray(state.draft.actions) ? state.draft.actions : []).filter(a => !a?.fromExperience);
     if (exp) {
       const [kind, ...rest] = exp.split(':'); const ref = rest.join(':');
-      const action = kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
+      const action = kind === 'explode' ? { type: 'explode', to: 'toggle' }
+        : kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
         : kind === 'lamp' ? { type: 'lighting', lampId: ref, to: 'toggle' }
         : { type: 'lighting', mood: ref };
-      const icon = kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
+      const icon = kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
       const opt = _experienceOptions().find(o => o.v === exp);
       kept.push({ id: 'exp_' + Date.now().toString(36), fromExperience: true, icon, label: expLabel || opt?.l || 'Interact', action });
     }
@@ -1607,7 +1608,9 @@ async function commitHotspotEditor() {
 // hover close-ups and a voice-over for guided tours.
 function _experienceOptions() {
   const opts = [{ v: '', l: 'Nothing extra' }];
-  for (const p of window.FumocaParts?.list?.() || []) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
+  const partList = window.FumocaParts?.list?.() || [];
+  for (const p of partList) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
+  if (partList.length > 1) opts.push({ v: 'explode:all', l: '💥 Exploded view (all parts apart / together)' });
   const lamps = window.FumocaLook?.lamps?.() || window._fumocaLighting?.settings?.lamps || [];
   for (const l of lamps) opts.push({ v: 'lamp:' + l.id, l: `Light switch: ${l.name}` });
   for (const [k, label] of [['natural', 'Natural'], ['golden', 'Golden hour'], ['studio', 'Studio softbox'], ['night', 'Moonlit night'], ['neon', 'Neon'], ['noir', 'Noir'], ['sunsetRim', 'Sunset rim'], ['product', 'Clean product']])
@@ -1616,7 +1619,7 @@ function _experienceOptions() {
 }
 function _experienceFieldsHtml(h) {
   const current = (h.actions || []).find(a => a?.fromExperience)?.action;
-  const sel = current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
+  const sel = current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
   const input = 'width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.35);color:#fff;font-size:13px;';
   return `
     <div style="display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid rgba(200,255,0,.18);background:rgba(200,255,0,.03)">
