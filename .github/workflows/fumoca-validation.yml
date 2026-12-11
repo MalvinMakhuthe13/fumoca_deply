@@ -344,6 +344,8 @@ jobs:
         run: node --experimental-default-type=module tests/splat-repair.test.mjs
       - name: Test splat repair in the real Studio (load, fill, undo, export)
         run: node tests/browser/splat-repair-studio.browser.mjs
+      - name: Test all 10 hotspot reactions plus hover hotspots in the real Studio (human-speed clicks)
+        run: node tests/browser/hotspots-alive.browser.mjs
       - name: Test pick-up play (carry, collisions, gravity, goals)
         run: node --experimental-default-type=module tests/grab-play.test.mjs && node tests/browser/grab-play.browser.mjs
       - name: Test moving parts (doors, lids, caps)
