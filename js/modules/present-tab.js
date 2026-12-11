@@ -118,6 +118,8 @@ function payload() {
     tutorial: window.FumocaTutorial?.getTutorial?.() || null,
     links: window.FumocaLinks?.getLinks?.() || [],
     tour: window.FumocaTour?.getTour?.() || null,
+    handoff: window.FumocaHandoffStudio?.getHandoff?.() || null,
+    reveal: window.FumocaHandoffStudio?.getReveal?.() || null,
     fonts: getCustomFonts(),
     filter: filterLayer().get(),
     updatedAt: Date.now(),
@@ -134,6 +136,7 @@ window.addEventListener('fumoca:motionExtrasChange', () => { try { persist(); } 
 window.addEventListener('fumoca:tutorialChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:linksChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:tourChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:handoffChange', () => { try { persist(); } catch (_) {} });
 // Splat order can change with edits; save the latest right before publishing.
 window.addEventListener('fumoca:beforePublish', () => { try { persist(); } catch (_) {} });
 

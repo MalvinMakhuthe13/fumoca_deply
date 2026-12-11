@@ -346,6 +346,10 @@ jobs:
         run: node tests/browser/splat-repair-studio.browser.mjs
       - name: Test all 10 hotspot reactions plus hover hotspots in the real Studio (human-speed clicks)
         run: node tests/browser/hotspots-alive.browser.mjs
+      - name: Test the points → solid reveal on real Spark
+        run: node tests/browser/splat-reveal.browser.mjs
+      - name: Test Video → 3D (pick the moment, line up, hand over, back to video) on real Spark
+        run: node tests/browser/video-handoff.browser.mjs
       - name: Test pick-up play (carry, collisions, gravity, goals)
         run: node --experimental-default-type=module tests/grab-play.test.mjs && node tests/browser/grab-play.browser.mjs
       - name: Test moving parts (doors, lids, caps)

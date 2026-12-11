@@ -146,6 +146,11 @@ try {
   await page.mouse.down(); await page.waitForTimeout(150); await page.mouse.up(); await page.waitForTimeout(600);
   assert.ok(await page.evaluate(() => window.__opened.some(o => o.id === 'hs_both')), 'click opens the full hotspot');
   assert.ok((await page.evaluate(() => window.__hover.map(h => h.id))).includes('hs_both'), 'hover is reported (visitor stats)');
+  // the Video → 3D tab mounts in the real Studio
+  await page.evaluate(() => document.querySelector('#leftTabs .ptab[data-tab="handoff"]').click());
+  await page.waitForSelector('#tab-handoff #handoffSection', { timeout: 10000 });
+  assert.ok(await page.isVisible('#tab-handoff #revealSection'), 'Video → 3D tab with the reveal section');
+  assert.equal(await page.evaluate(() => typeof window.FumocaHandoffStudio?.getHandoff), 'function');
   assert.deepEqual(errors, [], 'no page errors');
   console.log('hotspots-alive browser: all checks passed');
 } finally {

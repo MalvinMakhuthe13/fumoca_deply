@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261203-effects01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261211-handoff01"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -783,6 +783,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
       <div class="ptab" data-tab="guide">Guide</div>
       <div class="ptab" data-tab="link">Inside</div>
       <div class="ptab" data-tab="tour">Tour</div>
+      <div class="ptab" data-tab="handoff">Video → 3D</div>
       <div class="ptab" data-tab="present">Present · Music</div>
       <div class="ptab" data-tab="import">Import</div>
       <div class="ptab" data-tab="layers">Layers</div>
@@ -800,6 +801,8 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
     <div class="panel-body" id="tab-link" style="display:none"></div>
     <!-- TAB: TOUR (house / building tours: dollhouse, floor plan, walk; mounted by tour-panel.js) -->
     <div class="panel-body" id="tab-tour" style="display:none"></div>
+    <!-- TAB: VIDEO → 3D (video hands over to the splat; points → solid reveal; mounted by video-handoff-panel.js) -->
+    <div class="panel-body" id="tab-handoff" style="display:none"></div>
 
     <!-- TAB: TOOLS -->
     <div class="panel-body" id="tab-tools">
@@ -8743,6 +8746,14 @@ if (!window._fumocaBooted) {
     import('./js/modules/tour-panel.js?v=20261126-tour01')
       .then((m) => m.mountTourPanel(tourRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] tour panel', e));
+  }
+
+  // Video → 3D handoff and the points → solid reveal.
+  const handoffRoot = document.getElementById('tab-handoff');
+  if (handoffRoot) {
+    import('./js/modules/video-handoff-panel.js?v=20261211-handoff01')
+      .then((m) => m.mountVideoHandoffPanel(handoffRoot, { onStatus: status }))
+      .catch((e) => console.warn('[Studio] video → 3D panel', e));
   }
 
   // Single photo → living photo (no AI). Replaces the old AI-first panel.
