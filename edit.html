@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261211-handoff01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261211-solid01"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -783,6 +783,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
       <div class="ptab" data-tab="guide">Guide</div>
       <div class="ptab" data-tab="link">Inside</div>
       <div class="ptab" data-tab="tour">Tour</div>
+      <div class="ptab" data-tab="solid" title="Collision: camera stops at walls, walk, bouncing balls">Solid · Play</div>
       <div class="ptab" data-tab="handoff">Video → 3D</div>
       <div class="ptab" data-tab="present">Present · Music</div>
       <div class="ptab" data-tab="import">Import</div>
@@ -801,6 +802,8 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
     <div class="panel-body" id="tab-link" style="display:none"></div>
     <!-- TAB: TOUR (house / building tours: dollhouse, floor plan, walk; mounted by tour-panel.js) -->
     <div class="panel-body" id="tab-tour" style="display:none"></div>
+    <!-- TAB: SOLID (collision shell: camera stops, walk, balls; mounted by collision-panel.js) -->
+    <div class="panel-body" id="tab-solid" style="display:none"></div>
     <!-- TAB: VIDEO → 3D (video hands over to the splat; points → solid reveal; mounted by video-handoff-panel.js) -->
     <div class="panel-body" id="tab-handoff" style="display:none"></div>
 
@@ -7715,8 +7718,8 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261211-press02"></script>
-<script type="module" src="js/modules/tool-finder.js"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261211-solid01"></script>
+<script type="module" src="js/modules/tool-finder.js?v=20261211-solid01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
 
@@ -8407,7 +8410,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261211-press02');
+      await import('/js/modules/hotspot-pro.js?v=20261211-solid01');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8746,6 +8749,14 @@ if (!window._fumocaBooted) {
     import('./js/modules/tour-panel.js?v=20261126-tour01')
       .then((m) => m.mountTourPanel(tourRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] tour panel', e));
+  }
+
+  // Solid scenes: collision shell, walk, bouncing balls.
+  const solidRoot = document.getElementById('tab-solid');
+  if (solidRoot) {
+    import('./js/modules/collision-panel.js?v=20261211-solid01')
+      .then((m) => m.mountCollisionPanel(solidRoot, { onStatus: status }))
+      .catch((e) => console.warn('[Studio] solid panel', e));
   }
 
   // Video → 3D handoff and the points → solid reveal.

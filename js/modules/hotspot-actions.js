@@ -40,6 +40,8 @@ import { playFlash } from './press-flash.js';
  *   - fly           fly the camera to a given view on the parent viewer
  *   - multi         run a sequence of actions
  *   - flash         a burst of light at the hotspot (camera flash, lamp)
+ *   - walk          walk the visitor to this spot (solid scenes)
+ *   - balls         drop bouncing balls here (solid scenes)
  * ══════════════════════════════════════════════════════════════════════════
  */
 
@@ -410,6 +412,16 @@ export async function runAction(action, context = {}) {
       return parts.paint(String(action.partId), hex);
     }
 
+    case 'walk':
+    case 'balls': {
+      // Solid scenes: walk the visitor to this spot, or drop balls here
+      const play = window._fumocaSolid || window.FumocaCollision?.play;
+      const pt = Array.isArray(action.point) && action.point.length === 3 && action.point.every(Number.isFinite) ? action.point : null;
+      if (!play || !pt) { console.warn(`[FumocaHotspotActions] ${action.type} action: the scene isn't solid (Studio → Solid · Play)`); return; }
+      if (action.type === 'walk') return play.walkToWorld(pt);
+      return play.dropBalls(pt, Math.max(1, Math.min(12, Math.round(+action.count || 5))));
+    }
+
     case 'explode': {
       // Exploded view: the product's parts fly apart (or back together)
       const parts = window.FumocaParts;
@@ -540,7 +552,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'paint', 'flash']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'paint', 'flash']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);

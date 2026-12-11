@@ -466,6 +466,8 @@ function normalizeHotspot(h, index = 0) {
     // What makes it react: 'click' (default), 'hover' (shows its content while the pointer
     // rests on it; a tap does the same on phones) or 'both' (hover shows, click goes all in)
     trigger: ['click', 'hover', 'both'].includes(h?.trigger) ? h.trigger : 'click',
+    // hidden point: no dot is drawn; the spot still reacts when pressed or hovered
+    hideMarker: !!h?.hideMarker,
     // Voice-over for guided tours: the tour waits for it to finish
     narrationUrl: typeof h?.narrationUrl === 'string' ? h.narrationUrl : '',
     // Run the experience actions (open door, light switch…) as soon as the hotspot is clicked
@@ -1340,7 +1342,8 @@ function renderHotspots() {
     if (el.style.left !== left) el.style.left = left;
     if (el.style.top !== top) el.style.top = top;
     const pressed = state.pressedId === h.id && now < state.pressedUntil;
-    const cls = `hotspot-marker${state.activeId === h.id ? ' active pulse' : ''}${_hover.id === h.id ? ' hovered' : ''}${pressed ? ' hs-pressed' : ''}`;
+    const editing = hotspotPanel?.classList.contains('open');
+    const cls = `hotspot-marker${state.activeId === h.id && !h.hideMarker ? ' active pulse' : ''}${_hover.id === h.id ? ' hovered' : ''}${pressed ? ' hs-pressed' : ''}${h.hideMarker ? (editing ? ' hs-hidden hs-hidden-edit' : ' hs-hidden') : ''}`;
     if (el.className !== cls) el.className = cls;
   }
   for (const [id, m] of _markers) if (!live.has(id)) { m.el.remove(); _markers.delete(id); if (_hover.id === id) _endHover(true); }
@@ -1369,6 +1372,11 @@ function _ensurePressStyles() {
     .hotspot-marker[data-reaction="press"].hs-pressed{transform:translate(-50%,-50%) scale(.72);animation:none;}
     @keyframes fumocaPressInvite{0%{box-shadow:0 0 0 0 rgba(255,255,255,.45)}70%{box-shadow:0 0 0 12px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
     @media (prefers-reduced-motion: reduce){.hotspot-marker[data-reaction="press"]{animation:none;}}
+    .hotspot-marker.hs-hidden{background:transparent!important;border-color:transparent!important;box-shadow:none!important;animation:none!important;cursor:pointer;width:34px;height:34px;}
+    .hotspot-marker.hs-hidden::after,.hotspot-marker.hs-hidden::before{display:none!important;}
+    .hotspot-marker.hs-hidden .hotspot-pill{opacity:0!important;}
+    .hotspot-marker.hs-hidden.hs-hidden-edit{border:1.5px dashed rgba(200,255,0,.55)!important;}
+    .hotspot-marker.hs-hidden.hs-pressed{transform:translate(-50%,-50%) scale(.9);}
   `;
   document.head.appendChild(st);
 }
@@ -1776,6 +1784,7 @@ async function commitHotspotEditor() {
     state.draft.type = type;
     state.draft.reaction = reaction;
     state.draft.trigger = form.querySelector('[name="trigger"]:checked')?.value || 'click';
+    state.draft.hideMarker = !!form.querySelector('[name="hideMarker"]')?.checked;
     state.draft.description = description;
     state.draft.zoom = zoom;
     state.draft.link = link;
@@ -1795,13 +1804,16 @@ async function commitHotspotEditor() {
     const exp = form.querySelector('[name="experience"]')?.value || '';
     const expLabel = (form.querySelector('[name="experienceLabel"]')?.value || '').trim().slice(0, 40);
     const kept = (Array.isArray(state.draft.actions) ? state.draft.actions : []).filter(a => !a?.fromExperience);
-    if (exp) {
+    if (exp && !(/^(walk|balls):/.test(exp) && ![state.draft.wx, state.draft.wy, state.draft.wz].every(v => Number.isFinite(+v) && v !== null))) {
       const [kind, ...rest] = exp.split(':'); const ref = rest.join(':');
-      const action = kind === 'explode' ? { type: 'explode', to: 'toggle' }
+      const here = [state.draft.wx, state.draft.wy, state.draft.wz].map(Number);
+      const action = kind === 'walk' ? { type: 'walk', point: here }
+        : kind === 'balls' ? { type: 'balls', point: here, count: 5 }
+        : kind === 'explode' ? { type: 'explode', to: 'toggle' }
         : kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
         : kind === 'lamp' ? { type: 'lighting', lampId: ref, to: 'toggle' }
         : { type: 'lighting', mood: ref };
-      const icon = kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
+      const icon = kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
       const opt = _experienceOptions().find(o => o.v === exp);
       kept.push({ id: 'exp_' + Date.now().toString(36), fromExperience: true, icon, label: expLabel || opt?.l || 'Interact', action });
     }
@@ -1880,6 +1892,7 @@ function _experienceOptions() {
   const partList = window.FumocaParts?.list?.() || [];
   for (const p of partList) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
   if (partList.length > 1) opts.push({ v: 'explode:all', l: '💥 Exploded view (all parts apart / together)' });
+  opts.push({ v: 'walk:here', l: '🚶 Walk visitors to this spot (Solid · Play)' }, { v: 'balls:here', l: '⚽ Drop bouncing balls here (Solid · Play)' });
   const lamps = window.FumocaLook?.lamps?.() || window._fumocaLighting?.settings?.lamps || [];
   for (const l of lamps) opts.push({ v: 'lamp:' + l.id, l: `Light switch: ${l.name}` });
   for (const [k, label] of [['natural', 'Natural'], ['golden', 'Golden hour'], ['studio', 'Studio softbox'], ['night', 'Moonlit night'], ['neon', 'Neon'], ['noir', 'Noir'], ['sunsetRim', 'Sunset rim'], ['product', 'Clean product']])
@@ -1888,7 +1901,7 @@ function _experienceOptions() {
 }
 function _experienceFieldsHtml(h) {
   const current = (h.actions || []).find(a => a?.fromExperience)?.action;
-  const sel = current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
+  const sel = current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
   const input = 'width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.35);color:#fff;font-size:13px;';
   return `
     <div style="display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid rgba(200,255,0,.18);background:rgba(200,255,0,.03)">
@@ -1960,6 +1973,9 @@ function _editorFormHtml(h) {
                 <span style="font-size:10px;color:rgba(255,255,255,.45);">${d}</span>
               </label>`).join('')}
           </div>
+          <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:#fff;cursor:pointer;" title="No dot is shown to visitors; pressing or hovering that spot still works">
+            <input type="checkbox" name="hideMarker" ${h.hideMarker ? 'checked' : ''}> Hide this point (visitors press the spot itself)
+          </label>
         </div>
 
         <div style="display:grid;gap:6px;">
@@ -2063,6 +2079,7 @@ function renderPanel() {
         <div class="e-label"><span>Experience actions</span><span class="e-val">${state.saving ? 'Saving…' : 'Ready'}</span></div>
         <button class="e-btn e-btn-primary" id="hsNextTour">Next hotspot</button>
         <button class="e-btn e-btn-ghost" id="hsToggleMarkers">${state.markersVisible ? 'Hide scene markers' : 'Show scene markers'}</button>
+        <button class="e-btn e-btn-ghost" id="hsHidePoints" title="Visitors see no dots; pressing or hovering each spot still works">${state.hotspots.length && state.hotspots.every(h => h.hideMarker) ? '◉ Show the points to visitors' : '◌ Hide the points (press the spot)'}</button>
         <button class="e-btn e-btn-warn" id="hsToggleTour">${state.tourActive ? 'Stop tour' : 'Start tour'}</button>
         <button class="e-btn e-btn-ghost" id="hsPresentBtn">${document.fullscreenElement ? '🡼 Exit present' : '🎦 Present'}</button>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:rgba(255,255,255,.6);margin-left:8px;">
@@ -2089,6 +2106,13 @@ function renderPanel() {
 
   hotspotPanel.querySelector('#hsPanelClose')?.addEventListener('click', () => openPanel(false));
   hotspotPanel.querySelector('#hsNextTour')?.addEventListener('click', nextHotspot);
+  hotspotPanel.querySelector('#hsHidePoints')?.addEventListener('click', () => {
+    const hide = !(state.hotspots.length && state.hotspots.every(h => h.hideMarker));
+    state.hotspots = state.hotspots.map(h => ({ ...h, hideMarker: hide }));
+    window._fumocaHotspots = state.hotspots.slice();
+    renderHotspots(); renderPanel(); saveRemote?.();
+    window.dispatchEvent(new CustomEvent('fumoca:hotspotsChanged', { detail: { hotspots: state.hotspots } }));
+  });
   hotspotPanel.querySelector('#hsToggleMarkers')?.addEventListener('click', () => {
     state.markersVisible = !state.markersVisible;
     renderHotspots();
@@ -2419,6 +2443,8 @@ window.FumocaHotspotPro = {
   openPanel,
   openNestedSplat,
   getHotspots:() => state.hotspots.slice(),
+  /** Fire a hotspot as if it were pressed (balls hitting a button, scripted play). */
+  activate(id) { const h = state.hotspots.find(x => x.id === id); if (!h) return false; activateHotspot(h); return true; },
   /** Add or replace hotspots made by Studio tools (product kits), then save. */
   addHotspots(list) {
     for (const h of Array.isArray(list) ? list : []) {
