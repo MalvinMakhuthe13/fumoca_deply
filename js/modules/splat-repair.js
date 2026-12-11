@@ -1,3 +1,4 @@
+import { contentAwareFill as _caFill, growMask as _caGrow } from './content-fill.js';
 /**
  * FUMOCA splat repair — "Photoshop for splats" (CPU, no AI).
  *
@@ -429,3 +430,142 @@ export function cloneStamp(S, from, to, radius, { replace = true, seed = 13 } = 
 }
 
 export default { fastFill, cloneStamp, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
+
+// ── Content-Aware Fill on the surface itself (works from every side) ────────
+
+/**
+ * Flatten the surface around the selection into a straight-on texture made of
+ * the splats' own colours (one cell ≈ one splat spacing), fill the selection
+ * (a logo, a sticker, a stain, a hole) with Content-Aware Fill, and give the
+ * splats their colours back from the filled texture. Empty cells inside the
+ * area (a real hole) get new splats copied from their neighbours.
+ * Only the outer surface is used (`viewDir` = the camera's looking direction),
+ * so the inside of a thin shell (a cap's lining) is left alone.
+ * Returns { texture, filled, size:[W,H], repainted, added, removed }.
+ * `fillFn(rgba, W, H, mask)` may be given (a worker); defaults to the CPU fill.
+ */
+export async function surfaceFill(S, sel, { ring = 1.5, viewDir = null, fillFn = null, image = null, plan = null } = {}) {
+  if (!sel?.length) throw new Error('Select the logo, sticker, stain or hole first.');
+  const P0 = plan || planSurfaceFill(S, sel, { ring, viewDir });
+  const { W, H, tex, mask, cellOf, band, surf } = P0;
+  const filled = image || (fillFn ? await fillFn(tex, W, H, mask) : _caFill(tex, W, H, mask));
+  // repaint every surface splat in the area from the filled texture
+  const at = (u, v) => {   // bilinear in the filled texture, at a uv
+    const gx = (u - P0.u0) / P0.cell - 0.5, gy = (v - P0.v0) / P0.cell - 0.5;
+    const x = Math.max(0, Math.min(W - 1.001, gx)), y = Math.max(0, Math.min(H - 1.001, gy)), ax = Math.floor(x), ay = Math.floor(y), fx = x - ax, fy = y - ay;
+    const g = (xx, yy, k) => filled[(yy * W + xx) * 4 + k];
+    return [0, 1, 2].map(k => (g(ax, ay, k) * (1 - fx) * (1 - fy) + g(ax + 1, ay, k) * fx * (1 - fy) + g(ax, ay + 1, k) * (1 - fx) * fy + g(ax + 1, ay + 1, k) * fx * fy) / 255);
+  };
+  // how much splats naturally vary around their cell on the plain surface (the weave);
+  // more than that inside the area is the logo itself, and is not kept
+  const A = P0.all, dev = [0, 0, 0]; let nd = 0;
+  const selSetR = new Set(P0.sel || sel);
+  const devs = [];   // the plain surface's own variations (the weave), to lend to repainted splats
+  for (const i of band) { if (selSetR.has(i)) continue; const ci = cellOf.get(i); if (P0.mask[ci]) continue; const ws = A[ci * 4 + 3]; if (!ws) continue; const d3 = [0, 1, 2].map(k => S.colors[i * 3 + k] - A[ci * 4 + k] / ws); d3.j = i; devs.push(d3); for (let k = 0; k < 3; k++) dev[k] += d3[k] ** 2; nd++; }
+  let hs = 2166136261 >>> 0; const pick = () => { hs = Math.imul(hs ^ (hs >>> 15), 2246822507) >>> 0; hs = (hs + 0x9e3779b9) >>> 0; return devs.length ? devs[hs % devs.length] : [0, 0, 0]; };
+  let repainted = 0;
+  for (const i of band) {
+    const cIdx = cellOf.get(i); if (cIdx == null || !mask[cIdx]) continue;
+    const [u, v] = surf.uv(P(S, i));
+    const c = at(u, v), d = pick();
+    // the filled colour plus a variation borrowed from the plain surface (the weave, not the logo)
+    for (let k = 0; k < 3; k++) S.colors[i * 3 + k] = Math.min(1, Math.max(0, c[k] + d[k] * 0.75));
+    // a print or sticker is made of bigger, more opaque, flatter, differently turned splats
+    // than the surface: take a plain splat's whole look (opacity, size, turn) so no shape is
+    // left and the weave runs the same way; it stays where it is
+    const j = d.j;
+    if (j != null && selSetR.size) {
+      if (S.opacity?.length === S.alive.length) S.opacity[i] = S.opacity[j];
+      if (S.scaleXYZ?.length === S.alive.length * 3) for (let k = 0; k < 3; k++) S.scaleXYZ[i * 3 + k] = S.scaleXYZ[j * 3 + k];
+      if (S.rotation?.length === S.alive.length * 4) for (let k = 0; k < 4; k++) S.rotation[i * 4 + k] = S.rotation[j * 4 + k];
+    }
+    if (S.paintColors?.length === S.alive.length * 3) { S.paintColors[i * 3] = -1; S.paintColors[i * 3 + 1] = -1; S.paintColors[i * 3 + 2] = -1; }
+    if (S.shCoefficients) for (const [name, arr] of Object.entries(S.shCoefficients)) if (/rest/.test(name) && arr?.length === S.alive.length) arr[i] = 0;
+    if (S.attrEdited?.length === S.alive.length) S.attrEdited[i] = 1;
+    repainted++;
+  }
+  // Density: the area gets as many splats per cell as the plain surface has (a print is
+  // made of fewer, bigger splats; a hole has none). New ones are copies of plain splats,
+  // placed on the surface, coloured from the filled texture.
+  const count = new Float32Array(W * H);
+  for (const i of band) { const ci = cellOf.get(i); if (ci != null) count[ci]++; }
+  let fabricN = 0, fabricCells = 0;
+  for (let ci = 0; ci < W * H; ci++) if (!mask[ci] && count[ci] > 0) { fabricN += count[ci]; fabricCells++; }
+  const per = fabricCells ? fabricN / fabricCells : 0;
+  // smooth the area's count over 5×5 cells (a cell can be empty by chance)
+  const smooth = (ci) => { const x0 = ci % W, y0 = (ci / W) | 0; let n = 0, c = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; n += count[y * W + x]; c++; } return n / c; };
+  const src = [], pos = [], col = [];
+  let rs = 977 >>> 0; const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ci = y * W + x; if (!mask[ci]) continue;
+    const want = (per - smooth(ci)) * 0.45;
+    let k = Math.floor(want) + (rnd() < want - Math.floor(want) ? 1 : 0);
+    while (k-- > 0) {
+      const u = P0.u0 + (x + rnd()) * P0.cell, v = P0.v0 + (y + rnd()) * P0.cell, d = pick();
+      src.push(d.j ?? band[0]); pos.push(...surf.at(u, v));
+      const c = at(u, v); col.push(...[0, 1, 2].map(q => Math.min(1, Math.max(0, c[q] + d[q] * 0.75))));
+    }
+  }
+  if (src.length) {
+    const oldN = S.alive.length;
+    const turns = src.map((s2, k) => { const [u0, v0] = surf.uv(P(S, s2)), [u1, v1] = surf.uv([pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]]); return turnBetween(surf.normalAt(u0, v0), surf.normalAt(u1, v1)); });
+    appendCopies(S, src, Float32Array.from(pos), { turn: turns, select: false });
+    for (let k = 0; k < src.length; k++) for (let j = 0; j < 3; j++) S.colors[(oldN + k) * 3 + j] = col[k * 3 + j];
+  }
+  S.attrVersion = (S.attrVersion || 0) + 1;
+  return { texture: tex, filled, size: [W, H], repainted, added: src.length, removed: 0 };
+}
+
+/** The flattened surface (texture + mask) for a selection, without changing anything. */
+export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells = 420 } = {}) {
+  const c = centroid(S, sel);
+  let rad = 0; for (const i of sel) rad = Math.max(rad, Math.hypot(...sub(P(S, i), c)));
+  rad = Math.max(rad, 1e-6);
+  const grid = buildGrid(S, rad / 6), selSet = new Set(sel);
+  const near = nearIndices(S, grid, c, rad * (1 + ring));
+  const around = near.filter(i => !selSet.has(i));
+  if (around.length < 12) throw new Error('Not enough of the surface around the selection: select a little less, or zoom out.');
+  const sp = spacingOf(S, around) || rad / 40;
+  // fit the surface the selection is ON (a logo sits on the outer fabric, a hole's edge
+  // on the surface), not whatever layer is most common around it (a cap's lining)
+  const fitPts = (sel.length >= 30 ? sel : [...sel, ...around]).map(i => P(S, i));
+  const surf = fitSurface(fitPts, Math.max(sp * 1.5, rad * 0.02), { seed: 11 });
+  if (!surf) throw new Error('Could not find the surface around the selection.');
+  // the outer side: the surface normal points at the camera
+  const out = viewDir && dot(surf.n, viewDir) > 0 ? -1 : 1;   // +1: the outer side is along n
+  const tol = Math.max(sp * 3, surf.residual * 3);
+  // the outer layer only (a thin shell's inside, like a cap's lining, is left alone)
+  const band = near.filter(i => { const [u, v, wv] = surf.uv(P(S, i)); const d = (wv - surf.h(u, v)) * (viewDir ? out : 1); return viewDir ? (d > -tol * 0.9 && d < tol * 2.5) : Math.abs(d) < tol * 1.5; });
+  // texture bounds (uv) around the selection, with a margin of real surface for the fill to learn from
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const i of band) { const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+  let cell = sp * 0.9;
+  if ((u1 - u0) / cell > maxCells || (v1 - v0) / cell > maxCells) cell = Math.max(u1 - u0, v1 - v0) / maxCells;
+  const W = Math.max(8, Math.ceil((u1 - u0) / cell)), H = Math.max(8, Math.ceil((v1 - v0) / cell));
+  const acc = new Float32Array(W * H * 4), all = new Float32Array(W * H * 4), cellOf = new Map(), selCell = new Uint8Array(W * H);
+  for (const i of band) {
+    const [u, v] = surf.uv(P(S, i));
+    const x = Math.min(W - 1, Math.floor((u - u0) / cell)), y = Math.min(H - 1, Math.floor((v - v0) / cell)), ci = y * W + x;
+    cellOf.set(i, ci);
+    { const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1; all[ci * 4] += S.colors[i * 3] * a; all[ci * 4 + 1] += S.colors[i * 3 + 1] * a; all[ci * 4 + 2] += S.colors[i * 3 + 2] * a; all[ci * 4 + 3] += a; }
+    if (selSet.has(i)) { selCell[ci] = 1; continue; }
+    const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1;
+    acc[ci * 4] += S.colors[i * 3] * a; acc[ci * 4 + 1] += S.colors[i * 3 + 1] * a; acc[ci * 4 + 2] += S.colors[i * 3 + 2] * a; acc[ci * 4 + 3] += a;
+  }
+  // a selected cell is filled; so is an empty cell the selection encloses (a hole)
+  // a logo's soft edge reaches a little past what was selected
+  const mask = _caGrow(selCell, W, H, 3);
+  const tex = new Uint8ClampedArray(W * H * 4);
+  for (let ci = 0; ci < W * H; ci++) {
+    const a = acc[ci * 4 + 3];
+    if (a > 0) { for (let k = 0; k < 3; k++) tex[ci * 4 + k] = Math.round(acc[ci * 4 + k] / a * 255); tex[ci * 4 + 3] = 255; }
+  }
+  // empty cells outside the area: fill from neighbours so the fill has clean examples (not black)
+  for (let pass = 0; pass < 6; pass++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ci = y * W + x; if (tex[ci * 4 + 3] || mask[ci]) continue;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const j = yy * W + xx; if (tex[j * 4 + 3] && !mask[j]) { r += tex[j * 4]; g += tex[j * 4 + 1]; b += tex[j * 4 + 2]; n++; } }
+    if (n) { tex[ci * 4] = r / n; tex[ci * 4 + 1] = g / n; tex[ci * 4 + 2] = b / n; tex[ci * 4 + 3] = 254; }
+  }
+  return { W, H, tex, mask, cellOf, band, surf, u0, v0, cell, sp, all };
+}

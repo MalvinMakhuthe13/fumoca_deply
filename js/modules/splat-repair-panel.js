@@ -2,7 +2,7 @@
  * Studio "Repair" section: Fast Fill and Clone Stamp (see splat-repair.js).
  * Every change is one undo step; new splats are full copies of real ones.
  */
-import { fastFill, cloneStamp } from './splat-repair.js';
+import { fastFill, cloneStamp, surfaceFill, planSurfaceFill } from './splat-repair.js';
 
 export function mountRepairPanel(body) {
   if (!body || body.dataset.mounted) return null;
@@ -16,6 +16,15 @@ export function mountRepairPanel(body) {
     <div class="ctrl-row"><span class="ctrl-label">Density</span><span class="ctrl-val" id="rpDensVal">1.0×</span></div>
     <input type="range" id="rpDens" min="50" max="200" value="100" style="width:100%">
     <button type="button" class="ac-btn lime full" id="rpFill" style="margin-top:4px">🩹 Fast Fill selection</button>
+    <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🎨 Content-Aware Fill</span><span class="ctrl-val">DEEP FILL · NO GPU</span></div>
+    <div class="hint">For patterns and detail Fast Fill can't copy (brick lines, stitching, labels, wood grain). Select it (or a hole's edge). Fumoca flattens the surface there into a picture made of the splats' own colours, fills it the way Photoshop's Content-Aware Fill does (patch matching, no AI, no GPU), and repaints the splats from it, adding splats only where there is a real hole. It's the surface itself, so it looks right from every side. Nothing else is touched.</div>
+    <button type="button" class="ac-btn lime full" id="rpDeep" style="margin-top:4px">🎨 Content-Aware Fill selection</button>
+    <div id="rpDeepPrev" style="display:none;margin-top:6px;gap:4px;grid-template-columns:1fr 1fr"><img id="rpDeepBefore" style="width:100%;border-radius:6px;background:#000"><img id="rpDeepAfter" style="width:100%;border-radius:6px;background:#000"></div>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <button type="button" class="ac-btn" id="rpPsOut" style="flex:1" title="Download this view with the selection cut out (transparent), fill it in Photoshop or any editor">⬇ Send to Photoshop</button>
+      <button type="button" class="ac-btn" id="rpPsIn" style="flex:1" title="Bring the filled picture back: it becomes real splats" disabled>⬆ Bring it back</button>
+      <input type="file" id="rpPsFile" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
     <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🖌 Clone Stamp</span></div>
     <div class="hint">Turn it on, <b>Alt+click</b> (or press “Set source”, then click) on what to copy, then click or drag where it should go. Copies bend onto the surface there.</div>
     <div class="ctrl-row"><span class="ctrl-label">Stamp size</span><span class="ctrl-val" id="rpSizeVal">5%</span></div>
@@ -66,6 +75,76 @@ export function mountRepairPanel(body) {
       window.cancelStudioHistory?.();
       status(e.message || String(e), 'warn');
     }
+  });
+
+  // ── Content-Aware Fill (Deep Fill on the CPU) and the Photoshop round trip ──
+  let psCtx = null;
+  function selectedIdx() { const s = S(), out = []; for (let i = 0; i < s.alive.length; i++) if (s.alive[i] && s.selected?.[i]) out.push(i); return out; }
+  const viewDir = () => { const c = window.camera; if (!c) return null; const d = new c.position.constructor(); c.getWorldDirection(d); return [d.x, d.y, d.z]; };
+  function texURL(rgba, W, H, mask, tint) {
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'), im = g.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) { for (let k = 0; k < 3; k++) im.data[i * 4 + k] = rgba[i * 4 + k]; im.data[i * 4 + 3] = 255; if (tint && mask[i]) { im.data[i * 4] = 255; im.data[i * 4 + 1] = 0; im.data[i * 4 + 2] = 255; } }
+    g.putImageData(im, 0, 0); return cv;
+  }
+  function workerFill(rgba, W, H, mask) {
+    return new Promise((resolve, reject) => {
+      let wk; try { wk = new Worker(new URL('./content-fill-worker.js', import.meta.url), { type: 'module' }); } catch (e) { reject(e); return; }
+      wk.onmessage = (e) => { if (e.data.type === 'progress') { status(`Filling… level ${e.data.level + 1} of ${e.data.levels}`); return; } wk.terminate(); if (e.data.type === 'error') reject(new Error(e.data.message)); else resolve(e.data.rgba); };
+      wk.onerror = (e) => { wk.terminate(); reject(new Error(e.message || 'Fill worker failed')); };
+      const copy = new Uint8ClampedArray(rgba), m = Uint8Array.from(mask);
+      wk.postMessage({ rgba: copy, w: W, h: H, mask: m, opts: {} }, [copy.buffer, m.buffer]);
+    });
+  }
+  async function runSurfaceFill(label, image = null, plan = null) {
+    const s = S(), sel = plan ? plan.sel : selectedIdx();
+    if (sel.length < 3) throw new Error('Select the logo, sticker, stain or hole first.');
+    const t0 = performance.now();
+    window.beginStudioHistory?.(label);
+    try {
+      const r = await surfaceFill(s, sel, { viewDir: viewDir(), fillFn: workerFill, image, plan });
+      const pm = r.size;
+      q('#rpDeepPrev').style.display = 'grid';
+      q('#rpDeepBefore').src = texURL(r.texture, pm[0], pm[1], plan?.mask || (r.mask || new Uint8Array(0)), false).toDataURL();
+      q('#rpDeepAfter').src = texURL(r.filled, pm[0], pm[1], null, false).toDataURL();
+      if (s.selected) for (const i of sel) s.selected[i] = 0;
+      finish();
+      status(`${label}: repainted ${r.repainted.toLocaleString()} of the scan's own splats${r.added ? ` and added ${r.added.toLocaleString()} to close a hole` : ''} from the filled surface in ${((performance.now() - t0) / 1000).toFixed(1)} s. It is the surface itself, so it looks right from every side. Ctrl+Z undoes.`, 'ok');
+    } catch (e) { window.cancelStudioHistory?.(); throw e; }
+  }
+  q('#rpDeep').addEventListener('click', async () => {
+    const btn = q('#rpDeep');
+    try { if (!S()?.alive) throw new Error('Load a scan first.'); btn.disabled = true; status('Flattening the surface and filling it…'); await runSurfaceFill('Content-Aware Fill'); }
+    catch (e) { status(e.message || String(e), 'warn'); }
+    finally { btn.disabled = false; }
+  });
+  q('#rpPsOut').addEventListener('click', () => {
+    try {
+      const sel = selectedIdx(); if (sel.length < 3) throw new Error('Select the logo, sticker, stain or hole first.');
+      const plan = planSurfaceFill(S(), sel, { viewDir: viewDir() }); plan.sel = sel; psCtx = plan;
+      const cv = document.createElement('canvas'); cv.width = plan.W; cv.height = plan.H;
+      const g = cv.getContext('2d'), im = g.createImageData(plan.W, plan.H);
+      for (let i = 0; i < plan.W * plan.H; i++) { for (let k = 0; k < 3; k++) im.data[i * 4 + k] = plan.tex[i * 4 + k]; im.data[i * 4 + 3] = plan.mask[i] ? 0 : 255; }
+      g.putImageData(im, 0, 0);
+      cv.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = (S().fileName || 'fumoca').replace(/\.[^.]+$/, '') + '-surface-fill-me.png'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }, 'image/png');
+      q('#rpPsIn').disabled = false;
+      status(`Downloaded the flattened surface (${plan.W}×${plan.H}, the area to fill is transparent). In Photoshop: Ctrl+click the layer to select the transparent area, Edit → Content-Aware Fill (or paint / clone it), save as PNG, then ⬆ Bring it back. Keep the same size.`, 'ok');
+    } catch (e) { status(e.message || String(e), 'warn'); }
+  });
+  q('#rpPsIn').addEventListener('click', () => { q('#rpPsFile').value = ''; q('#rpPsFile').click(); });
+  q('#rpPsFile').addEventListener('change', async () => {
+    const f = q('#rpPsFile').files?.[0]; if (!f || !psCtx) return;
+    try {
+      const img = await createImageBitmap(f);
+      if (img.width !== psCtx.W || img.height !== psCtx.H) throw new Error(`The picture is ${img.width}×${img.height}; it must stay ${psCtx.W}×${psCtx.H} (don't crop or resize it).`);
+      const cv = document.createElement('canvas'); cv.width = psCtx.W; cv.height = psCtx.H;
+      const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+      const data = g.getImageData(0, 0, psCtx.W, psCtx.H).data;
+      let empty = 0, n = 0; for (let i = 0; i < psCtx.W * psCtx.H; i++) if (psCtx.mask[i]) { n++; if (data[i * 4 + 3] < 128) empty++; }
+      if (empty > n * 0.5) throw new Error('The area is still see-through in that picture: fill it first, then save as PNG.');
+      await runSurfaceFill('Fill from Photoshop', new Uint8ClampedArray(data), psCtx);
+      psCtx = null; q('#rpPsIn').disabled = true;
+    } catch (e) { status(e.message || String(e), 'warn'); }
   });
 
   // ── Clone Stamp ──
