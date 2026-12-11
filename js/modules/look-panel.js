@@ -46,6 +46,8 @@ export function mountLookPanel(container, { onStatus } = {}) {
         <div class="ctrl-row"><span class="ctrl-label">Colour</span><input type="color" id="lkCol2" value="${L.color2}" style="width:48px;height:22px;border:0;background:none"></div>
         <div id="lkCineBox">
         <div class="hint" style="margin-top:8px;opacity:.8">Surface &amp; light quality</div>
+        <div class="ctrl-row"><span class="ctrl-label" title="Which way surfaces face. Auto works it out; pick Room if walls look dark or inside-out.">What is this scan?</span>
+          <select id="lkSpace" style="width:150px"><option value="auto">Auto</option><option value="object">An object (seen from outside)</option><option value="room">A room or set (seen from inside)</option></select></div>
         ${row('lkSoft', 'Soft light (wraps round the shadow line)', 0, 1, 0.05, L.softness, v => Math.round(v * 100) + '%')}
         ${row('lkGloss', 'Shine (moves with the viewer)', 0, 1, 0.05, 0, v => Math.round(v * 100) + '%')}
         ${row('lkRough', 'Shine spread (sharp ↔ soft)', 0, 1, 0.05, L.roughness, v => Math.round(v * 100) + '%')}
@@ -207,7 +209,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
     shadow: q('#lkSh').checked, shadowOpacity: +q('#lkShOp').value, shadowSoftness: +q('#lkShSoft').value,
     selfShadow: q('#lkSelf').checked, selfShadowStrength: +q('#lkSelfOp').value,
     ao: +q('#lkAo').value, contactShadow: +q('#lkContact').value, delight: +q('#lkDelight').value,
-    engine: q('#lkEngine').value, softness: +q('#lkSoft').value, gloss: +q('#lkGloss').value, roughness: +q('#lkRough').value,
+    engine: q('#lkEngine').value, space: q('#lkSpace').value, softness: +q('#lkSoft').value, gloss: +q('#lkGloss').value, roughness: +q('#lkRough').value,
     rim: +q('#lkRim').value, bounce: +q('#lkBounce').value, groundColor: q('#lkGroundOn').checked ? q('#lkGround').value : '',
     lamps,
     ...(motionKeys.length >= 2 ? { motion: motionState() } : {}),
@@ -222,7 +224,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
     set('lkSh', ls.shadow); set('lkShOp', ls.shadowOpacity); set('lkShSoft', ls.shadowSoftness);
     set('lkSelf', ls.selfShadow !== false); set('lkSelfOp', ls.selfShadowStrength ?? 0.85);
     set('lkAo', ls.ao ?? 0.5); set('lkContact', ls.contactShadow ?? 0.6); set('lkDelight', ls.delight ?? 0);
-    set('lkEngine', ls.engine === 'classic' ? 'classic' : 'cinematic');
+    set('lkEngine', ls.engine === 'classic' ? 'classic' : 'cinematic'); set('lkSpace', ls.space || 'auto');
     set('lkSoft', ls.softness ?? L.softness); set('lkGloss', ls.gloss ?? 0); set('lkRough', ls.roughness ?? L.roughness);
     set('lkRim', ls.rim ?? 0); set('lkBounce', ls.bounce ?? L.bounce);
     set('lkGroundOn', !!ls.groundColor); if (ls.groundColor) set('lkGround', ls.groundColor);
@@ -285,7 +287,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
   function syncCine() { const box = q('#lkCineBox'); if (box) box.style.display = q('#lkEngine').value === 'cinematic' ? '' : 'none'; }
   q('#lkEngine').addEventListener('change', () => { syncCine(); status(q('#lkEngine').value === 'cinematic' ? 'Cinematic light: the first light takes a moment while the scan is prepared.' : 'Classic light: the original look.'); });
   syncCine();
-  const LIGHT_IDS = ['lkEngine', 'lkSoft', 'lkGloss', 'lkRough', 'lkRim', 'lkBounce', 'lkGroundOn', 'lkGround', 'lkOn', 'lkAz', 'lkEl', 'lkInt', 'lkCol', 'lkAmb', 'lkAmbCol', 'lk2', 'lkAz2', 'lkEl2', 'lkInt2', 'lkCol2',
+  const LIGHT_IDS = ['lkEngine', 'lkSpace', 'lkSoft', 'lkGloss', 'lkRough', 'lkRim', 'lkBounce', 'lkGroundOn', 'lkGround', 'lkOn', 'lkAz', 'lkEl', 'lkInt', 'lkCol', 'lkAmb', 'lkAmbCol', 'lk2', 'lkAz2', 'lkEl2', 'lkInt2', 'lkCol2',
     'lkExp', 'lkCon', 'lkSat', 'lkWarm', 'lkTint', 'lkBgOn', 'lkBg', 'lkVig', 'lkSh', 'lkShOp', 'lkShSoft', 'lkSelf', 'lkSelfOp', 'lkAo', 'lkContact', 'lkDelight'];
   container.querySelectorAll('[data-mood]').forEach(btn => btn.addEventListener('click', () => {
     const ls = { ...moodSettings(btn.dataset.mood, lightState()), lamps };

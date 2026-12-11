@@ -164,6 +164,12 @@ try {
   assert.equal(cine.s.engine, 'cinematic'); assert.equal(cine.s.gloss, 0.4); assert.equal(cine.s.rim, 0.3);
   assert.ok(cine.prepared, 'scan prepared for cinematic light');
   assert.equal(cine.interior, false, 'a subject on a floor is not a room');
+  // telling it the scan is a room re-prepares it that way
+  await page.evaluate(() => { const el = document.getElementById('lkSpace'); el.value = 'room'; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => [window.panel.getLighting().space, window.panel.lighting._cine.interior]), ['room', true]);
+  await page.evaluate(() => { const el = document.getElementById('lkSpace'); el.value = 'auto'; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(500);
   assert.ok(cine.floor > 0.45, 'open floor lit: ' + cine.floor);
   assert.ok(cine.under < cine.floor - 0.1, `column shadows the floor: ${cine.under.toFixed(2)} vs ${cine.floor.toFixed(2)}`);
   // floor normals face up (smoothed, sign from open air), not down
