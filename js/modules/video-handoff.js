@@ -144,7 +144,7 @@ export class VideoHandoff {
     this._emit();
     // the 3D waits underneath, already on the matched view, hidden until the moment
     if (this.cfg.view) applyView(this.cfg.view);
-    if (this.cfg.style !== 'fade') holdHidden({ style: this.cfg.style }).catch(() => {});
+    this._hold = this.cfg.style !== 'fade' ? holdHidden({ style: this.cfg.style }).catch(() => {}) : null;
     try { v.currentTime = from; } catch (_) {}
     this._prevT = from;
     v.play().catch(() => {});
@@ -184,6 +184,7 @@ export class VideoHandoff {
       const go = el.querySelector('.fh-go'); if (go) go.textContent = 'Loading 3D…';
       await this._waitForSplat();
     }
+    await this._hold;   // the 'hidden' step must be in place before the reveal replaces it (slow phones)
     if (this.cfg.view) applyView(this.cfg.view);
     const dur = this.cfg.duration;
     const fade = Math.min(1100, dur * 0.55);

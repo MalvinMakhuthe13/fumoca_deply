@@ -80,7 +80,12 @@ try {
 
   const wait = (ms) => page.waitForTimeout(ms);
   const mode = () => page.evaluate(() => window.panel.runner?.mode || 'none');
-  const litNow = async () => { await wait(500); return page.evaluate(() => window.lit()); };
+  // Spark re-sorts in a worker after a change: poll until the frame settles (slow CI machines)
+  const litNow = async (want = null) => {
+    let v = 0;
+    for (let k = 0; k < 40; k++) { await wait(200); v = await page.evaluate(() => window.lit()); if (want === null ? k >= 2 : want(v)) break; }
+    return v;
+  };
   const base = await litNow();
   assert.ok(base > 500, 'scan visible: ' + base);
 
@@ -132,7 +137,7 @@ try {
   assert.ok(Math.hypot(cam[0] - 0.4, cam[1] - 0.2, cam[2] - 2.6) < 0.05, 'camera on the saved view: ' + cam);
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.fumoca-handoff')).display), 'none', 'video gone');
   assert.ok(!(await page.evaluate(() => document.documentElement.classList.contains('fumoca-handoff-video'))), 'hotspots back');
-  const inSplat = await litNow();
+  const inSplat = await litNow((v) => v > 500);
   assert.ok(inSplat > 500, 'the subject is the splat now: ' + inSplat);
   assert.equal(await page.evaluate(() => window.mesh.objectModifiers), undefined, 'reveal step removed after the handoff');
   assert.ok(await page.$('.fumoca-handoff-back'), 'back to video button');
@@ -142,7 +147,7 @@ try {
   await page.waitForFunction(() => window.panel.runner?.mode === 'video', null, { timeout: 8000 });
   const vt = await page.evaluate(() => document.querySelector('.fumoca-handoff video').currentTime);
   assert.ok(vt >= 1.0 && vt < 3.5, 'video resumes after the moment: ' + vt);
-  const hidden = await litNow();
+  const hidden = await litNow((v) => v < base * 0.1);
   assert.ok(hidden < base * 0.1, 'splat dissolved under the video: ' + hidden);
   // it must not hand over again just because we passed the moment
   await wait(400);
@@ -151,12 +156,12 @@ try {
   // 8. tap goes to 3D (trigger: both)
   await page.click('.fumoca-handoff .fh-go');
   await page.waitForFunction(() => window.panel.runner?.mode === 'splat', null, { timeout: 8000 });
-  assert.ok((await litNow()) > 500, 'tap brought the splat back');
+  assert.ok((await litNow((v) => v > 500)) > 500, 'tap brought the splat back');
 
   // 9. stop: everything cleaned up, scene visible
   await page.click('#hoStop');
   assert.equal(await page.$('.fumoca-handoff'), null); assert.equal(await page.$('.fumoca-handoff-back'), null);
-  assert.ok((await litNow()) > 500, 'scene visible after stopping');
+  assert.ok((await litNow((v) => v > 500)) > 500, 'scene visible after stopping');
 
   // 10. published-style: auto only, crossfade, the video ends → 3D
   const pub = await page.evaluate(async (u) => {
