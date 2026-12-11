@@ -15,6 +15,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 // Ready-made starting points; everything stays editable.
 const KINDS = {
+  part:     { label: '🧩 Any part (choose how it moves next)', name: 'Part', type: 'hinge', side: 'front', angle: 60, ease: 'ease-in-out', duration: 1.0 },
   carDoor:  { label: 'Car door',        name: 'Driver door', type: 'hinge', side: 'front', angle: 62, ease: 'spring', duration: 1.3 },
   bonnet:   { label: 'Bonnet / hood',   name: 'Bonnet',      type: 'hinge', side: 'back', axisKey: 'x', angle: -55, ease: 'ease-in-out', duration: 1.6 },
   boot:     { label: 'Boot / trunk',    name: 'Boot',        type: 'hinge', side: 'top', axisKey: 'x', angle: 60, ease: 'ease-in-out', duration: 1.6 },
@@ -83,6 +84,32 @@ export function mountPartsPanel(container, { onStatus } = {}) {
           </div>
         </div>
         <button type="button" class="ac-btn full" id="ptKitDemo" style="margin-top:6px;display:none">▶ Play the product demo</button>
+      </div>
+    </div>
+    <div class="section" id="ptVidSec">
+      <div class="sec-head"><span class="sec-label">🎥 Learn a motion from a video</span><span class="sec-badge">NO AI</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div id="ptVid">
+                    <div class="hint">Film the real thing opening (a car door, a bin lid, a drawer, a flip phone) with the phone held still. Fumoca follows it and copies its real timing, no AI. You don&rsquo;t need a part yet: save it as a feel and use it on any part later.</div>
+          <button type="button" class="ac-btn full" id="ptVidPick" style="margin-top:4px">＋ Choose a video</button>
+          <input type="file" id="ptVidFile" accept="video/*,.mp4,.mov,.webm" hidden>
+          <div id="ptVidStage" style="display:none;margin-top:6px">
+            <canvas id="ptVidCanvas" style="width:100%;border-radius:8px;touch-action:none;cursor:crosshair;background:#000"></canvas>
+            <div class="hint" id="ptVidHint">Drag a box around the part that moves, as it is at the start.</div>
+            <button type="button" class="ac-btn lime full" id="ptVidLearn" disabled>Learn the motion</button>
+          </div>
+          <div id="ptVidResult" style="display:none;margin-top:6px">
+            <canvas id="ptVidGraph" width="300" height="80" style="width:100%;background:#11151a;border-radius:8px"></canvas>
+            <div class="hint" id="ptVidInfo"></div>
+            <button type="button" class="ac-btn lime full" id="ptVidUse">Use on this part</button>
+            <div class="hint" id="ptVidUseHint" style="display:none">Pick or make a part below to use it on, or save it as a feel.</div>
+            <div style="display:flex;gap:6px;margin-top:4px"><input id="ptVidName" class="ac-input" placeholder="Name this feel (e.g. Car door)" maxlength="40" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptVidSave">Save feel</button></div>
+          </div>
+          <div id="ptFeelRow" style="display:none;margin-top:6px">
+            <div class="ctrl-row"><span class="ctrl-label">Learned feels (use on any part)</span></div>
+            <div style="display:flex;gap:6px"><select id="ptFeelSel" class="ac-select" style="flex:1"></select><button type="button" class="ac-btn" id="ptFeelUse">Use</button></div>
+          </div>
+        </div>
       </div>
     </div>
     <div class="section">
@@ -171,27 +198,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn" id="ptActClear" style="flex:1;display:none">Use Speed / Feel again</button>
         </div>
         <div class="hint" id="ptActInfo"></div>
-        <div id="ptVid" style="margin-top:8px;padding:8px;border:1px solid #2b313a;border-radius:10px">
-          <div class="ctrl-row"><span class="ctrl-label">🎥 Learn it from a video</span></div>
-          <div class="hint">Film the real thing opening (a car door, a lid, a drawer) with the phone held still, from where the part moves across the picture. Fumoca follows it and copies its real timing: no AI.</div>
-          <button type="button" class="ac-btn full" id="ptVidPick" style="margin-top:4px">＋ Choose a video</button>
-          <input type="file" id="ptVidFile" accept="video/*,.mp4,.mov,.webm" hidden>
-          <div id="ptVidStage" style="display:none;margin-top:6px">
-            <canvas id="ptVidCanvas" style="width:100%;border-radius:8px;touch-action:none;cursor:crosshair;background:#000"></canvas>
-            <div class="hint" id="ptVidHint">Drag a box around the part that moves, as it is at the start.</div>
-            <button type="button" class="ac-btn lime full" id="ptVidLearn" disabled>Learn the motion</button>
-          </div>
-          <div id="ptVidResult" style="display:none;margin-top:6px">
-            <canvas id="ptVidGraph" width="300" height="80" style="width:100%;background:#11151a;border-radius:8px"></canvas>
-            <div class="hint" id="ptVidInfo"></div>
-            <button type="button" class="ac-btn lime full" id="ptVidUse">Use on this part</button>
-            <div style="display:flex;gap:6px;margin-top:4px"><input id="ptVidName" class="ac-input" placeholder="Name this feel (e.g. Car door)" maxlength="40" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptVidSave">Save feel</button></div>
-          </div>
-          <div id="ptFeelRow" style="display:none;margin-top:6px">
-            <div class="ctrl-row"><span class="ctrl-label">Learned feels (use on any part)</span></div>
-            <div style="display:flex;gap:6px"><select id="ptFeelSel" class="ac-select" style="flex:1"></select><button type="button" class="ac-btn" id="ptFeelUse">Use</button></div>
-          </div>
-        </div>
+        <button type="button" class="ac-btn full" id="ptVidJump" style="margin-top:8px">🎥 Learn this part&rsquo;s motion from a video…</button>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn lime" id="ptPlay" style="flex:1">▶ Open / close</button>
           <button type="button" class="ac-btn" id="ptFlip" style="flex:1" title="Swings or slides the wrong way? Reverse it.">⇄ Other way</button>
@@ -382,6 +389,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   function edit(id) {
     editing = parts.find(p => p.id === id) || null;
     q('#ptEditSec').style.display = editing ? '' : 'none';
+    syncVidUse();
     if (!editing) return;
     const m = editing.motion, span = boxSpan(editing);
     q('#ptEditTitle').textContent = editing.name;
@@ -745,6 +753,17 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     } catch (err) { status(err.message || String(err)); }
     finally { q('#ptVidLearn').disabled = false; }
   });
+  // The video section lives at the top of the tab; using a motion needs a part.
+  function syncVidUse() {
+    const has = !!editing;
+    q('#ptVidUse').disabled = !has; q('#ptFeelUse').disabled = !has;
+    q('#ptVidUse').textContent = has ? `Use on “${editing.name}”` : 'Use on this part';
+    q('#ptVidUseHint').style.display = has ? 'none' : '';
+  }
+  q('#ptVidJump').addEventListener('click', () => {
+    const sec = q('#ptVidSec'); sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    sec.classList.remove('fumoca-flash'); void sec.offsetWidth; sec.classList.add('fumoca-flash');
+  });
   q('#ptVidUse').addEventListener('click', () => applyCurve(learned, 'Learned'));
   q('#ptVidSave').addEventListener('click', () => {
     if (!learned) return;
@@ -753,7 +772,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     status(`Saved “${name}”. Pick it under Learned feels to give any part this motion.`);
   });
   q('#ptFeelUse').addEventListener('click', () => { const f = loadFeels()[+q('#ptFeelSel').value]; if (f) applyCurve(f.curve, `“${f.name}”`); });
-  renderFeels();
+  renderFeels(); syncVidUse();
 
   // ── Games: pick things up ──
   let play = null;
