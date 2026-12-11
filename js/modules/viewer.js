@@ -1,5 +1,9 @@
 import r2 from '../r2Client.js';
-import * as Gaussiannif_files3D from 'https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js';
+// The legacy renderer loads only when it's used: a CDN hiccup must not stop
+// the whole viewer (Spark, published pages, local demos) from loading.
+const LEGACY_SPLATS_URL = 'https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js';
+let Gaussiannif_files3D = null;
+const loadLegacySplats = async () => (Gaussiannif_files3D ||= await import(LEGACY_SPLATS_URL));
 import * as THREE from 'three';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -2294,6 +2298,7 @@ async function mountInteractiveViewer(forceReload = false) {
   if (forceReload) await destroyViewer();
   setLoading(forceReload ? 'Refreshing cleanup…' : 'Loading interactive nif…');
   try {
+    await loadLegacySplats();
     viewerInstance = new Gaussiannif_files3D.Viewer({
       rootElement: stageHost || stageEl,
       cameraUp: [0, -1, -0.6],
