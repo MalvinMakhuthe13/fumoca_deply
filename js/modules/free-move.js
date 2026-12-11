@@ -8,7 +8,7 @@
  * Writes in place to the live Spark mesh (setSplat), the same way moving
  * parts do, and plays in the published viewer.
  */
-import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
+import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { normalizeSoundFile, SOUNDS } from './part-animator.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(x => Number.isFinite(+x));
@@ -110,11 +110,19 @@ export function falloff(d, radius, soft) {
 }
 
 /** Splats each pin reaches, with weights — found once per pin shape. */
-export function pinReach(positions, count, pins) {
+/** Deleted splats stay in the mesh (hidden) so indices match the editor; they don't follow a pin. */
+export function hiddenTest(rest) {
+  const S = globalThis.S, op = rest?.opacity;
+  if (S?.alive?.length === rest?.count) return (i) => !S.alive[i];
+  return op ? (i) => op[i] < 0.004 : null;
+}
+
+export function pinReach(positions, count, pins, skip = null) {
   const touched = new Map();
   pins.forEach((p, k) => {
     const [ax, ay, az] = p.at, r = p.radius, r2 = r * r;
     for (let i = 0; i < count; i++) {
+      if (skip && skip(i)) continue;
       const dx = positions[i * 3] - ax, dy = positions[i * 3 + 1] - ay, dz = positions[i * 3 + 2] - az;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= r2) continue;
@@ -184,7 +192,7 @@ export class FreeMover {
     this.clips = next;
     for (const c of next.values()) {
       const key = reachKey(c);
-      if (this.reach.get(c.id)?.key !== key) this.reach.set(c.id, { key, ...pinReach(this.rest.positions, this.rest.count, c.pins) });
+      if (this.reach.get(c.id)?.key !== key) this.reach.set(c.id, { key, ...pinReach(this.rest.positions, this.rest.count, c.pins, hiddenTest(this.rest)) });
     }
     this.reapply();
   }
@@ -207,12 +215,12 @@ export class FreeMover {
     return s;
   }
   _put(splats, i, x, y, z, q) {
-    const r = this.rest, C = this._colors(), { c, s, q: Q, col } = this._v;
+    const r = this.rest, C = this._colors(), { c, s, q: Q, col } = this._v, A = aliveMask(r);
     let rq = [r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]];
     if (q) rq = qmul(q, rq);
     c.set(x, y, z); s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
     Q.set(rq[0], rq[1], rq[2], rq[3]); col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-    splats.setSplat(i, c, s, Q, r.opacity[i], col);
+    splats.setSplat(i, c, s, Q, A && !A[i] ? 0 : r.opacity[i], col);
   }
   _writeRest(idx) {
     if (!idx?.length) return;

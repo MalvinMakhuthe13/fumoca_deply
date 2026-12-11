@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { restoreRigOnViewer, SplatRigDriver, fitTemplate, readRest, normalizeRigState, poseToLocal } from '../js/modules/splat-rig-driver.js';
+import { restoreRigOnViewer, SplatRigDriver, fitTemplate, looksUpsideDown, readRest, normalizeRigState, poseToLocal } from '../js/modules/splat-rig-driver.js';
 import { qFromEulerDeg, presetClip, normalizeClip, sampleClip } from '../js/modules/splat-rig.js';
 
 class V3 { constructor(x=0,y=0,z=0){this.x=x;this.y=y;this.z=z;} set(x,y,z){this.x=x;this.y=y;this.z=z;return this;} }
@@ -110,5 +110,25 @@ mesh.data.forEach((v, i) => v.c.forEach((x, k) => assert.ok(Math.abs(x - origina
   d4.applyPose({ top: qFromEulerDeg(0, 0, 179), __root: [0, 0, 0] });
   assert.ok(Math.min(...m4.data.map(r => r.c[1])) > -0.02, 'a bone swung into the floor lifts the body');
   assert.ok(normalizeClip({ duration: 1, tracks: {}, root: [{ t: 0, p: [1e9, 0, 0] }, { t: 'x', p: [0, 0, 0] }] }, r4).root === undefined, 'bad root keys dropped');
+}
+{
+  // a standing person (narrow head on top, two legs apart) beside a big wall that was deleted
+  const pts = [], op = [];
+  const add = (x, y, z, o = 1) => { pts.push(x, y, z); op.push(o); };
+  for (let i = 0; i < 4000; i++) { const t = i / 4000, y = t * 1.8; // 0 feet .. 1.8 head top
+    if (y < 0.9) { const leg = i % 2 ? -0.15 : 0.15; add(leg + Math.sin(i) * 0.05, y, Math.cos(i) * 0.05); }
+    else if (y < 1.55) add(Math.sin(i * 7) * 0.22, y, Math.cos(i * 7) * 0.12);
+    else add(Math.sin(i * 3) * 0.09, y, Math.cos(i * 3) * 0.09); }
+  for (let i = 0; i < 6000; i++) add(-5 + (i % 100) / 10, -3 + Math.floor(i / 100) / 6, 3, 0); // deleted wall: hidden
+  const mk = (sign) => { const P = new Float32Array(pts); for (let i = 1; i < P.length; i += 3) if (op[(i - 1) / 3]) P[i] *= sign; return { count: op.length, positions: P, opacity: new Float32Array(op) }; };
+  const up = mk(1), down = mk(-1);
+  assert.equal(looksUpsideDown(up).flipped, false, 'upright person is not flipped');
+  assert.equal(looksUpsideDown(down).flipped, true, 'Y-down person is caught');
+  const r = fitTemplate('human', up), head = r.bones.find(b => b.name === 'head');
+  assert.ok(head.head[1] > 1.3 && head.tail[1] < 2.0, 'deleted wall ignored: head bone sits on the head ' + head.head[1]);
+  const rd = fitTemplate('human', down, [0, 0, 0, 1], { flip: true }), hd = rd.bones.find(b => b.name === 'head');
+  assert.ok(hd.head[1] < -1.3 && hd.head[1] > -2.0, 'flipped fit puts the head at the bottom of a Y-down scan ' + hd.head[1]);
+  const kept = fitTemplate('human', { ...up, opacity: null }, [0, 0, 0, 1], { keep: (i) => op[i] > 0 });
+  assert.ok(Math.abs(kept.bones.find(b => b.name === 'head').head[1] - head.head[1]) < 1e-6, 'keep() does the same as hidden opacity');
 }
 console.log('splat-rig-driver: all tests passed');

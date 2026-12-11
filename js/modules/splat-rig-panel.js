@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { TEMPLATES, PRESETS_FOR, presetClip, normalizeClip, sampleClip, sampleRoot, solvePose, posedJoints, qFromEulerDeg, qIdentity, quatToEulerDeg } from './splat-rig.js';
-import { SplatRigDriver, fitTemplate, uprightFrame, poseToLocal, normalizeRigState, readRest } from './splat-rig-driver.js';
+import { SplatRigDriver, fitTemplate, looksUpsideDown, uprightFrame, poseToLocal, normalizeRigState, readRest } from './splat-rig-driver.js';
 import { MotionRecorder, toRigClip } from './motion-recorder.js';
 
 const EPS = 1e-6;
@@ -28,6 +28,7 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
         <select id="rigTemplate" class="ac-select" style="width:100%">${Object.entries(TEMPLATES).map(([k, t]) => `<option value="${k}">${esc(t.label)}</option>`).join('')}</select>
         <button type="button" class="ac-btn lime full" id="rigFit" style="margin-top:6px">Add skeleton</button>
         <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="rigShowBones" checked> Show bones</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" title="Some scans are saved upside down. Ticked, the head bone goes at the other end."><input type="checkbox" id="rigFlip"> Scan is upside down (refits the skeleton)</label>
       </div>
     </div>
     <div class="section" id="rigBonesSection" style="display:none">
@@ -97,10 +98,11 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
   const currentRoot = () => (clip ? sampleRoot(clip, time) : [0, 0, 0]).map((v, i) => v + manualRoot[i]);
   const currentPose = () => ({ ...(clip ? sampleClip(clip, time) : {}), ...manualPose(), __root: clip ? sampleRoot(clip, time) : [0, 0, 0] });
 
-  function uprightBounds(rest, frame) {
+  function uprightBounds(rest, frame, keep = null) {
     const n = rest.count, step = Math.max(1, Math.floor(n / 40000));
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n; i += step) {
+      if (keep && !keep(i)) continue;
       const p = rotVec(frame, [rest.positions[i * 3], rest.positions[i * 3 + 1], rest.positions[i * 3 + 2]]);
       for (let k = 0; k < 3; k++) { if (p[k] < min[k]) min[k] = p[k]; if (p[k] > max[k]) max[k] = p[k]; }
     }
@@ -238,7 +240,7 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
   }
 
   // ── actions ──
-  async function fit() {
+  async function fit({ fromToggle = false } = {}) {
     let mesh = sparkMesh();
     if (!mesh) {
       status('Turning Photoreal (Spark) on — the rig moves the photoreal splats…');
@@ -249,15 +251,22 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
     const rest = readRest(mesh);
     if (!rest) { status('The splat is still loading. Try again in a moment.'); return; }
     driver?.reset(); driver = null;
-    const frame = uprightFrame(THREE, mesh);
-    rig = fitTemplate(q('#rigTemplate').value, rest, frame);
-    bounds = uprightBounds(rest, frame);
+    const frame = uprightFrame(THREE, mesh), tpl = q('#rigTemplate').value;
+    // only what's left after deleting: the mesh keeps deleted splats (hidden) so indices still match
+    const S = window.S, keep = S?.alive?.length === rest.count ? (i) => S.alive[i] && !S.layerHidden?.[i] : null;
+    if (keep && rest.opacity) for (let i = 0; i < rest.count; i++) if (!keep(i)) rest.opacity[i] = 0;
+    let flip = q('#rigFlip').checked, guessed = false;
+    if (!fromToggle && tpl === 'human') { try { flip = looksUpsideDown(rest, frame, keep).flipped; guessed = flip; q('#rigFlip').checked = flip; } catch (_) {} }
+    try { rig = fitTemplate(tpl, rest, frame, { keep, flip }); }
+    catch (e) { status(e.message); return; }
+    bounds = uprightBounds(rest, rig.frame, keep);
     clip = null; time = 0; selected = 0;
     for (const k of Object.keys(manual)) delete manual[k];
     const t0 = performance.now();
     ensureDriver({ rest });
     renderAll(); apply(); changed();
-    status(`Skeleton added: ${rig.bones.length} bones, ${rest.count.toLocaleString()} splats skinned in ${Math.round(performance.now() - t0)} ms. Drag the joint sliders to line the bones up with the body.`);
+    const used = keep ? S.alive.reduce((a, v) => a + (v ? 1 : 0), 0) : rest.count;
+    status(`Skeleton added: ${rig.bones.length} bones on ${used.toLocaleString()} splats in ${Math.round(performance.now() - t0)} ms.${guessed ? ' This scan looks upside down, so the head goes at the other end (untick “upside down” if that’s wrong).' : ''} Drag the joint sliders to line the bones up with the body.`);
   }
 
   function togglePlay() {
@@ -404,7 +413,8 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
   }
   q('#rigActRec').addEventListener('click', () => (recorder.recording || actCount ? stopRecording() : startRecording()));
 
-  q('#rigFit').addEventListener('click', fit);
+  q('#rigFit').addEventListener('click', () => fit());
+  q('#rigFlip').addEventListener('change', () => { if (rig) fit({ fromToggle: true }); });
   q('#rigGround').addEventListener('change', (e) => { ground = e.target.checked; if (driver) { driver.groundCollision = ground; if (!driver.playing) apply(); } changed(); });
   q('#rigShowBones').addEventListener('change', drawOverlay);
   q('#rigBone').addEventListener('change', (e) => { selected = +e.target.value; renderBoneControls(); drawOverlay(); });

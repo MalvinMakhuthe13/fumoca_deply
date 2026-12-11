@@ -11,7 +11,7 @@
  * stops:[{id,name,position,yaw,pitch}], start }.
  */
 import { pickSplat } from './scan-link.js';
-import { readRest } from './splat-rig-driver.js';
+import { readRest, aliveMask } from './splat-rig-driver.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const num = (v, lo, hi, d) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, +v)) : d);
@@ -142,14 +142,14 @@ export class TourController {
   setCutaway(on) {
     const c = this._cutList(); if (!c || c.on === on) return;
     const splats = this.mesh.packedSplats || this.mesh.splats; if (!splats?.setSplat) return;
-    const T = this.THREE, r = c.rest, v = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion(), col = new T.Color();
+    const T = this.THREE, r = c.rest, A = aliveMask(r), v = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion(), col = new T.Color();
     const lit = globalThis._fumocaLightingByMesh?.get?.(this.mesh), C = lit?.settings?.enabled && lit.lit?.length === r.colors.length ? lit.lit : r.colors;
     for (const i of c.idx) {
       v.set(r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]);
       sc.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, v, sc, q, on ? 0 : r.opacity[i], col);
+      splats.setSplat(i, v, sc, q, on || (A && !A[i]) ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true; this.mesh.updateVersion?.();
     c.on = on;

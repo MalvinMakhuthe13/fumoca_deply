@@ -130,7 +130,8 @@ export function mountMotionExtras(container, { onStatus } = {}) {
     if (!rest) {
       rest = readRest(mesh); if (!rest) return null;
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], step = Math.max(1, Math.floor(rest.count / 20000));
-      for (let i = 0; i < rest.count; i += step) for (let k = 0; k < 3; k++) { const v = rest.positions[i * 3 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+      const S = window.S, gone = S?.alive?.length === rest.count ? (i) => !S.alive[i] : (i) => rest.opacity?.[i] < 0.004;
+      for (let i = 0; i < rest.count; i += step) { if (gone(i)) continue; for (let k = 0; k < 3; k++) { const v = rest.positions[i * 3 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } }
       size = Math.max(1e-4, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]));
     }
     return rest;

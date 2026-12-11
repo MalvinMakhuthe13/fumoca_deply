@@ -12,7 +12,7 @@
  * on a plane parented to the mesh — so the shadow follows the splats, the
  * platform and the turntable.
  */
-import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
+import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 
 export const DEFAULT_LIGHTING = Object.freeze({
   version: 2, enabled: false, preset: 'custom',
@@ -618,14 +618,14 @@ export class SplatLighting {
       globalThis.dispatchEvent?.(new CustomEvent('fumoca:lightingApplied', { detail: this.settings }));
       return;
     }
-    const { THREE } = this, r = this.rest;
+    const { THREE } = this, r = this.rest, A = aliveMask(r);
     const c = new THREE.Vector3(), sc = new THREE.Vector3(), q = new THREE.Quaternion(), col = new THREE.Color();
     for (let i = 0; i < r.count; i++) {
       c.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
       sc.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(this.lit[i * 3], this.lit[i * 3 + 1], this.lit[i * 3 + 2]);
-      splats.setSplat(i, c, sc, q, r.opacity[i], col);
+      splats.setSplat(i, c, sc, q, A && !A[i] ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true;
     this.mesh.updateVersion?.();

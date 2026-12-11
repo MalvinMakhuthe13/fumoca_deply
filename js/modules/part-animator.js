@@ -12,7 +12,7 @@
  * open ↔ closed with easing — no swapping whole files.
  */
 import { normalizeCurve, curveAt } from './motion-recorder.js';
-import { readRest, refreshRestGeometry } from './splat-rig-driver.js';
+import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -258,6 +258,75 @@ export function partMembers(positions, count, part) {
  * along it. side: left | right | top | bottom | front | back (y up, x right,
  * z towards the default camera).
  */
+// ── hinges that fit the real panel (a scanned car is rarely lined up with the axes) ──
+const v3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
+function eig3(C) {   // Jacobi: eigenvectors of a symmetric 3×3, sorted large → small
+  const a = C.map(r => r.slice()), V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 30; sweep++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+    if (Math.abs(a[p][q]) < 1e-15) continue;
+    const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+    for (let k = 0; k < 3; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq; }
+    for (let k = 0; k < 3; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk; }
+    for (let k = 0; k < 3; k++) { const vkp = V[k][p], vkq = V[k][q]; V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq; }
+  }
+  return [0, 1, 2].map(i => ({ val: a[i][i], vec: [V[0][i], V[1][i], V[2][i]] })).sort((x, y) => y.val - x.val);
+}
+/**
+ * The hinge of a scanned panel, from its own shape:
+ *   door    vertical axis at the edge farther from the object's middle (a car door's front edge),
+ *           swinging away from the object
+ *   hatch   across the panel at its top edge (a boot / tailgate), lifting up
+ *   bonnet  across the panel at the edge nearer the middle (the windscreen), lifting up
+ *   lid     across the panel at the edge farther from the viewer (the back), lifting up
+ * `centre` is the object's middle, `up` the scene's up, `viewer` the camera. Returns { pivot, axis, angle }.
+ */
+export function fitPanelHinge(positions, indices, mode, { up = [0, 1, 0], centre = null, viewer = null, angle = 60 } = {}) {
+  const st = Math.max(1, Math.floor(indices.length / 6000)), pts = [];
+  for (let k = 0; k < indices.length; k += st) { const i = indices[k]; pts.push([positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]); }
+  if (pts.length < 6) return null;
+  const c = [0, 1, 2].map(k => pts.reduce((a, p) => a + p[k], 0) / pts.length);
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const p of pts) { const d = v3.sub(p, c); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += d[i] * d[j]; }
+  const E = eig3(C), n = v3.norm(E[2].vec), U = v3.norm(up), mid = centre || c;
+  const ext = (dir) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { const t = v3.dot(v3.sub(p, c), dir); if (t < lo) lo = t; if (t > hi) hi = t; } return [lo, hi]; };
+  let axis, pivot;
+  const horiz = (v) => v3.norm(v3.sub(v, v3.mul(U, v3.dot(v, U))));
+  if (mode === 'door') {
+    axis = U;
+    const h = horiz(v3.cross(U, n)), [lo, hi] = ext(h);
+    const a = v3.add(c, v3.mul(h, lo)), b = v3.add(c, v3.mul(h, hi));
+    pivot = lenH(v3.sub(a, mid), U) > lenH(v3.sub(b, mid), U) ? a : b;   // the edge farther from the middle
+  } else {
+    const flat = Math.abs(v3.dot(n, U)) > 0.85;
+    axis = flat ? horiz(Math.abs(v3.dot(v3.norm(E[0].vec), U)) < 0.9 ? E[0].vec : E[1].vec) : horiz(v3.cross(U, n));
+    const t = v3.norm(v3.cross(n, axis)), [lo, hi] = ext(t), a = v3.add(c, v3.mul(t, lo)), b = v3.add(c, v3.mul(t, hi));
+    if (mode === 'hatch') pivot = v3.dot(a, U) > v3.dot(b, U) ? a : b;
+    else if (mode === 'bonnet') pivot = lenH(v3.sub(a, mid), U) < lenH(v3.sub(b, mid), U) ? a : b;
+    else pivot = viewer ? (dist(a, viewer) > dist(b, viewer) ? a : b) : (v3.dot(a, U) > v3.dot(b, U) ? a : b);
+  }
+  // which way to turn: the free edge goes up (lids) or away from the middle (doors)
+  const free = v3.add(c, v3.sub(c, pivot));
+  const rot = (deg) => { const q = axisAngleQuat(axis, deg * Math.PI / 180); return v3.add(rotate(q, v3.sub(free, pivot)), pivot); };
+  const score = (p) => (mode === 'door' ? lenH(v3.sub(p, mid), U) : v3.dot(p, U));
+  const mag = Math.abs(angle);
+  return { pivot, axis, angle: score(rot(mag)) >= score(rot(-mag)) ? mag : -mag };
+}
+const lenH = (d, U) => { const v = [d[0] - U[0] * (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]), d[1] - U[1] * (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]), d[2] - U[2] * (d[0] * U[0] + d[1] * U[1] + d[2] * U[2])]; return Math.hypot(v[0], v[1], v[2]); };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** Which way is up in a scan (±y): a scene carries its stuff near the floor, not the ceiling or sky. */
+export function guessSceneUp(positions, alive = null) {
+  const n = positions.length / 3, st = Math.max(1, Math.floor(n / 80000)), ys = [];
+  for (let i = 0; i < n; i += st) if (!alive || alive[i]) ys.push(positions[i * 3 + 1]);
+  ys.sort((a, b) => a - b);
+  if (ys.length < 50) return [0, 1, 0];
+  const lo = ys[Math.floor(ys.length * 0.02)], hi = ys[Math.floor(ys.length * 0.98)], span = hi - lo || 1;
+  let low = 0, high = 0; for (const y of ys) { const t = (y - lo) / span; if (t < 0.3) low++; else if (t > 0.7) high++; }
+  return high > low * 1.3 ? [0, -1, 0] : [0, 1, 0];
+}
+
 export function suggestHinge(box, side = 'left') {
   const { min, max } = box, c = min.map((v, i) => (v + max[i]) / 2);
   const spans = max.map((v, i) => v - min[i]);
@@ -325,7 +394,7 @@ export class PartAnimator {
   _write(members, part, t = 0, off = null) {
     const splats = this.mesh.packedSplats || this.mesh.splats;
     if (!splats?.setSplat) throw new Error('This Spark build cannot move splats in place.');
-    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v;
+    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, A = aliveMask(r);
     const tf = part && t ? partTransform(part, t) : null;
     for (const i of members) {
       const p = [r.positions[i * 3], r.positions[i * 3 + 1], r.positions[i * 3 + 2]];
@@ -338,7 +407,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(rq[0], rq[1], rq[2], rq[3]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true;
     this.mesh.updateVersion?.();
@@ -348,7 +417,7 @@ export class PartAnimator {
   _writeStrands(e, t) {
     const st = e.strands; if (!st?.idx.length) return;
     const splats = this.mesh.packedSplats || this.mesh.splats;
-    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, m = e.part.motion;
+    const r = this.rest, C = this._colors(), { c, s, q, col } = this._v, m = e.part.motion, A = aliveMask(r);
     const u = pickPhases(t).lift, pull = strandPull(u) * m.stretch;
     const tf = pull > 0 ? pickTransform(m, u) : null;
     for (let k = 0; k < st.idx.length; k++) {
@@ -366,7 +435,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3] * grow, r.scales[i * 3 + 1] * grow, r.scales[i * 3 + 2] * grow);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
     }
     splats.needsUpdate = true;
   }
@@ -407,7 +476,10 @@ export class PartAnimator {
     if (this._frame) return this._frame;
     const r = this.rest, n = r.count, st = Math.max(1, Math.floor(n / 50000)), c = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     let k = 0;
-    for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    // deleted splats stay in the mesh (hidden) so indices match the editor: they don't count
+    const S = globalThis.S, gone = S?.alive?.length === n ? (i) => !S.alive[i] : (i) => r.opacity?.[i] < 0.004;
+    for (let i = 0; i < n; i += st) { if (gone(i)) continue; k++; for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } }
+    if (!k) { for (let i = 0; i < n; i += st, k++) for (let a = 0; a < 3; a++) { const v = r.positions[i * 3 + a]; c[a] += v; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } }
     return (this._frame = { c: c.map(v => v / Math.max(1, k)), size: Math.max(...hi.map((v, a) => v - lo[a])) || 1 });
   }
   /** Which way and how far a part goes when fully exploded. */

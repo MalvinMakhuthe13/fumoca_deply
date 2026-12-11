@@ -6,7 +6,7 @@
  */
 import { GrabWorld } from './grab-play.js';
 
-export function startGrabPlay(THREE, { mesh, animator, camera, controls = null, dom, toastRoot = document.body } = {}) {
+export function startGrabPlay(THREE, { mesh, animator, camera, controls = null, dom, toastRoot = document.body, knownUp = false } = {}) {
   if (!mesh || !animator || !dom) return null;
   const grabs = () => [...animator.parts.values()].filter(e => e.part.motion.type === 'grab');
   if (!grabs().length) return null;
@@ -21,8 +21,12 @@ export function startGrabPlay(THREE, { mesh, animator, camera, controls = null, 
     mesh.updateMatrixWorld?.(true);
     inv.copy(mesh.matrixWorld).invert();
     const up = new THREE.Vector3(0, 1, 0).transformDirection(inv);   // the scene's up, in the splat's own space
-    world = new GrabWorld({ positions: animator.rest.positions, count: animator.rest.count, opacity: animator.rest.opacity },
-      grabs().map(e => ({ id: e.part.id, members: e.members, goal: e.part.goal })), { up: [up.x, up.y, up.z] });
+    // deleted splats stay in the mesh (hidden) so indices match the editor: they mustn't collide
+    const r = animator.rest, S = globalThis.S;
+    let opacity = r.opacity;
+    if (S?.alive?.length === r.count) { opacity = new Float32Array(r.count); for (let i = 0; i < r.count; i++) opacity[i] = S.alive[i] ? (r.opacity ? r.opacity[i] : 1) : 0; }
+    world = new GrabWorld({ positions: r.positions, count: r.count, opacity },
+      grabs().map(e => ({ id: e.part.id, members: e.members, goal: e.part.goal })), { up: [up.x, up.y, up.z], knownUp: !!(S?._sitFlat || knownUp) });
     return world;
   }
   const toWorld = (p) => v3.set(p[0], p[1], p[2]).applyMatrix4(mesh.matrixWorld).clone();
