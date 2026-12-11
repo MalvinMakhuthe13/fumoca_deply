@@ -2,7 +2,7 @@
  * Studio "Repair" section: Fast Fill and Clone Stamp (see splat-repair.js).
  * Every change is one undo step; new splats are full copies of real ones.
  */
-import { fastFill, cloneStamp, surfaceFill, planSurfaceFill } from './splat-repair.js';
+import { fastFill, cloneStamp, surfaceFill, planSurfaceFill, patchFromSource, findPatchSource } from './splat-repair.js';
 
 export function mountRepairPanel(body) {
   if (!body || body.dataset.mounted) return null;
@@ -16,6 +16,16 @@ export function mountRepairPanel(body) {
     <div class="ctrl-row"><span class="ctrl-label">Density</span><span class="ctrl-val" id="rpDensVal">1.0×</span></div>
     <input type="range" id="rpDens" min="50" max="200" value="100" style="width:100%">
     <button type="button" class="ac-btn lime full" id="rpFill" style="margin-top:4px">🩹 Fast Fill selection</button>
+    <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🩹 Patch</span><span class="ctrl-val">COPY A CLEAN AREA OVER IT</span></div>
+    <div class="hint">The cleanest way to remove a logo, sticker, stain or scuff. <b>Select it</b> (brush, lasso or box, any shape), press <b>Patch from…</b>, then <b>click a clean spot of the same material</b>. That same shape of real splats is copied over it, bent onto the surface, so colour, shine and weave match exactly.</div>
+    <div style="display:flex;gap:6px;margin-top:4px">
+      <button type="button" class="ac-btn lime" id="rpPatchAuto" style="flex:1" title="Fumoca picks the best clean spot of the same surface">✨ Patch (find a clean spot)</button>
+      <button type="button" class="ac-btn" id="rpPatch" style="flex:1">🩹 Patch from… (click one)</button>
+    </div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="rpHeal" checked> Heal: match the copy's light and colour to around it</label>
+    <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Turn the copy</span><span class="ctrl-val" id="rpTurnVal">0°</span></div>
+    <input type="range" id="rpTurn" min="-180" max="180" step="5" value="0" style="width:100%" title="Line the weave, grain or stripes up with the surface around it">
+    <button type="button" class="ac-btn full" id="rpPatchAgain" style="margin-top:4px" disabled>↺ Try another spot</button>
     <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🎨 Content-Aware Fill</span><span class="ctrl-val">DEEP FILL · NO GPU</span></div>
     <div class="hint">For patterns and detail Fast Fill can't copy (brick lines, stitching, labels, wood grain). Select it (or a hole's edge). Fumoca flattens the surface there into a picture made of the splats' own colours, fills it the way Photoshop's Content-Aware Fill does (patch matching, no AI, no GPU), and repaints the splats from it, adding splats only where there is a real hole. It's the surface itself, so it looks right from every side. Nothing else is touched.</div>
     <button type="button" class="ac-btn lime full" id="rpDeep" style="margin-top:4px">🎨 Content-Aware Fill selection</button>
@@ -146,6 +156,69 @@ export function mountRepairPanel(body) {
       psCtx = null; q('#rpPsIn').disabled = true;
     } catch (e) { status(e.message || String(e), 'warn'); }
   });
+
+  // ── Patch: copy a clean area over the selection ──
+  let wantPatch = false, lastPatch = null;
+  const vpEl = document.getElementById('viewport');
+  const vdir = () => { const c = window.camera; if (!c) return null; const d = new c.position.constructor(); c.getWorldDirection(d); return [d.x, d.y, d.z]; };
+  function setWantPatch(on) {
+    wantPatch = on;
+    q('#rpPatch').textContent = on ? 'Click a clean spot… (Esc cancels)' : '🩹 Patch from… (click one)';
+    if (vpEl) vpEl.style.cursor = on ? 'copy' : '';
+  }
+  function doPatch(sel, from, turnDeg, label = 'Patch') {
+    const s = S();
+    window.beginStudioHistory?.(label);
+    try {
+      const t0 = performance.now();
+      const r = patchFromSource(s, sel, from, { viewDir: vdir(), turnDeg, heal: q('#rpHeal').checked });
+      finish();
+      lastPatch = { sel, from, turnDeg };
+      q('#rpPatchAgain').disabled = false;
+      status(`Patched: removed ${r.removed.toLocaleString()} and copied ${r.copied.toLocaleString()} real splats from the clean spot in ${Math.round(performance.now() - t0)} ms. Use “Turn the copy” to line up the weave, or try another spot. Ctrl+Z undoes.`, 'ok');
+    } catch (e) { window.cancelStudioHistory?.(); throw e; }
+  }
+  const undo = () => new Promise(res => { document.getElementById('undoBtn')?.click(); setTimeout(res, 120); });
+  q('#rpPatch').addEventListener('click', () => {
+    if (wantPatch) { setWantPatch(false); return; }
+    const s = S(); if (!s?.alive) { status('Load a scan first.', 'warn'); return; }
+    const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box), then press Patch from…', 'warn'); return; }
+    lastPatch = { sel, from: null, turnDeg: +q('#rpTurn').value };
+    setWantPatch(true); status('Now click a clean spot of the same material (as big as the area).');
+  });
+  vpEl?.addEventListener('pointerdown', (ev) => {
+    if (!wantPatch || ev.button !== 0) return;
+    ev.stopPropagation(); ev.preventDefault();
+    const h = window.FumocaPickSplat?.(ev.clientX, ev.clientY);
+    if (!h?.point) { status('Click right on the surface.', 'warn'); return; }
+    setWantPatch(false);
+    try { doPatch(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpTurn').value); }
+    catch (e) { status(e.message || String(e), 'warn'); }
+  }, true);
+  window.addEventListener('keydown', (ev) => { if (wantPatch && ev.key === 'Escape') { setWantPatch(false); status('Patch cancelled.'); } });
+  q('#rpPatchAuto').addEventListener('click', async () => {
+    const s = S(); if (!s?.alive) { status('Load a scan first.', 'warn'); return; }
+    const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box).', 'warn'); return; }
+    const btn = q('#rpPatchAuto'); btn.disabled = true; status('Looking for the best clean spot of the same surface…');
+    await new Promise(r => setTimeout(r, 30));
+    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpTurn').value }; doPatch(sel, best.from, +q('#rpTurn').value, 'Patch'); }
+    catch (e) { status(e.message || String(e), 'warn'); }
+    finally { btn.disabled = false; }
+  });
+  q('#rpTurn').addEventListener('input', (e) => { q('#rpTurnVal').textContent = e.target.value + '°'; });
+  q('#rpTurn').addEventListener('change', async (e) => {
+    if (!lastPatch?.from) return;
+    await undo();
+    try { doPatch(lastPatch.sel, lastPatch.from, +e.target.value, 'Patch (turned)'); } catch (err) { status(err.message || String(err), 'warn'); }
+  });
+  q('#rpPatchAgain').addEventListener('click', async () => {
+    if (!lastPatch?.from) return;
+    await undo();
+    for (const i of lastPatch.sel) if (S().alive[i]) S().selected[i] = 1;
+    window.rebuildGeometry?.();
+    setWantPatch(true); status('Click another clean spot.');
+  });
+  window.FumocaRepairPatch = { patch: (from, turnDeg = 0) => doPatch(selectedIdx(), from, turnDeg), auto: () => q('#rpPatchAuto').click() };
 
   // ── Clone Stamp ──
   let stamping = false, source = null, offset = null, lastStamp = null, wantSource = false, down = false;
