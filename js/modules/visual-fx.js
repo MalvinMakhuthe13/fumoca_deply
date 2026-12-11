@@ -25,7 +25,7 @@ const FumocaVisualFX = (() => {
     s.id = _STYLE_ID;
     s.textContent = `
       /* ── FUMOCA VFX ── */
-      #stage, #stageHost {
+      #stage, #stageHost, #viewport canvas {
         filter:
           drop-shadow(0 0 var(--vfx-glow-radius, 0px) var(--vfx-glow-color, transparent))
           brightness(var(--vfx-brightness, 1))
@@ -54,7 +54,9 @@ const FumocaVisualFX = (() => {
         transition: background 0.4s ease;
       }
       /* Paint preview — hue shift on the stage */
-      #stage.vfx-paint-active, #stageHost.vfx-paint-active {
+      /* Studio: the look stays inside the 3D view, not over the panels */
+      #viewport > #vfxEdgeOverlay, #viewport > #vfxHaloOverlay { position: absolute; }
+      #stage.vfx-paint-active, #stageHost.vfx-paint-active, #viewport.vfx-paint-active canvas {
         filter:
           hue-rotate(var(--vfx-hue-rotate, 0deg))
           saturate(var(--vfx-paint-saturate, 1.15))
@@ -69,7 +71,9 @@ const FumocaVisualFX = (() => {
       if (!document.getElementById(id)) {
         const d = document.createElement('div');
         d.id = id;
-        document.body.appendChild(d);
+        // Studio draws into #viewport (its #stageHost is an empty layer); the viewer uses #stage
+        const host = !document.getElementById('stage') && document.getElementById('viewport');
+        (host || document.body).appendChild(d);
       }
     });
   }
@@ -157,7 +161,8 @@ const FumocaVisualFX = (() => {
   };
 
   function applyPaint(colorKey) {
-    const stage = document.getElementById('stageHost') || document.getElementById('stage');
+    _ensureStyle();   // paint works on its own, not only after a look preset
+    const stage = document.getElementById('stage') ? (document.getElementById('stageHost') || document.getElementById('stage')) : (document.getElementById('viewport') || document.getElementById('stageHost'));
     if (!stage) return;
     const p = PAINT_COLORS[colorKey] || PAINT_COLORS.original;
     _css('--vfx-hue-rotate',        p.hue);

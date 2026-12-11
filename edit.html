@@ -8921,7 +8921,8 @@ if (!window._fumocaBooted) {
   });
   document.getElementById('lidarPickBtn')?.addEventListener('click', () => lidarApi.openPicker());
   ['lidarScale', 'lidarOffsetX', 'lidarOffsetY', 'lidarOffsetZ'].forEach(id => {
-    document.getElementById(id)?.addEventListener('input', () => window.previewLidarCloud(window._fumocaLidarCloud));
+    // nothing to move until a LiDAR file is loaded
+    document.getElementById(id)?.addEventListener('input', () => { if (window._fumocaLidarCloud) window.previewLidarCloud(window._fumocaLidarCloud); });
   });
   document.getElementById('lidarFitBtn')?.addEventListener('click', () => {
     if (window.fitLidarToScene()) status('LiDAR fitted to the current scene bounds. Refine offsets if needed.');
