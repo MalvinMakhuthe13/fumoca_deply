@@ -229,7 +229,7 @@ const SparkViewerBridge = (() => {
     return true;
   }
 
-  return { mount, destroy, isActive: () => !!_mesh, refit: fitCameraToMesh };
+  return { mount, destroy, isActive: () => !!_mesh, getMesh: () => _mesh, refit: fitCameraToMesh };
 })();
 
 window.FumocaSparkViewer = SparkViewerBridge;

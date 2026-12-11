@@ -95,6 +95,8 @@ export function initPresentViewer() {
   let viewApplied = false;
   let lightingApplied = false;
   let partsApplied = false;
+  let handoffApplied = false;
+  let revealApplied = false;
   let extrasApplied = false;
   let tutorialApplied = false;
   let screensApplied = false;
@@ -178,6 +180,28 @@ export function initPresentViewer() {
         // let the first auto-framing settle, then take over
         setTimeout(() => { vc.apply(); window._fumocaViewController = vc; }, settings.startView ? 0 : 2300);
       }).catch(error => console.warn('[present-viewer] view settings failed', error));
+    }
+
+    // Video → 3D: the video plays full frame, then the subject becomes this splat.
+    // (?handoff=0 skips it, e.g. for an embed that should open straight on the 3D)
+    const noHandoff = new URLSearchParams(location.search).get('handoff') === '0';
+    if (!handoffApplied && !noHandoff && data.handoff?.url && data.handoff.enabled !== false && window._fumocaViewerCamera) {
+      handoffApplied = true; revealApplied = true;   // the handoff plays the reveal itself
+      import('./video-handoff.js').then((m) => {
+        const h = new m.VideoHandoff(data.handoff);
+        if (!h.ready) return;
+        window._fumocaHandoff = h;
+        h.start();
+      }).catch(error => console.warn('[present-viewer] video → 3D failed', error));
+    }
+
+    // Points → solid reveal when the page opens.
+    if (!revealApplied && data.reveal?.enabled && window._fumocaPublishedSparkMesh) {
+      revealApplied = true;
+      import('./splat-reveal.js').then((m) => {
+        const r = m.normalizeReveal(data.reveal);
+        if (r?.enabled) m.playReveal({ mesh: window._fumocaPublishedSparkMesh, duration: r.duration, style: r.style });
+      }).catch(error => console.warn('[present-viewer] reveal failed', error));
     }
 
     // Lighting & shadow saved in Studio's Look tab.
