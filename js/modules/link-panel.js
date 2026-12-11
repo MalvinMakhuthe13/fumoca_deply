@@ -8,10 +8,10 @@ import * as THREE from 'three';
 import {
   similarityFromPairs, refineAlignment, estimateSpacing, transformSplats, findDoubles, colourMatch, applyColourMatch,
   findPartOpening, attachToPart, robustBounds, looseSplats, boxIndices, maskToRanges, normalizeLinks, rangesToIndices,
-  InsideReveal, pickSplat, pairError, applyT, snapPointToPlane, composeT,
+  InsideReveal, pickSplat, pairError, applyT, snapPointToPlane, composeT, fitPartPose,
 } from './scan-link.js';
 import { findMovingParts } from './scan-states.js';
-import { cellsFromIndices } from './part-animator.js';
+import { cellsFromIndices, partMembers, screwBetween } from './part-animator.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const css = 'width:100%;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:inherit;font-size:12px';
@@ -108,6 +108,18 @@ export function mountLinkPanel(container, { onStatus } = {}) {
         <button type="button" class="ac-btn full" id="lnAttach" style="margin-top:6px">Attach selection to this part</button>
       </div>
     </div>
+    <div class="section" id="lnStatesSec">
+      <div class="sec-head"><span class="sec-label">⑤ Every state: closed → half → open</span><span class="sec-badge">REAL MOTION</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint">Scan the object more than once: closed (this scan), half open, fully open (a bin lid, a flip phone, a pedal bin, a laptop). Line each state scan up with ① (choose it above). Then select the part <b>as it is in that state scan</b> and press Add state. The part then moves through every real pose you scanned. For the timing, learn it from a video in the Parts tab.</div>
+        <select id="lnStPart" style="${css};margin-top:6px"></select>
+        <input id="lnStName" class="ac-input" placeholder="Name this state (e.g. Half open)" maxlength="30" style="width:100%;box-sizing:border-box;margin-top:6px;padding:6px 8px">
+        <button type="button" class="ac-btn lime full" id="lnStAdd" style="margin-top:6px">＋ Add the selected splats as a state</button>
+        <div id="lnStList" style="margin-top:6px;font-size:11px"></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="lnStDrop" checked> Remove the state scan's copy of the part after adding (it moves with the part now)</label>
+        <button type="button" class="ac-btn full" id="lnStClear" style="margin-top:6px">Clear the states of this part</button>
+      </div>
+    </div>
     <div class="section">
       <div class="sec-head"><span class="sec-label">④ Show the inside</span></div>
       <div class="sec-body" style="padding:10px">
@@ -164,6 +176,9 @@ export function mountLinkPanel(container, { onStatus } = {}) {
     if (l) { q('#lnKind').value = l.kind; q('#lnReveal').value = l.reveal; }
     const parts = window.FumocaParts?.list?.() || [];
     q('#lnPart').innerHTML = parts.length ? parts.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') : '<option value="">Make the doors in the Parts tab first</option>';
+    const stSel = q('#lnStPart').value;
+    q('#lnStPart').innerHTML = parts.length ? parts.map(p => `<option value="${esc(p.id)}" ${p.id === stSel ? 'selected' : ''}>${esc(p.name)}</option>`).join('') : '<option value="">Make the part (lid, door…) in the Parts tab first</option>';
+    renderStates();
     q('#lnWith').innerHTML = !l ? '' : parts.length
       ? '<div style="opacity:.7;margin-bottom:4px">Fade in when these open:</div>' + parts.map(p => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-with="${esc(p.id)}" ${l.revealWith.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')
       : '<div style="opacity:.7">Make the doors / lids in the Parts tab, then tick them here.</div>';
@@ -344,6 +359,75 @@ export function mountLinkPanel(container, { onStatus } = {}) {
     const deg = part.motion.type === 'slide' ? `${(found.t * part.motion.distance).toPrecision(3)} units` : `${Math.round(found.t * part.motion.angle)}°`;
     status(`It was open ${deg}. Attached ${res.attached.length.toLocaleString()} splats of the inner panel to “${part.name}”, removed ${res.removed.length.toLocaleString()} doubles of the outer skin.`);
   }));
+
+  // ── ⑤ states from scans ──
+  function poseInfo(ps) {
+    const deg = 2 * Math.acos(Math.min(1, Math.abs(ps.q[3]))) * 180 / Math.PI;
+    return `${Math.round(deg)}° turn${Math.hypot(...ps.t) > 1e-6 ? `, moves ${unit(Math.hypot(...ps.t))}` : ''}`;
+  }
+  function renderStates() {
+    const part = window.FumocaParts?.get?.(q('#lnStPart').value);
+    const poses = part?.motion?.type === 'poses' ? part.motion.poses : [];
+    q('#lnStList').innerHTML = !part ? '' : poses.length
+      ? '<div style="opacity:.7;margin-bottom:3px">Closed (this scan) →</div>' + poses.map((ps, i) => `<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;padding:3px 0;border-top:1px solid #222">${i + 1}. ${esc(ps.name || 'State ' + (i + 1))} · ${poseInfo(ps)} · at ${Math.round(ps.at * 100)}%<button type="button" data-stdel="${i}" style="background:none;border:0;color:#ff8a8a;cursor:pointer">✕</button></div>`).join('')
+      : '<div style="opacity:.7">No states yet: it uses its simple motion (' + esc(part.motion.type) + ').</div>';
+  }
+  q('#lnStPart').addEventListener('change', renderStates);
+  q('#lnStList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-stdel]'); if (!b) return;
+    const P = window.FumocaParts, id = q('#lnStPart').value, part = P?.get?.(id); if (!part) return;
+    const poses = part.motion.poses.filter((_, i) => i !== +b.dataset.stdel);
+    P.updatePart(id, { motion: poses.length ? { ...part.motion, poses: spacePoses(poses) } : { ...part.motion, type: 'hinge', poses: undefined } });
+    renderStates(); status('State removed.');
+  });
+  // openness of each state: how far the part's centre has travelled along the
+  // real path (arc length through the states), so a hinge's half-open is 50 %
+  function spacePoses(list) {
+    const p = window.FumocaParts?.get?.(q('#lnStPart').value);
+    const c = p ? p.box.min.map((v, i) => (v + p.box.max[i]) / 2) : [0, 0, 0];
+    const turnOf = (ps) => 2 * Math.acos(Math.min(1, Math.abs(ps.q[3])));
+    const sorted = [...list].sort((a, b) => turnOf(a) + Math.hypot(...a.t) * 1e-3 - (turnOf(b) + Math.hypot(...b.t) * 1e-3));
+    const at = (ps) => { const r = rotQ(ps.q, c); return [r[0] + ps.t[0], r[1] + ps.t[1], r[2] + ps.t[2]]; };
+    let prev = { q: [0, 0, 0, 1], t: [0, 0, 0] }, total = 0; const len = [];
+    for (const ps of sorted) {
+      const sc = screwBetween(prev, ps), a = at(prev);
+      // arc of the centre about the screw axis, plus the slide along it
+      const rel = [a[0] - sc.c[0], a[1] - sc.c[1], a[2] - sc.c[2]], along = rel[0] * sc.axis[0] + rel[1] * sc.axis[1] + rel[2] * sc.axis[2];
+      const rad = Math.hypot(rel[0] - along * sc.axis[0], rel[1] - along * sc.axis[1], rel[2] - along * sc.axis[2]);
+      total += sc.slide ? Math.hypot(...sc.slide) : Math.hypot(sc.theta * rad, sc.d);
+      len.push(total); prev = ps;
+    }
+    return sorted.map((ps, i) => ({ ...ps, at: Math.max(0.02, Math.min(1, total ? len[i] / total : 1)) }));
+  }
+  const rotQ = (q, v) => { const [x, y, z, w] = q, tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)]; };
+  q('#lnStAdd').addEventListener('click', () => busy('Finding the part in this state', async () => {
+    const P = window.FumocaParts, id = q('#lnStPart').value, part = id && P?.get?.(id);
+    if (!part) throw new Error('Make the part (lid, door, flip) in the Parts tab first, then pick it here.');
+    const s = S(), l = cur(), m = l ? maskOf(l) : null;
+    const state = []; for (let i = 0; i < s.alive.length; i++) if (s.alive[i] && s.selected?.[i] && (!m || m[i])) state.push(i);
+    if (state.length < 50) throw new Error('Select the part as it is in the state scan first (lasso or box), then press Add state.');
+    const closed = partMembers(s.positions, s.alive.length, part).filter(i => s.alive[i] && (!m || !m[i]));
+    if (closed.length < 50) throw new Error('This part has no splats in the closed scan — check its area in the Parts tab.');
+    status(`Fitting the closed part (${closed.length.toLocaleString()} splats) onto this state (${state.length.toLocaleString()})…`); await wait();
+    const hints = part.motion.type === 'poses' ? part.motion.poses.map(ps => ({ q: ps.q, t: ps.t })) : [];
+    const fit = fitPartPose(s.positions, closed, state, { hints });
+    if (fit.overlap < 0.35) throw new Error(`Could not match the part to this selection (only ${Math.round(fit.overlap * 100)}% of it lands on it). Check the state scan is lined up (Compare) and the selection is just the part.`);
+    hooks().pushHistory?.('Add state');
+    const name = q('#lnStName').value.trim() || `State ${(part.motion.poses?.length || 0) + 1}`;
+    const poses = spacePoses([...(part.motion.type === 'poses' ? part.motion.poses : []), { at: 1, q: fit.q, t: fit.t, name }]);
+    P.updatePart(id, { motion: { ...part.motion, type: 'poses', poses } });
+    if (q('#lnStDrop').checked) for (const i of state) s.alive[i] = 0;
+    s.selected?.fill?.(0); q('#lnStName').value = '';
+    await commit('State added');
+    renderStates();
+    status(`“${name}” added: ${poseInfo({ q: fit.q, t: fit.t })}, ${Math.round(fit.overlap * 100)}% of the part lands on it. Try it in the Parts tab (▶ Open / close); give it a video feel there for the real timing.`);
+  }));
+  q('#lnStClear').addEventListener('click', () => {
+    const P = window.FumocaParts, id = q('#lnStPart').value, part = P?.get?.(id);
+    if (!part || part.motion.type !== 'poses') { status('This part has no states.'); return; }
+    P.updatePart(id, { motion: { ...part.motion, type: 'hinge', poses: undefined } });
+    renderStates(); status(`“${part.name}” is back to a simple hinge; set it up in the Parts tab, or use Find what moved.`);
+  });
 
   q('#lnClean').addEventListener('click', () => busy('Cleaning', async () => {
     const l = cur(); if (!l) throw new Error('Choose the second scan first.');

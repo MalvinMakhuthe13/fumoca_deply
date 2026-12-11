@@ -143,6 +143,7 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn full" id="meshFillHolesBtn" disabled>Fill small mesh holes</button>
           <button type="button" class="ac-btn full" id="meshRemoveFloatersBtn" disabled>Remove small islands</button>
         </div>
+        <button type="button" class="ac-btn rose full" id="meshRemoveAllBtn" style="margin-top:6px" title="Delete the extracted mesh and go back to just the splat">✕ Remove mesh</button>
       </div>
     </div>
 
@@ -2211,6 +2212,22 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
       button.disabled = false;
     }
   });
+  // ✕ Remove mesh: the extracted mesh and its pieces go; the splat stays as it is.
+  container.querySelector('#meshRemoveAllBtn')?.addEventListener('click', () => {
+    const live = window.S;
+    if (live) { live.nifMeshComponents = []; live.nifMesh = null; }
+    lastMeshData = null; lastMesh = null; lastMeshStats = null;
+    window.previewSolidMesh?.(null);
+    window.previewSolidMeshComponents?.([]);
+    try { renderMeshComponents([]); } catch (_) {}
+    for (const id of ['meshFillHolesBtn', 'meshRemoveFloatersBtn', 'printStlBtn', 'saveMeshBtn', 'meshComponentDelete', 'meshComponentUnlinkSelection', 'meshComponentApplyTransform', 'meshComponentSplitPlane', 'meshLevelSupportPlane', 'meshPreviewSupportTrim', 'meshApplySupportTrim', 'meshCapSupportBase']) {
+      const b = container.querySelector('#' + id) || document.getElementById(id); if (b) b.disabled = true;
+    }
+    window.rebuildGeometry?.();
+    window.showToast?.('Mesh removed', 'The extracted mesh is gone; your splat is unchanged.');
+    window.dispatchEvent(new CustomEvent('fumoca:solidMeshRemoved'));
+  });
+
   container.querySelector('#meshExtractBtn')?.addEventListener('click', extractMesh);
   container.querySelector('#meshLevelSupportPlane')?.addEventListener('click', levelToSupportPlane);
   container.querySelector('#meshPreviewSupportTrim')?.addEventListener('click', previewSupportPlaneTrim);

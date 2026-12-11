@@ -391,6 +391,14 @@ export async function runAction(action, context = {}) {
       return parts.run(String(action.partId), ['open', 'close', 'toggle'].includes(action.to) ? action.to : 'toggle');
     }
 
+    case 'paint': {
+      // Colour choices: a visitor switches a part's colour (car body, cap, sofa)
+      const parts = window.FumocaParts;
+      if (!parts?.paint || !action.partId) { console.warn('[FumocaHotspotActions] paint action: no moving parts loaded'); return; }
+      const hex = /^#[0-9a-f]{6}$/i.test(action.hex || '') ? action.hex : null;
+      return parts.paint(String(action.partId), hex);
+    }
+
     case 'explode': {
       // Exploded view: the product's parts fly apart (or back together)
       const parts = window.FumocaParts;
@@ -472,7 +480,9 @@ export function renderActionButtons(hotspot, container, context = {}) {
     btn.addEventListener('pointerup', () => {
       btn.style.transform = '';
     });
-    btn.innerHTML = `${a.icon ? `<span aria-hidden="true">${escapeHtml(a.icon)}</span>` : ''}<span>${escapeHtml(a.label || a.action.type)}</span>`;
+    const swatch = a.action.type === 'paint' && /^#[0-9a-f]{6}$/i.test(a.action.hex || '') ? a.action.hex : (a.action.type === 'paint' ? 'scan' : null);
+    const dot = swatch ? `<span aria-hidden="true" style="width:14px;height:14px;border-radius:50%;border:1px solid rgba(255,255,255,.5);display:inline-block;background:${swatch === 'scan' ? 'conic-gradient(#999,#eee,#999)' : swatch}"></span>` : '';
+    btn.innerHTML = `${dot || (a.icon ? `<span aria-hidden="true">${escapeHtml(a.icon)}</span>` : '')}<span>${escapeHtml(a.label || a.action.type)}</span>`;
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       // Visual feedback that the action fired — brief highlight
@@ -519,7 +529,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'paint']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);
@@ -550,6 +560,9 @@ export function validateActions(actions) {
     }
     if (a.action.type === 'multi' && !Array.isArray(a.action.actions)) {
       errors.push(`[${idx}] multi action missing actions array`);
+    }
+    if (a.action.type === 'paint' && !a.action.partId) {
+      errors.push(`[${idx}] paint action needs a partId`);
     }
     if (a.action.type === 'part' && !a.action.partId) {
       errors.push(`[${idx}] part action missing partId`);

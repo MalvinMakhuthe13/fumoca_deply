@@ -11,6 +11,7 @@
  * The player flies the camera between steps, rings the highlight, plays the
  * screen media and the narration, and waits for it before moving on.
  */
+import { normalizePages } from './screen-ui.js';
 import { safeMediaUrl } from './safe-url.js';
 
 const finite3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
@@ -57,6 +58,8 @@ export function normalizeScreen(s, i = 0) {
     name: str(s.name, 40) || 'Screen ' + (i + 1),
     center: s.center.map(Number), u: s.u.map(Number), v: s.v.map(Number),
     flip: !!s.flip, offset: num(s.offset, -0.2, 0.2, 0.002),
+    // interactive screen: pages visitors swipe through on the device, and tap
+    ...(normalizePages(s.pages).length ? { pages: normalizePages(s.pages), interactive: s.interactive !== false, loop: !!s.loop, ...([0, 90, 180, 270].includes(+s.rotate) ? { rotate: +s.rotate } : {}) } : {}),
   };
 }
 

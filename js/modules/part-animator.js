@@ -30,7 +30,7 @@ export function normalizePart(p) {
   if (!box || !finite3(box.min) || !finite3(box.max)) return null;
   const min = box.min.map((v, i) => Math.min(v, box.max[i])), max = box.max.map((v, i) => Math.max(v, box.min[i]));
   const m = p.motion || {};
-  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path', 'grab'].includes(m.type) ? m.type : 'hinge';
+  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path', 'grab', 'poses'].includes(m.type) ? m.type : 'hinge';
   const axis = finite3(m.axis) && Math.hypot(...m.axis) > 1e-9 ? m.axis.map(v => v / Math.hypot(...m.axis)) : [0, 1, 0];
   const pivot = finite3(m.pivot) ? m.pivot.slice() : min.map((v, i) => (v + max[i]) / 2);
   return {
@@ -48,6 +48,8 @@ export function normalizePart(p) {
       // acted out by hand (Record): the real timing of the opening, played instead of the ease
       ...(normalizeCurve(m.curve) ? { curve: normalizeCurve(m.curve) } : {}),
       ...(type === 'path' ? { points: (Array.isArray(m.points) ? m.points.filter(finite3).slice(0, 64).map(v => v.map(Number)) : []) } : {}),
+      // states from real scans (closed → half → open): the part passes through every pose
+      ...(type === 'poses' ? { poses: normalizePoses(m.poses) } : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
         droop: num(m.droop, 0, 2, 0.3), stretch: num(m.stretch, 0, 1, 0.5), zone: num(m.zone, 0, 100, 0),
@@ -66,6 +68,9 @@ export function normalizePart(p) {
     } } : {}),
     // a game: put this object somewhere (the bottle in the bin) — a box in the splat's own space
     ...(p.goal && finite3(p.goal.min) && finite3(p.goal.max) ? { goal: { min: p.goal.min.map(Number), max: p.goal.max.map(Number), message: String(p.goal.message || '').replace(/[<>]/g, '').slice(0, 80) } } : {}),
+    // colour this part: a recolour that keeps the scan's shading, plus colour choices for visitors
+    ...(normalizePaint(p.paint) ? { paint: normalizePaint(p.paint) } : {}),
+    ...(normalizeSwatches(p.swatches).length ? { swatches: normalizeSwatches(p.swatches) } : {}),
     sound: SOUNDS.includes(p.sound) ? p.sound : 'none',
     // your own recording (uploaded from your machine), used instead of the built-in sound
     ...(normalizeSoundFile(p.soundFile) ? { soundFile: normalizeSoundFile(p.soundFile) } : {}),
@@ -104,6 +109,49 @@ function normalizeEffect(e) {
   };
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+export function normalizePaint(pt) {
+  if (!pt || typeof pt !== 'object' || !HEX.test(pt.hex || '')) return null;
+  const a = Number.isFinite(+pt.amount) ? Math.max(0, Math.min(1, +pt.amount)) : 1;
+  return a > 0 ? { hex: pt.hex.toLowerCase(), amount: a } : null;
+}
+export function normalizeSwatches(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.filter(w => w && HEX.test(w.hex || '') && !seen.has(w.hex.toLowerCase()) && seen.add(w.hex.toLowerCase())).slice(0, 12)
+    .map(w => ({ name: String(w.name || w.hex).replace(/[<>]/g, '').trim().slice(0, 30) || w.hex, hex: w.hex.toLowerCase() }));
+}
+export function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+/**
+ * Recolour the member splats of a part, keeping the scan's own shading: each
+ * splat keeps its brightness relative to the part's average, so folds, shadows
+ * and reflections stay, and bright highlights stay bright. Writes into `out`.
+ */
+export function paintColors(out, base, members, paint) {
+  if (!paint || !members?.length) return out;
+  const t = hexToRgb(paint.hex), a = paint.amount;
+  const Y = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  let sum = 0;
+  for (const i of members) sum += Y(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]);
+  const mean = Math.max(0.03, sum / members.length), tY = Math.max(0.03, Y(t[0], t[1], t[2]));
+  for (const i of members) {
+    const r = base[i * 3], g = base[i * 3 + 1], b = base[i * 3 + 2], L = Y(r, g, b);
+    // the part's average brightness maps to the chosen colour; darker / brighter splats follow
+    const k = L / mean;
+    let nr = t[0] * k, ng = t[1] * k, nb = t[2] * k;
+    // very dark targets (black paint) still show shape: lift by the original variation
+    if (tY < 0.12) { const lift = (L - mean) * 0.6; nr += lift; ng += lift; nb += lift; }
+    // keep specular highlights (near-white, low colour) close to what was scanned
+    const hl = Math.max(0, Math.min(1, (L - 0.8) / 0.2)) * 0.7;
+    nr = nr * (1 - hl) + r * hl; ng = ng * (1 - hl) + g * hl; nb = nb * (1 - hl) + b * hl;
+    out[i * 3] = r + (Math.min(1, Math.max(0, nr)) - r) * a;
+    out[i * 3 + 1] = g + (Math.min(1, Math.max(0, ng)) - g) * a;
+    out[i * 3 + 2] = b + (Math.min(1, Math.max(0, nb)) - b) * a;
+  }
+  return out;
+}
+
 /** Point along a path at fraction t of its length. */
 export function pathPoint(points, t) {
   if (!points || points.length < 2) return points?.[0] || [0, 0, 0];
@@ -137,10 +185,63 @@ function rotate(q, v) {
   return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
 }
 
+/**
+ * Poses of a part measured from scans of its states. Each pose is the rigid
+ * move from the closed part to that state: x' = R(q)·x + t, at openness `at`
+ * (0 closed … 1 fully open). The closed pose (at 0, no move) is implied.
+ */
+export function normalizePoses(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const ps of list.slice(0, 8)) {
+    if (!ps || !Array.isArray(ps.q) || ps.q.length !== 4 || !ps.q.every(Number.isFinite) || !finite3(ps.t)) continue;
+    const n = Math.hypot(...ps.q); if (n < 1e-9) continue;
+    out.push({ at: Number.isFinite(+ps.at) ? Math.max(0.001, Math.min(1, +ps.at)) : 1, q: ps.q.map(v => v / n), t: ps.t.map(Number), ...(typeof ps.name === 'string' ? { name: ps.name.replace(/[<>]/g, '').slice(0, 30) } : {}) });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+function qConj(q) { return [-q[0], -q[1], -q[2], q[3]]; }
+/**
+ * The screw that takes pose A to pose B (both {q,t}). A hinge is a screw with
+ * no slide, so moving a fraction f along it follows the real arc, not a line.
+ */
+export function screwBetween(A, B) {
+  const qr = qMul(B.q, qConj(A.q));                       // relative turn
+  const tr = (() => { const ra = rotate(qr, A.t); return [B.t[0] - ra[0], B.t[1] - ra[1], B.t[2] - ra[2]]; })();
+  let w = Math.max(-1, Math.min(1, qr[3])), sgn = 1;
+  if (w < 0) { sgn = -1; w = -w; }                         // shortest way round
+  const theta = 2 * Math.acos(w), sh = Math.sqrt(Math.max(0, 1 - w * w));
+  if (theta < 1e-5 || sh < 1e-8) return { theta: 0, axis: [0, 1, 0], c: [0, 0, 0], d: 0, slide: tr };
+  const u = [qr[0] * sgn / sh, qr[1] * sgn / sh, qr[2] * sgn / sh];
+  const d = tr[0] * u[0] + tr[1] * u[1] + tr[2] * u[2];
+  const tp = [tr[0] - d * u[0], tr[1] - d * u[1], tr[2] - d * u[2]];
+  const cot = 1 / Math.tan(theta / 2), ux = [u[1] * tp[2] - u[2] * tp[1], u[2] * tp[0] - u[0] * tp[2], u[0] * tp[1] - u[1] * tp[0]];
+  const c = [0.5 * (tp[0] + cot * ux[0]), 0.5 * (tp[1] + cot * ux[1]), 0.5 * (tp[2] + cot * ux[2])];
+  return { theta, axis: u, c, d, slide: null };
+}
+/** Pose at openness t along the measured poses. */
+export function posesAt(poses, t) {
+  const list = [{ at: 0, q: [0, 0, 0, 1], t: [0, 0, 0] }, ...(poses || [])];
+  if (list.length === 1) return list[0];
+  t = Math.max(0, Math.min(1, t));
+  let k = 1; while (k < list.length - 1 && t > list[k].at) k++;
+  const A = list[k - 1], B = list[k], span = Math.max(1e-6, B.at - A.at), f = Math.max(0, Math.min(1, (t - A.at) / span));
+  const sc = screwBetween(A, B);
+  if (sc.slide) return { q: A.q.slice(), t: [A.t[0] + sc.slide[0] * f, A.t[1] + sc.slide[1] * f, A.t[2] + sc.slide[2] * f] };
+  const qf = axisAngleQuat(sc.axis, sc.theta * f);
+  const ra = rotate(qf, [A.t[0] - sc.c[0], A.t[1] - sc.c[1], A.t[2] - sc.c[2]]);
+  return { q: qMul(qf, A.q), t: [ra[0] + sc.c[0] + sc.axis[0] * sc.d * f, ra[1] + sc.c[1] + sc.axis[1] * sc.d * f, ra[2] + sc.c[2] + sc.axis[2] * sc.d * f] };
+}
+
 /** Rigid transform of a part at openness t (0 closed … 1 open). */
 export function partTransform(part, t) {
   const m = part.motion;
   if (m.type === 'grab') return { q: [0, 0, 0, 1], apply: (p) => p };   // moved by the visitor (setGrabOffset), not by opening
+  if (m.type === 'poses' && m.poses?.length) {
+    // closing past 0 (negative t) mirrors the first step, so findPartOpening's search still works
+    const P = t >= 0 ? posesAt(m.poses, t) : (() => { const f = posesAt(m.poses, -t); const qi = qConj(f.q), ti = rotate(qi, f.t); return { q: qi, t: [-ti[0], -ti[1], -ti[2]] }; })();
+    return { q: P.q, apply: (p) => { const r = rotate(P.q, p); return [r[0] + P.t[0], r[1] + P.t[1], r[2] + P.t[2]]; } };
+  }
   if (m.type === 'pick') { const tf = pickTransform(m, pickPhases(t).lift); return { q: tf.q, apply: tf.apply }; }
   if (m.type === 'path') {
     // carried along the path (from where it starts) — a zip pull round a case
@@ -356,20 +457,20 @@ export class PartAnimator {
     (globalThis._fumocaPartAnimatorByMesh ||= new WeakMap()).set(mesh, this);
     this._v = { c: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), col: new THREE.Color() };
     this.setParts(parts);
-    this._onLit = () => this.reapply();
+    this._onLit = () => { this._paintCache = null; this.reapply(); };
     globalThis.addEventListener?.('fumoca:lightingApplied', this._onLit);
   }
 
   setParts(parts) {
-    const next = new Map();
+    const next = new Map(), stale = [];
     for (const p of normalizeParts(parts)) {
       const prev = this.parts.get(p.id);
       // Only re-find members when the part's area changed (sliders call this often).
       const areaKey = JSON.stringify([p.box, p.cells?.keys?.length, p.cells?.size, p.cells?.origin, p.cells?.keys?.slice(0, 64), p.cells?.keys?.slice(-64), p.region]);
       const members = prev && prev.areaKey === areaKey ? prev.members : partMembers(this.rest.positions, this.rest.count, p);
       // Splats that left an open part go back to rest before the new pose is written.
-      if (prev && prev.t && prev.members !== members) this._write(prev.members, null);
-      const entry = { part: p, members, areaKey, t: prev ? prev.t : (p.startOpen ? 1 : 0) };
+      if (prev && (prev.t || prev.part.paint) && prev.members !== members) stale.push(prev.members);
+      const entry = { part: p, members, areaKey, t: prev ? prev.t : (p.startOpen ? 1 : 0), repaint: !!(p.paint || prev?.part?.paint) && JSON.stringify(p.paint || null) !== JSON.stringify(prev?.part?.paint || null) };
       if (p.motion.type === 'pick') {
         const same = prev && prev.part.motion.type === 'pick' && prev.part.motion.zone === p.motion.zone && prev.members.length === members.length;
         entry.strands = same && prev.strands ? prev.strands : findStrands(this.rest.positions, this.rest.count, members, p.motion.zone);
@@ -379,16 +480,43 @@ export class PartAnimator {
       next.set(p.id, entry);
     }
     // splats that left a part go back to rest
-    for (const [id, old] of this.parts) if (!next.has(id)) { if (old.t) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
-    this.parts = next; this._explodeOrder = null; this._frame = null;
+    // (the new set is in place first, so a removed part's colour is gone when it is rewritten)
+    const prevParts = this.parts;
+    this.parts = next; this._explodeOrder = null; this._frame = null; this._paintCache = null;
+    for (const m of stale) this._write(m, null);
+    for (const [id, old] of prevParts) if (!next.has(id)) { if (old.t || old.part.paint) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
     this.reapply();
   }
 
   list() { return [...this.parts.values()].map(e => ({ id: e.part.id, name: e.part.name, open: e.t > 0.5, members: e.members.length })); }
 
-  _colors() {
+  _baseColors() {
     const lit = globalThis._fumocaLightingByMesh?.get?.(this.mesh);
     return lit?.settings?.enabled && lit.lit?.length === this.rest.colors.length ? lit.lit : this.rest.colors;
+  }
+
+  /** Colours with every painted part recoloured (cached until parts or lighting change). */
+  _colors() {
+    const base = this._baseColors();
+    const painted = [...this.parts.values()].filter(e => e.part.paint);
+    if (!painted.length) return base;
+    if (this._paintCache && this._paintBase === base) return this._paintCache;
+    const out = Float32Array.from(base);
+    for (const e of painted) paintColors(out, base, e.members, e.part.paint);
+    this._paintCache = out; this._paintBase = base;
+    return out;
+  }
+
+  /** Change one part's colour now (a visitor picking a swatch). null = scanned colour. */
+  setPaint(id, paint) {
+    const e = this.parts.get(id);
+    if (!e) return false;
+    const next = normalizePaint(paint);
+    e.part = { ...e.part }; if (next) e.part.paint = next; else delete e.part.paint;
+    this._paintCache = null;
+    this._writePart(e);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partPainted', { detail: { mesh: this.mesh, id, paint: next } }));
+    return true;
   }
 
   _write(members, part, t = 0, off = null) {
@@ -456,7 +584,7 @@ export class PartAnimator {
     return true;
   }
 
-  reapply() { for (const e of this.parts.values()) if (e.t || e.grab || this.explodeT) this._writePart(e); }
+  reapply() { for (const e of this.parts.values()) if (e.t || e.grab || this.explodeT || e.part.paint || e.repaint) { e.repaint = false; this._writePart(e); } }
 
   /** A picked-up object is where the visitor put it (offset from where it stood). */
   setGrabOffset(id, o) {

@@ -40,6 +40,12 @@ function resolvePresent() {
   } catch { return null; }
 }
 
+/** The visitor page's 3D canvas, whichever renderer drew it (PLY viewer or Spark). */
+function viewerDom() {
+  return window._fumocaViewerRenderer?.domElement || window._fumocaPublishedSpark?.renderer?.domElement
+    || window._fumocaGlRenderer?.domElement || document.querySelector('#stageHost canvas, #stage canvas, canvas');
+}
+
 /** Hotspots play moving parts, free moves and laces through one api. */
 function installPartsApi() {
   const by = { by: 'visitor' };
@@ -51,6 +57,8 @@ function installPartsApi() {
     },
     /** Exploded view: every part flies out, or they come back together. */
     explode(to = 'toggle') { return window._fumocaPartAnimator?.explode?.(to); },
+    /** A visitor picks a colour for a part (a swatch); null = the scanned colour. */
+    paint(id, hex) { return window._fumocaPartAnimator?.setPaint?.(String(id), hex ? { hex, amount: 1 } : null); },
     /** A product step (earlier steps first): see PartAnimator.runStep. */
     runStep(id) {
       const a = window._fumocaPartAnimator;
@@ -89,6 +97,7 @@ export function initPresentViewer() {
   let partsApplied = false;
   let extrasApplied = false;
   let tutorialApplied = false;
+  let screensApplied = false;
   let tourApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
@@ -228,9 +237,9 @@ export function initPresentViewer() {
         for (let i = 0; i < rest.count; i++) { v.set(rest.positions[i * 3], rest.positions[i * 3 + 1], rest.positions[i * 3 + 2]).applyMatrix4(mesh.matrixWorld); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
         const ctrl = new m.TourController(data.tour, {
           THREE, camera: window._fumocaViewerCamera, controls: window._fumocaViewerControls,
-          dom: window._fumocaViewerRenderer?.domElement, parent: window._fumocaViewerScene || mesh.parent, mesh,
+          dom: viewerDom(), parent: window._fumocaViewerScene || mesh.parent, mesh,
           positions: P, count: rest.count, accept: (i) => rest.opacity[i] >= 0.3,
-          host: window._fumocaViewerRenderer?.domElement?.parentElement,
+          host: viewerDom()?.parentElement,
         });
         // a building doesn't spin
         if (window._fumocaViewController) { window._fumocaViewController.s.spin = 0; }
@@ -243,12 +252,23 @@ export function initPresentViewer() {
     if (!tutorialApplied && data.tutorial?.steps?.length && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
       tutorialApplied = true;
       Promise.all([import('three'), import('./tutorial.js'), import('./hotspot-actions.js')]).then(([THREE, m, actions]) => {
-        const host = window._fumocaViewerRenderer?.domElement?.parentElement;
+        const host = viewerDom()?.parentElement;
         window._fumocaTutorial = m.mountTutorialOnViewer(THREE, data.tutorial, {
           camera: window._fumocaViewerCamera, controls: window._fumocaViewerControls, host,
           parent: window._fumocaPublishedSparkMesh, runAction: (a) => actions.runAction(a),
         });
       }).catch(error => console.warn('[present-viewer] guide failed', error));
+    }
+
+    // Interactive screens: visitors swipe the device's screen (pages) and tap to go on.
+    if (!screensApplied && data.tutorial?.screens?.some?.(sc => sc?.pages?.length) && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
+      screensApplied = true;
+      Promise.all([import('three'), import('./tutorial.js'), import('./screen-ui.js')]).then(([THREE, t, m]) => {
+        const dom = viewerDom();
+        if (!dom) { screensApplied = false; return; }
+        window._fumocaScreens = new m.InteractiveScreens({ THREE, parent: window._fumocaPublishedSparkMesh, camera: () => window._fumocaViewerCamera, dom, controls: () => window._fumocaViewerControls });
+        window._fumocaScreens.setScreens(t.normalizeTutorial(data.tutorial)?.screens || []);
+      }).catch(error => console.warn('[present-viewer] interactive screens failed', error));
     }
 
     // Living photo: gentle camera motion saved in Studio.
