@@ -3,6 +3,7 @@ window._fumocaUseHotspotPro = true;
 import * as THREE from 'three';
 import { safeHttpUrl, safeMediaUrl } from './safe-url.js';
 import { renderActionButtons, runAction } from './hotspot-actions.js';
+import { playFlash } from './press-flash.js';
 import { authorPartToggle } from './nif-part-toggle.js';
 
 const hotspotLayer = document.getElementById('hotspotLayer');
@@ -226,6 +227,9 @@ const state = {
   placeMode: false,
   editingId: null,   // id of hotspot being edited, or null when creating
   draft: null,       // in-progress hotspot object while placing/editing
+  // Press-button hotspots: which marker is showing its pressed-in look
+  pressedId: null,
+  pressedUntil: 0,
 };
 
 function uid() {
@@ -461,6 +465,10 @@ function normalizeHotspot(h, index = 0) {
     narrationUrl: typeof h?.narrationUrl === 'string' ? h.narrationUrl : '',
     // Run the experience actions (open door, light switch…) as soon as the hotspot is clicked
     autoRunActions: !!h?.autoRunActions,
+    // A burst of light when activated (camera flash, lamp). Works with any
+    // reaction; the "press" reaction is made for it.
+    pressFlash: !!h?.pressFlash,
+    flashColor: /^#[0-9a-f]{6}$/i.test(String(h?.flashColor || '')) ? String(h.flashColor).toLowerCase() : '#ffffff',
     action,
   };
 }
@@ -1063,6 +1071,9 @@ function _resolveReaction(h) {
     pulse_isolate:{ fly: true,  card: true,  layout: 'side',     audio: false, link: false, overlay: false, pulse: true,  evidence: false, story: false },
     evidence:     { fly: true,  card: false, layout: 'side',     audio: false, link: false, overlay: false, pulse: true,  evidence: true,  story: false },
     story_beat:   { fly: true,  card: true,  layout: 'standard', audio: false, link: false, overlay: false, pulse: false, evidence: false, story: true  },
+    // Press button: the spot on the scan acts like the real button. No fly,
+    // no card: the flash, sound and part motion fire right where it is.
+    press:        { fly: false, card: false, layout: 'standard', audio: true,  link: false, overlay: false, pulse: false, evidence: false, story: false, press: true },
     custom:       null,
   };
   const fromPreset = presets[preset] || presets.detail;
@@ -1077,6 +1088,7 @@ function _resolveReaction(h) {
       pulse: !!fromPreset.pulse,
       evidence: !!fromPreset.evidence,
       story: !!fromPreset.story,
+      press: !!fromPreset.press,
       keepInteractive: h.keepInteractive !== false,
     };
   }
@@ -1091,6 +1103,7 @@ function _resolveReaction(h) {
     pulse: !!h.pulseIsolate,
     evidence: !!h.evidenceMode,
     story: !!h.storyBeat,
+    press: false,
     keepInteractive: h.keepInteractive !== false,
   };
 }
@@ -1107,8 +1120,15 @@ function activateHotspot(h) {
   // Living: Scene Pulse — the differentiator. Dim world, spotlight the point.
   if (rx.pulse) startScenePulse(h);
 
+  if (rx.press) {
+    // Dip the marker in for a moment so the press feels physical.
+    state.pressedId = h.id;
+    state.pressedUntil = Date.now() + 160;
+  }
+  if (h.pressFlash) playFlash({ color: h.flashColor }, _hotspotClientPoint(h)).catch?.(() => {});
+
   if (rx.audio && h.audioUrl) playHotspotAudio(h);
-  if (h.autoRunActions && Array.isArray(h.actions)) {
+  if ((h.autoRunActions || rx.press) && Array.isArray(h.actions)) {
     for (const a of h.actions) if (a?.action && (a.fromExperience || a.auto)) runAction(a.action, { hotspot: h }).catch?.(() => {});
   }
   if (h.narrationUrl && state.tourActive) _playNarration(h);
@@ -1272,41 +1292,110 @@ function closeInfo() {
   renderHotspots();
 }
 
+// Markers are kept per hotspot and only moved each frame. Rebuilding every
+// button on every animation frame meant a press (pointer down, then up a few
+// frames later) could land on two different elements; the browser then sends
+// the click to the layer instead of the marker and the press is lost, worst on
+// touch. Keyed markers keep the same element under the finger.
+const _markerEls = new Map(); // hotspot id -> { el, sig }
+
+function _markerSig(h) {
+  return [h.title, h.type, h.reaction, h.hoverImage ? 1 : 0, h.hoverText ? 1 : 0].join('\u0001');
+}
+
+function _createMarker(h) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.dataset.hsPro = '1';
+  el.dataset.id = h.id;
+  el.dataset.type = h.type;
+  el.dataset.reaction = h.reaction || 'detail';
+  el.style.pointerEvents = 'auto';
+  el.title = h.title;
+  el.setAttribute('aria-label', h.reaction === 'press' ? `Press: ${h.title || 'button'}` : (h.title || 'Hotspot'));
+  el.innerHTML = `<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
+  // Always run the latest saved version of this hotspot, not the one the
+  // marker was created with.
+  const current = () => state.hotspots.find(x => x.id === h.id) || h;
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    _hideHoverCard();
+    activateHotspot(current());
+  });
+  if (h.hoverImage || h.hoverText) {
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') _showHoverCard(current(), el); });
+    el.addEventListener('pointerleave', _hideHoverCard);
+    el.addEventListener('focus', () => _showHoverCard(current(), el));
+    el.addEventListener('blur', _hideHoverCard);
+  }
+  return el;
+}
+
 function renderHotspots() {
   window._fumocaHotspots = state.hotspots.slice();
   if (!hotspotLayer) return;
-  hotspotLayer.innerHTML = '';
+  _ensurePressStyles();
   hotspotLayer.style.display = state.markersVisible ? '' : 'none';
   // The layer covers the whole screen: it must never take touches/drags from
   // the 3D view. Each marker button takes its own clicks (pointer-events:auto).
   hotspotLayer.style.pointerEvents = 'none';
-  for (const h of state.hotspots) {
-    const pos = getRenderPosition(h);
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = `hotspot-marker${state.activeId === h.id ? ' active pulse' : ''}`;
-    el.dataset.id = h.id;
-    el.dataset.type = h.type;
-    el.style.left = `${pos.x}%`;
-    el.style.top = `${pos.y}%`;
-    el.style.pointerEvents = 'auto';
-    el.title = h.title;
-    el.setAttribute('aria-label', h.title || 'Hotspot');
-    el.innerHTML = `<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
-    el.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      _hideHoverCard();
-      activateHotspot(h);
-    });
-    if (h.hoverImage || h.hoverText) {
-      el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') _showHoverCard(h, el); });
-      el.addEventListener('pointerleave', _hideHoverCard);
-      el.addEventListener('focus', () => _showHoverCard(h, el));
-      el.addEventListener('blur', _hideHoverCard);
-    }
-    hotspotLayer.appendChild(el);
+  // Same as before: this module owns the layer, so anything else painted
+  // into it is cleared (other modules hand their data to Hotspot Pro).
+  for (const child of Array.from(hotspotLayer.children)) {
+    if (child.dataset?.hsPro !== '1') child.remove();
   }
+  const live = new Set();
+  const now = Date.now();
+  for (const h of state.hotspots) {
+    live.add(h.id);
+    const sig = _markerSig(h);
+    let entry = _markerEls.get(h.id);
+    if (!entry || entry.sig !== sig || entry.el.parentNode !== hotspotLayer) {
+      entry?.el?.remove();
+      entry = { el: _createMarker(h), sig };
+      _markerEls.set(h.id, entry);
+      hotspotLayer.appendChild(entry.el);
+    }
+    const el = entry.el;
+    const pos = getRenderPosition(h);
+    const pressed = state.pressedId === h.id && now < state.pressedUntil;
+    const cls = `hotspot-marker${state.activeId === h.id ? ' active pulse' : ''}${pressed ? ' hs-pressed' : ''}`;
+    if (el.className !== cls) el.className = cls;
+    const left = `${pos.x}%`, top = `${pos.y}%`;
+    if (el.style.left !== left) el.style.left = left;
+    if (el.style.top !== top) el.style.top = top;
+  }
+  for (const [id, entry] of _markerEls) {
+    if (!live.has(id)) { entry.el.remove(); _markerEls.delete(id); }
+  }
+}
+
+// Where a hotspot sits on screen right now, in client pixels (for the flash).
+function _hotspotClientPoint(h) {
+  const pos = getRenderPosition(h);
+  if (!pos || pos.behind) return null;
+  if (Number.isFinite(pos.px) && Number.isFinite(pos.py)) return { x: pos.px, y: pos.py };
+  const layer = hotspotLayer?.getBoundingClientRect?.();
+  if (!layer || layer.width < 2) return null;
+  return { x: layer.left + (pos.x / 100) * layer.width, y: layer.top + (pos.y / 100) * layer.height };
+}
+
+// "Press button" hotspots look like a spot to press rather than an info pin,
+// and dip in when pressed. Injected once so every host page (viewer, Studio,
+// embeds) gets the same look without each one copying the CSS.
+function _ensurePressStyles() {
+  if (document.getElementById('fumocaPressHotspotStyles')) return;
+  const st = document.createElement('style');
+  st.id = 'fumocaPressHotspotStyles';
+  st.textContent = `
+    .hotspot-marker[data-reaction="press"]{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.95);box-shadow:0 0 0 0 rgba(255,255,255,.45);animation:fumocaPressInvite 2.2s ease-out infinite;transition:transform .09s ease;}
+    .hotspot-marker[data-reaction="press"]::after{inset:5px;background:rgba(255,255,255,.9);}
+    .hotspot-marker[data-reaction="press"].hs-pressed{transform:translate(-50%,-50%) scale(.72);animation:none;}
+    @keyframes fumocaPressInvite{0%{box-shadow:0 0 0 0 rgba(255,255,255,.45)}70%{box-shadow:0 0 0 12px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+    @media (prefers-reduced-motion: reduce){.hotspot-marker[data-reaction="press"]{animation:none;}}
+  `;
+  document.head.appendChild(st);
 }
 
 // Hover preview card: a close-up image / short note next to the hotspot.
@@ -1581,6 +1670,9 @@ async function commitHotspotEditor() {
     state.draft.hoverText = (form.querySelector('[name="hoverText"]')?.value || '').trim().slice(0, 280);
     state.draft.narrationUrl = form.querySelector('[name="narrationUrl"]')?.value?.trim() || '';
     state.draft.autoRunActions = !!form.querySelector('[name="autoRunActions"]')?.checked;
+    state.draft.pressFlash = !!form.querySelector('[name="pressFlash"]')?.checked;
+    const flashColor = form.querySelector('[name="flashColor"]')?.value || '';
+    state.draft.flashColor = /^#[0-9a-f]{6}$/i.test(flashColor) ? flashColor.toLowerCase() : '#ffffff';
     const exp = form.querySelector('[name="experience"]')?.value || '';
     const expLabel = (form.querySelector('[name="experienceLabel"]')?.value || '').trim().slice(0, 40);
     const kept = (Array.isArray(state.draft.actions) ? state.draft.actions : []).filter(a => !a?.fromExperience);
@@ -1632,6 +1724,13 @@ async function commitHotspotEditor() {
       state.draft.showCard = true;
       state.draft.flyOnActivate = true;
     }
+    if (reaction === 'press') {
+      // Pressing a button should not move the camera or cover the scan.
+      state.draft.showCard = false;
+      state.draft.flyOnActivate = false;
+      state.draft.autoplayAudio = !!audioUrl;
+      state.draft.audioAutoplay = !!audioUrl;
+    }
   }
 
   const normalized = normalizeHotspot(state.draft, state.hotspots.length);
@@ -1677,6 +1776,11 @@ function _experienceFieldsHtml(h) {
         <select name="experience" style="${input}">${_experienceOptions().map(o => `<option value="${escapeHtml(o.v)}" ${o.v === sel ? 'selected' : ''}>${escapeHtml(o.l)}</option>`).join('')}</select>
       </label>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.8);"><input type="checkbox" name="autoRunActions" ${h.autoRunActions ? 'checked' : ''}> Do it straight away (otherwise visitors get a button)</label>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.8);"><input type="checkbox" name="pressFlash" ${h.pressFlash ? 'checked' : ''}> 📸 Flash of light when pressed</label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:rgba(255,255,255,.55);">Colour <input type="color" name="flashColor" value="${escapeHtml(h.flashColor || '#ffffff')}" style="width:34px;height:24px;padding:0;border:0;background:none;cursor:pointer;"></label>
+        <button type="button" class="e-btn e-btn-ghost" id="hsFlashPreview" style="padding:6px 10px;font-size:11px;">Try it</button>
+      </div>
       <label style="display:grid;gap:4px;font-size:11px;color:rgba(255,255,255,.55);">Button label
         <input name="experienceLabel" value="${escapeHtml((h.actions || []).find(a => a?.fromExperience)?.label || '')}" placeholder="e.g. Open driver door · Lights on · Start engine" style="${input}">
       </label>
@@ -1702,6 +1806,7 @@ function _editorFormHtml(h) {
     { id: 'pulse_isolate', label: '✦ Scene Pulse',       desc: 'World dims, spotlight on the point — living focus' },
     { id: 'evidence',      label: '✦ Spatial Evidence',  desc: 'Provenance card: capture trust, dimensions, spatial ID' },
     { id: 'story_beat',    label: '✦ Story Beat',        desc: 'Fly + card, then auto-advance the narrative' },
+    { id: 'press',         label: '✦ Press button',      desc: 'The spot works like the real button: flash, your sound (Audio URL below) and the part motion fire right there. No zoom, no card' },
     { id: 'audio',         label: 'Audio focus',         desc: 'Fly + autoplay audio + card' },
     { id: 'link',          label: 'Open link',           desc: 'Fly + open CTA link' },
     { id: 'overlay',       label: 'Nested splat',        desc: 'Fly + open nested 3D overlay' },
@@ -1883,6 +1988,11 @@ function renderPanel() {
   hotspotPanel.querySelector('#hsEditorSave')?.addEventListener('click', () => { commitHotspotEditor(); });
   _attachUploadButtons(hotspotPanel.querySelector('#hsEditorForm') || hotspotPanel);
   hotspotPanel.querySelector('#hsEditorCancel')?.addEventListener('click', () => cancelHotspotEditor());
+  // Preview the flash at the spot being edited, before saving
+  hotspotPanel.querySelector('#hsFlashPreview')?.addEventListener('click', () => {
+    const color = hotspotPanel.querySelector('#hsEditorForm [name="flashColor"]')?.value;
+    playFlash({ color }, state.draft ? _hotspotClientPoint(state.draft) : null).catch?.(() => {});
+  });
   // Toggle custom flags panel when reaction changes
   hotspotPanel.querySelectorAll('[name="reaction"]').forEach((radio) => {
     radio.addEventListener('change', () => {
