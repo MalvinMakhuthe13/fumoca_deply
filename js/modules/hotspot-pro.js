@@ -1159,7 +1159,7 @@ function renderGallery(h) {
 }
 
 function renderMedia(h) {
-  const videoUrl = safeMediaUrl(h.mediaVideo), imageUrl = safeHttpUrl(h.mediaImage);
+  const videoUrl = safeMediaUrl(h.mediaVideo), imageUrl = safeMediaUrl(h.mediaImage);
   if (videoUrl) return `<video src="${escapeHtml(videoUrl)}" controls playsinline style="width:100%;border-radius:14px;background:#05070b;"></video>`;
   if (imageUrl) return `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(h.title)}" style="width:100%;border-radius:14px;display:block;background:#05070b;max-height:220px;object-fit:cover;">`;
   return '';
@@ -1482,6 +1482,49 @@ function exitPlaceMode() {
   if (hint) hint.style.display = 'none';
   document.body.style.cursor = '';
   renderPanel();
+}
+
+// 📎 next to every media field: pick a picture / sound from this computer.
+// Uploaded to Fumoca storage when signed in (kept on the published page);
+// otherwise it works in this session only, and says so.
+const _UPLOAD_FIELDS = { mediaImage: 'image/*', hoverImage: 'image/*', audioUrl: 'audio/*', narrationUrl: 'audio/*' };
+function _attachUploadButtons(root) {
+  if (!root) return;
+  for (const [name, accept] of Object.entries(_UPLOAD_FIELDS)) {
+    const input = root.querySelector(`[name="${name}"]`);
+    if (!input || input.dataset.upload) continue;
+    input.dataset.upload = '1';
+    if (!input.value && state.draft?.[name]) input.value = state.draft[name];
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;align-items:center';
+    input.parentNode.insertBefore(row, input); row.appendChild(input);
+    input.style.flex = '1';
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'e-btn e-btn-ghost'; btn.textContent = '📎'; btn.title = 'Choose a file from this computer';
+    btn.style.cssText = 'padding:8px 10px;min-width:0';
+    const file = document.createElement('input'); file.type = 'file'; file.accept = accept; file.hidden = true;
+    const note = document.createElement('div'); note.style.cssText = 'font-size:10.5px;color:rgba(255,255,255,.5);margin-top:2px';
+    row.append(btn, file); row.after(note);
+    btn.addEventListener('click', () => { file.value = ''; file.click(); });
+    file.addEventListener('change', async () => {
+      const f = file.files?.[0]; if (!f) return;
+      if (f.size > 25 * 1024 * 1024) { note.textContent = 'That file is over 25 MB: use a smaller one.'; return; }
+      note.textContent = `Uploading ${f.name}…`; btn.disabled = true;
+      let url = '', kept = false;
+      try {
+        const { default: r2 } = await import('../r2Client.js');
+        const res = await r2.upload(`hotspots/${Date.now()}_${f.name.replace(/[^\w.-]+/g, '_')}`, f);
+        if (res?.publicUrl) { url = res.publicUrl; kept = true; }
+      } catch (_) {}
+      if (!url) url = URL.createObjectURL(f);
+      btn.disabled = false;
+      // the draft holds it (the editor may redraw), then the field shows it
+      if (state.draft) state.draft[name] = url;
+      const live = document.querySelector(`#hsEditorForm [name="${name}"]`) || input;
+      live.value = url;
+      note.textContent = kept ? `✓ ${f.name} uploaded.` : `${f.name} works here for now. Sign in and choose it again so it shows on the published page.`;
+    });
+  }
 }
 
 function openHotspotEditor(seed, { isNew = true } = {}) {
@@ -1838,6 +1881,7 @@ function renderPanel() {
   });
   hotspotPanel.querySelector('#hsSave')?.addEventListener('click', async () => { await saveRemote(); renderPanel(); });
   hotspotPanel.querySelector('#hsEditorSave')?.addEventListener('click', () => { commitHotspotEditor(); });
+  _attachUploadButtons(hotspotPanel.querySelector('#hsEditorForm') || hotspotPanel);
   hotspotPanel.querySelector('#hsEditorCancel')?.addEventListener('click', () => cancelHotspotEditor());
   // Toggle custom flags panel when reaction changes
   hotspotPanel.querySelectorAll('[name="reaction"]').forEach((radio) => {
