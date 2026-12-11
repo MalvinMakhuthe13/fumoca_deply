@@ -1,0 +1,188 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FUMOCA relight lab</title>
+<!--
+  Relight lab: turns a demo glTF model into a splat "scan" (flat splats lying on
+  the surfaces, with light baked into their colours like a real capture), renders
+  it with the real Spark engine and lets a script light it with SplatLighting.
+
+  Open via the local server:  /tests/browser/relight-lab.html?model=camera&room=1
+  Used by tests/browser/relight-lab.browser.mjs to make before/after images.
+-->
+<style>html,body{margin:0;background:#111;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/sparkjsdev-spark/2.4.0/dist/spark.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+
+const qs = new URLSearchParams(location.search);
+const MODEL = { camera: '/demo/assets/AntiqueCamera.glb', lantern: '/demo/assets/Lantern.glb' }[qs.get('model') || 'camera'];
+const N = +(qs.get('n') || 220000);
+const ROOM = qs.get('room') === '1';
+const W = +(qs.get('w') || 720), H = +(qs.get('h') || 540);
+
+// Seeded random so every run makes the same scan
+let seed = 1234567;
+const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+
+// Light baked into the "capture": soft key from front-left-top + sky
+const CAP = new THREE.Vector3(-0.6, 0.9, 0.7).normalize();
+const capture = (n, occl = 1) => 0.42 + 0.75 * Math.max(0, n.dot(CAP)) * occl;
+
+function texSampler(tex) {
+  if (!tex?.image) return null;
+  const img = tex.image, c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
+  return (u, v) => {
+    u = u - Math.floor(u); v = v - Math.floor(v);
+    const x = Math.min(w - 1, Math.floor(u * w)), y = Math.min(h - 1, Math.floor(v * h)), i = (y * w + x) * 4;
+    return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255];
+  };
+}
+
+const splats = [];   // {p:[3], n:Vector3, c:[3], s, a}
+function pushSplat(p, n, c, s, a = 0.92) { splats.push({ p, n, c, s, a }); }
+
+async function sampleModel() {
+  const gltf = await new GLTFLoader().loadAsync(MODEL);
+  const root = gltf.scene; root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3());
+  const k = 1 / size.y, ctr = box.getCenter(new THREE.Vector3());
+  const tris = [];
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const g = o.geometry, pos = g.attributes.position, uv = g.attributes.uv, idx = g.index;
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    const samp = texSampler(mat.map), base = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+    const triCount = idx ? idx.count / 3 : pos.count / 3;
+    const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+    for (let t = 0; t < triCount; t++) {
+      const ia = idx ? idx.getX(t * 3) : t * 3, ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      va.fromBufferAttribute(pos, ia).applyMatrix4(o.matrixWorld); vb.fromBufferAttribute(pos, ib).applyMatrix4(o.matrixWorld); vc.fromBufferAttribute(pos, ic).applyMatrix4(o.matrixWorld);
+      const A = [va, vb, vc].map(v => [(v.x - ctr.x) * k, (v.y - box.min.y) * k, (v.z - ctr.z) * k]);
+      const e1 = new THREE.Vector3(A[1][0] - A[0][0], A[1][1] - A[0][1], A[1][2] - A[0][2]);
+      const e2 = new THREE.Vector3(A[2][0] - A[0][0], A[2][1] - A[0][1], A[2][2] - A[0][2]);
+      const nrm = new THREE.Vector3().crossVectors(e1, e2); const area = nrm.length() / 2;
+      if (!(area > 0)) continue;
+      nrm.normalize();
+      tris.push({ A, area, n: nrm, uv: uv ? [ia, ib, ic].map(i => [uv.getX(i), uv.getY(i)]) : null, samp, base });
+    }
+  });
+  const total = tris.reduce((s, t) => s + t.area, 0);
+  const nObj = Math.round(N * (ROOM ? 0.55 : 0.75));
+  const s = Math.sqrt(total / nObj) * 0.75;
+  // cumulative areas for sampling
+  const cum = new Float64Array(tris.length); let acc = 0; tris.forEach((t, i) => cum[i] = (acc += t.area));
+  for (let j = 0; j < nObj; j++) {
+    const r = rnd() * acc; let lo = 0, hi = tris.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; }
+    const t = tris[lo]; let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    const w = 1 - u - v, p = [0, 1, 2].map(a => t.A[0][a] * w + t.A[1][a] * u + t.A[2][a] * v);
+    let c = t.base;
+    if (t.samp && t.uv) { const tu = t.uv[0][0] * w + t.uv[1][0] * u + t.uv[2][0] * v, tv = t.uv[0][1] * w + t.uv[1][1] * u + t.uv[2][1] * v; const tc = t.samp(tu, tv); c = [tc[0] * t.base[0], tc[1] * t.base[1], tc[2] * t.base[2]]; }
+    // trained splats are not perfectly flat on the surface
+    const n = t.n.clone().add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.18)).normalize();
+    pushSplat(p, n, c, s * (0.7 + rnd() * 0.6));
+  }
+  return { s };
+}
+
+function addRoom(s) {
+  const nRoom = N - splats.length;
+  const floorR = ROOM ? 1.6 : 1.1;
+  const areaAll = Math.PI * floorR * floorR + (ROOM ? 3.2 * 2 + 2.8 * 2 : 0), sRoom = Math.sqrt(areaAll / nRoom) * 0.95;
+  // floor (a tiled board), back wall and left wall in room mode
+  const parts = ROOM ? [['floor', 0.5], ['back', 0.3], ['left', 0.2]] : [['floor', 1]];
+  for (const [name, frac] of parts) {
+    const n = Math.round(nRoom * frac);
+    for (let j = 0; j < n; j++) {
+      let p, nv;
+      if (name === 'floor') { const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * floorR; p = [Math.cos(a) * r, 0, Math.sin(a) * r]; nv = new THREE.Vector3(0, 1, 0); }
+      else if (name === 'back') { p = [(rnd() - 0.5) * 3.2, rnd() * 2, -1.4]; nv = new THREE.Vector3(0, 0, 1); }
+      else { p = [-1.6, rnd() * 2, (rnd() - 0.5) * 2.8 - 0.1]; nv = new THREE.Vector3(1, 0, 0); }
+      // boards / plaster
+      const board = name === 'floor' ? (Math.floor((p[0] + 4) / 0.18) % 2 ? 0.62 : 0.55) : 0.78;
+      const grain = 0.94 + 0.12 * rnd();
+      let c = name === 'floor' ? [0.72 * board * grain, 0.56 * board * grain, 0.42 * board * grain] : [0.74 * grain, 0.73 * grain, 0.7 * grain];
+      // shadow baked into the capture under / behind the object
+      const sx = p[0] + CAP.x * 0.35, sz = p[2] + CAP.z * 0.35;
+      const sh = name === 'floor' ? 1 - 0.55 * Math.exp(-(sx * sx + sz * sz) / 0.09) : 1;
+      pushSplat(p, nv.clone().add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.12)).normalize(), c, sRoom * (0.8 + rnd() * 0.4), 0.95);
+      splats[splats.length - 1].bake = sh;
+    }
+  }
+}
+
+function buildPly() {
+  const n = splats.length, props = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'];
+  let header = `ply\nformat binary_little_endian 1.0\nelement vertex ${n}\n${props.map(p => 'property float ' + p).join('\n')}\nend_header\n`;
+  // keep the float data 4-byte aligned
+  const pad = (4 - (header.length + 'comment \n'.length) % 4) % 4;
+  header = header.replace('ply\n', 'ply\ncomment ' + 'x'.repeat(pad) + '\n');
+  const hb = new TextEncoder().encode(header), buf = new ArrayBuffer(hb.length + n * props.length * 4);
+  new Uint8Array(buf).set(hb);
+  const f = new Float32Array(buf, hb.length), Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion();
+  for (let i = 0; i < n; i++) {
+    const sp = splats[i], o = i * props.length;
+    const lightBaked = capture(sp.n) * (sp.bake ?? 1);
+    f[o] = sp.p[0]; f[o + 1] = sp.p[1]; f[o + 2] = sp.p[2];
+    for (let k = 0; k < 3; k++) f[o + 3 + k] = (Math.min(1, sp.c[k] * lightBaked) - 0.5) / 0.28209479;
+    f[o + 6] = Math.log(sp.a / (1 - sp.a));
+    f[o + 7] = Math.log(sp.s); f[o + 8] = Math.log(sp.s); f[o + 9] = Math.log(sp.s * 0.12);
+    q.setFromUnitVectors(Z, sp.n);
+    f[o + 10] = q.w; f[o + 11] = q.x; f[o + 12] = q.y; f[o + 13] = q.z;
+  }
+  return new Uint8Array(buf);
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x15171a);
+const camera = new THREE.PerspectiveCamera(40, W / H, 0.01, 100);
+camera.position.set(1.05, 0.95, 1.45); camera.lookAt(0, 0.5, 0);
+if (ROOM) { camera.position.set(1.4, 1.25, 2.4); camera.lookAt(-0.2, 0.55, -0.3); }
+const spark = new SparkRenderer({ renderer, maxStdDev: Math.sqrt(8), autoUpdate: true });
+scene.add(spark);
+
+const { s } = await sampleModel();
+addRoom(s);
+const mesh = new SplatMesh({ fileBytes: buildPly(), fileName: 'lab.ply', enableLod: false });
+scene.add(mesh);
+await mesh.initialized;
+window.scene = scene; window.renderer = renderer; window.camera = camera; window.mesh = mesh;
+globalThis._fumocaViewerScene = scene; globalThis._fumocaViewerRenderer = renderer;
+
+const frames = async (k = 6) => { for (let i = 0; i < k; i++) { renderer.render(scene, camera); await new Promise(r => setTimeout(r, 120)); } };
+let lighting = null;
+window.lab = {
+  count: splats.length,
+  async light(settings) {
+    const m = await import('/js/modules/splat-lighting.js?lab=' + (window.LAB_V || 1));
+    if (!lighting) lighting = new m.SplatLighting(THREE, mesh, null, { scene, host: document.body });
+    const t0 = performance.now();
+    lighting.apply(m.normalizeLighting(settings) || settings);
+    const ms = performance.now() - t0;
+    await frames(); return ms;
+  },
+  async lightWorker(settings) {
+    const m = await import('/js/modules/splat-lighting.js?lab=' + (window.LAB_V || 1));
+    lighting?.dispose?.();
+    lighting = new m.SplatLighting(THREE, mesh, null, { scene, host: document.body });
+    const t0 = performance.now();
+    const ok = await lighting.applyInWorker(m.normalizeLighting(settings));
+    const ms = performance.now() - t0;
+    await frames(); return ok ? ms : -ms;
+  },
+  async view(pos, target) { camera.position.set(...pos); camera.lookAt(...target); await frames(); },
+  async snap() { await frames(3); return renderer.domElement.toDataURL('image/jpeg', 0.9); },
+  get lighting() { return lighting; },
+  /** Screen position (pixels) of a point in the scan. */
+  project(p) { const v = new THREE.Vector3(...p).project(camera); return [(v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H]; },
+};
+await frames(8);
+window.labReady = true;
+</script>

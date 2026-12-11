@@ -77,6 +77,10 @@ try {
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.waitForFunction(() => window.ready, null, { timeout: 10000 });
 
+  // A new session uses the cinematic engine; these first checks pin the classic one (the original contract)
+  assert.equal(await page.evaluate(() => document.getElementById('lkEngine').value), 'cinematic', 'new looks use the cinematic engine');
+  await page.evaluate(() => { const el = document.getElementById('lkEngine'); el.value = 'classic'; el.dispatchEvent(new Event('change')); });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('lkCineBox')).display), 'none', 'cinematic-only controls hide with the classic engine');
   // Lighting on: floor lit from overhead, shadow plane appears under the splat
   await page.evaluate(() => { const el = document.getElementById('lkEl'); el.value = '80'; el.dispatchEvent(new Event('input')); });
   await page.click('#lkOn');
@@ -149,6 +153,36 @@ try {
   await page.evaluate((v) => { window._fumocaCurrentRecord = { meta: { present: { lighting: { enabled: true, azimuth: 120, elevation: 33, color: '#ff8800' }, view: { ...v, fixed: true } } } }; window.dispatchEvent(new CustomEvent('fumoca:fileLoaded')); }, view);
   const restored = await page.evaluate(() => ({ az: +document.getElementById('lkAz').value, fixed: document.getElementById('vwFixed').checked, col: document.getElementById('lkCol').value }));
   assert.deepEqual(restored, { az: 120, fixed: true, col: '#ff8800' });
+  assert.equal(await page.evaluate(() => document.getElementById('lkEngine').value), 'classic', 'a look saved before the cinematic engine stays classic');
+
+  // Cinematic engine: lit, the column shadows the floor, a spot lamp with a cone, all saved with the look
+  await page.evaluate(() => { const el = document.getElementById('lkEngine'); el.value = 'cinematic'; el.dispatchEvent(new Event('change')); el.dispatchEvent(new Event('input')); });
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.getElementById('lkCineBox')).display), 'none');
+  await page.evaluate(() => { for (const [id, v] of [['lkEl', '80'], ['lkAz', '0'], ['lkGloss', '0.4'], ['lkRim', '0.3']]) { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input')); } });
+  await page.waitForTimeout(600);
+  const cine = await page.evaluate(() => ({ s: window.panel.getLighting(), floor: window.rows[900].col[0], under: window.rows[10].col[0], prepared: !!window.panel.lighting._cine, interior: window.panel.lighting._cine?.interior }));
+  assert.equal(cine.s.engine, 'cinematic'); assert.equal(cine.s.gloss, 0.4); assert.equal(cine.s.rim, 0.3);
+  assert.ok(cine.prepared, 'scan prepared for cinematic light');
+  assert.equal(cine.interior, false, 'a subject on a floor is not a room');
+  // telling it the scan is a room re-prepares it that way
+  await page.evaluate(() => { const el = document.getElementById('lkSpace'); el.value = 'room'; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => [window.panel.getLighting().space, window.panel.lighting._cine.interior]), ['room', true]);
+  await page.evaluate(() => { const el = document.getElementById('lkSpace'); el.value = 'auto'; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(500);
+  assert.ok(cine.floor > 0.45, 'open floor lit: ' + cine.floor);
+  assert.ok(cine.under < cine.floor - 0.1, `column shadows the floor: ${cine.under.toFixed(2)} vs ${cine.floor.toFixed(2)}`);
+  // floor normals face up (smoothed, sign from open air), not down
+  assert.ok(await page.evaluate(() => { const N = window.panel.lighting._cine.normals; let up = 0; for (let i = 0; i < 1000; i++) if (N[i * 3 + 1] > 0.7) up++; return up > 950; }), 'floor faces up');
+  // a spot lamp aimed at the view centre: a cone of light with a soft edge, saved with the look
+  await page.evaluate(() => { const n = window.panel.lamps().length; for (let i = 0; i < n; i++) document.querySelector('[data-lamp-del="0"]')?.click(); });
+  await page.evaluate(() => { window.controls.target.set(0, 0, 0); });
+  await page.click('#lkLampView');
+  await page.evaluate(() => { const t = document.querySelector('[data-lamp-type="0"]'); t.value = 'spot'; t.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(500);
+  const spot = await page.evaluate(() => window.panel.getLighting().lamps[0]);
+  assert.equal(spot.type, 'spot'); assert.ok(Array.isArray(spot.direction), 'spot is aimed');
+  assert.ok(await page.evaluate(() => document.querySelector('[data-lamp-ang="0"]') !== null), 'cone width control for a spot');
   assert.deepEqual(errors, []);
   console.log('look-panel browser: all checks passed');
 } finally {

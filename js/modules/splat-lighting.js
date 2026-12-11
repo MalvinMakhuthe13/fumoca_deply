@@ -13,9 +13,14 @@
  * platform and the turntable.
  */
 import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
+import * as RE from './relight-engine.js';
 
 export const DEFAULT_LIGHTING = Object.freeze({
-  version: 2, enabled: false, preset: 'custom',
+  version: 3, enabled: false, preset: 'custom',
+  // 'cinematic': clean normals, the scan's own light taken out, HDR light with
+  // a filmic roll-off, gloss, rim, bounce and lamps that cast shadows.
+  // 'classic': the original look — kept for looks saved before it existed.
+  engine: 'cinematic',
   azimuth: 35, elevation: 50,        // key light, degrees; elevation from the ground plane
   intensity: 0.9, ambient: 0.55, color: '#fff4e6',
   ambientColor: '#ffffff',
@@ -31,6 +36,13 @@ export const DEFAULT_LIGHTING = Object.freeze({
   // depth: shading in folds and crevices, a crisp dark contact shadow, and
   // softening of the shadows that were baked into the capture
   ao: 0.5, contactShadow: 0.6, delight: 0,
+  // cinematic engine only
+  groundColor: '',          // light bouncing up from the floor ('' = a dim sky)
+  softness: 0.3,            // soft light wrapping round the shadow line
+  gloss: 0, roughness: 0.5, // shine that moves with the viewer
+  rim: 0,                   // edge light
+  bounce: 0.5,              // coloured light bouncing between surfaces
+  space: 'auto',            // what the scan is: 'auto', 'object' (seen from outside) or 'room' (seen from inside)
   // lamps: room lights, headlights, a glowing product — switchable from hotspots
   lamps: [],
 });
@@ -47,6 +59,12 @@ export function normalizeLamp(l, i = 0) {
     radius: Math.min(1e4, Math.max(1e-4, Number.isFinite(+l.radius) ? +l.radius : 1)),
     on: l.on !== false,
     ...(Number.isFinite(l.fade) ? { fade: Math.min(1, Math.max(0, l.fade)) } : {}),
+    type: ['point', 'spot', 'area'].includes(l.type) ? l.type : 'point',
+    ...(finite3(l.direction) && Math.hypot(...l.direction) > 1e-9 ? { direction: l.direction.map(Number) } : {}),
+    angle: Math.min(170, Math.max(4, Number.isFinite(+l.angle) ? +l.angle : 50)),
+    softEdge: Math.min(1, Math.max(0, Number.isFinite(+l.softEdge) ? +l.softEdge : 0.35)),
+    glow: Math.min(1, Math.max(0, Number.isFinite(+l.glow) ? +l.glow : 0.6)),
+    shadows: l.shadows !== false,
   };
 }
 
@@ -57,7 +75,13 @@ export function normalizeLighting(input) {
   if (!input || typeof input !== 'object') return null;
   const D = DEFAULT_LIGHTING;
   return {
-    version: 2, enabled: !!input.enabled, preset: String(input.preset || 'custom').slice(0, 24),
+    version: 3, enabled: !!input.enabled, preset: String(input.preset || 'custom').slice(0, 24),
+    // a look saved before the cinematic engine keeps the classic engine
+    engine: input.engine === 'cinematic' ? 'cinematic' : 'classic',
+    groundColor: input.groundColor ? hex(input.groundColor, '') : '',
+    softness: num(input.softness, 0, 1, D.softness), gloss: num(input.gloss, 0, 1, 0), roughness: num(input.roughness, 0, 1, D.roughness),
+    space: ['room', 'object'].includes(input.space) ? input.space : 'auto',
+    rim: num(input.rim, 0, 1, 0), bounce: num(input.bounce, 0, 1.5, input.engine === 'cinematic' ? D.bounce : 0),
     azimuth: num(input.azimuth, -360, 360, D.azimuth), elevation: num(input.elevation, 2, 90, D.elevation),
     intensity: num(input.intensity, 0, 3, D.intensity), ambient: num(input.ambient, 0, 2, D.ambient),
     color: hex(input.color, D.color), ambientColor: hex(input.ambientColor, D.ambientColor),
@@ -70,7 +94,7 @@ export function normalizeLighting(input) {
     shadowSoftness: num(input.shadowSoftness, 0, 1, D.shadowSoftness),
     selfShadow: input.selfShadow !== false,
     selfShadowStrength: num(input.selfShadowStrength, 0, 1, D.selfShadowStrength),
-    ao: num(input.ao, 0, 1, D.ao), contactShadow: num(input.contactShadow, 0, 1, D.contactShadow), delight: num(input.delight, 0, 1, D.delight),
+    ao: num(input.ao, 0, 1, D.ao), contactShadow: num(input.contactShadow, 0, 1, D.contactShadow), delight: num(input.delight, 0, 1, input.engine === 'cinematic' ? 0.6 : D.delight),
     lamps: (Array.isArray(input.lamps) ? input.lamps : []).slice(0, 12).map(normalizeLamp).filter(Boolean),
     ...(input.motion && typeof input.motion === 'object' ? { motion: input.motion } : {}),
   };
@@ -105,11 +129,23 @@ export const MOODS = {
               background: '#ffffff', vignette: 0, shadowOpacity: 0.3, shadowSoftness: 0.9 },
 };
 
+/** What each mood adds with the cinematic engine (gloss, rim, bounce, softer or harder light). */
+export const MOOD_CINE = {
+  golden:   { gloss: 0.25, roughness: 0.45, rim: 0.35, bounce: 0.7, softness: 0.35, groundColor: '#4a3322' },
+  studio:   { gloss: 0.2, roughness: 0.4, rim: 0.15, bounce: 0.5, softness: 0.6, groundColor: '#8e8e8e' },
+  overcast: { gloss: 0.05, rim: 0, bounce: 0.6, softness: 0.9, groundColor: '#6d7176' },
+  night:    { ambient: 0.4, ambientColor: '#41558f', groundColor: '#10131c', intensity: 0.9, exposure: -0.15, gloss: 0.25, roughness: 0.35, rim: 0.45, bounce: 0.3, softness: 0.25 },
+  neon:     { ambient: 0.28, gloss: 0.45, roughness: 0.3, rim: 0.6, bounce: 0.9, softness: 0.3, groundColor: '#1a0d26' },
+  noir:     { ambient: 0.22, gloss: 0.3, roughness: 0.4, rim: 0.4, bounce: 0.25, softness: 0.1, groundColor: '#0a0a0a' },
+  sunsetRim:{ gloss: 0.3, roughness: 0.4, rim: 0.85, bounce: 0.5, softness: 0.3, groundColor: '#2a1b1a' },
+  product:  { gloss: 0.35, roughness: 0.35, rim: 0.2, bounce: 0.4, softness: 0.55, groundColor: '#d8d8d8' },
+};
+
 export function moodSettings(name, base = {}) {
   const m = MOODS[name];
   if (!m) return normalizeLighting(base);
   const { label, ...values } = m;
-  return normalizeLighting({ ...DEFAULT_LIGHTING, shadow: base.shadow ?? true, enabled: true, ...values, preset: name });
+  return normalizeLighting({ ...DEFAULT_LIGHTING, shadow: base.shadow ?? true, enabled: true, ...values, ...(MOOD_CINE[name] && (base.engine || 'cinematic') === 'cinematic' ? MOOD_CINE[name] : {}), engine: base.engine || 'cinematic', preset: name });
 }
 
 /** Direction *towards* the light (y up). */
@@ -119,6 +155,7 @@ export function lightDirection(azimuthDeg, elevationDeg) {
 }
 
 const hexRgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const now = () => (globalThis.performance?.now?.() ?? Date.now());
 
 /** Per-splat normals from the flattest axis, pointing away from the centre. */
 export function splatNormals(rest) {
@@ -282,6 +319,60 @@ export function relightColors(baseColors, normals, settings, out = null, positio
     out[i * 3] = Math.min(1, rgb[0]); out[i * 3 + 1] = Math.min(1, rgb[1]); out[i * 3 + 2] = Math.min(1, rgb[2]);
   }
   return out;
+}
+
+// ─── cinematic pipeline (also run by relight-worker.js) ─────────────────────
+/** Scan-only work: grid, clean normals, crevices, linear colours, the capture's light. */
+export function cinePrep(rest, { space = 'auto' } = {}) {
+  const r = rest, t0 = (globalThis.performance?.now?.() ?? Date.now());
+  const grid = RE.makeGrid(r.positions, r.count, r.opacity, r.count > 1500000 ? 110 : 128);
+  const dens = grid ? RE.densityGrid(grid, r.count, r.opacity) : null;
+  const { normals, interior, hasFloor } = RE.smoothNormals(r, grid, dens, { space });
+  const occ = RE.occlusion(r, grid, dens, normals);
+  const lin = RE.linearize(r.colors);
+  const sh = RE.fitCaptureLight(lin, normals, r.opacity, r.count, occ);
+  return { space, grid, normals, interior, hasFloor, occ, lin, sh, ext: grid?.ext || 1, albedo: null, albedoKey: null, lampVis: {}, lampKeys: {}, diffuse: null, bounce: null, bgrid: null, glow: null, lift: null,
+    prepMs: (globalThis.performance?.now?.() ?? Date.now()) - t0 };
+}
+export function gradeFn(s) {
+  if (!(s.contrast || s.saturation || s.warmth || s.tint)) return null;
+  const gs = { ...s, exposure: 0 };
+  return (rgb) => grade(rgb, gs);
+}
+/**
+ * Light the scan with the cinematic engine into `out` (sRGB 0..1 per splat).
+ * C is cinePrep's cache, updated in place (albedo, lamp shadows, bounce…).
+ */
+export function cineShade(C, rest, s, { P = rest.positions, normals = C.normals, vis = {}, posed = false, poseStamp = 0, fast = false, view = null, out }) {
+  const r = rest;
+  // de-lit colours (cached per amount)
+  const key = s.delight.toFixed(3);
+  if (C.albedoKey !== key || !C.albedo) {
+    const lift = s.delight > 0 ? (C.lift ||= bakedShadowLift(r.colors, r.positions, r.count, r.opacity)) : null;
+    C.albedo = RE.delight(C.lin, C.normals, r.count, C.sh, s.delight, { lift, out: C.albedo });
+    C.albedoKey = key;
+  }
+  // lamp shadows (cached until the lamp or the pose moves)
+  const lampVis = {};
+  for (const l of s.lamps) {
+    if (!l.on || !l.shadows || !(l.intensity > 0)) continue;
+    const k = `${l.position.map(v => v.toFixed(5)).join(',')}|${l.radius.toFixed(5)}|${(l.glow ?? 0.6).toFixed(2)}|${s.shadowSoftness}|${posed ? poseStamp : 0}`;
+    if (C.lampKeys[l.id] !== k) {
+      C.lampVis[l.id] = RE.lampShadow(P, r.count, r.opacity, l.position, { softness: s.shadowSoftness, reach: l.radius * 3, clearance: l.radius * (0.1 + 0.18 * (l.glow ?? 0.6)), out: C.lampVis[l.id] });
+      C.lampKeys[l.id] = k;
+    }
+    lampVis[l.id] = C.lampVis[l.id];
+  }
+  const ctx = { count: r.count, positions: P, normals, occ: C.occ, opacity: r.opacity, vis1: vis.vis1 || null, vis2: vis.vis2 || null, lampVis };
+  C.diffuse = RE.directDiffuse(ctx, s, C.diffuse);
+  if (s.bounce > 0 && (!fast || !C.bounce)) {
+    C.bgrid ||= RE.makeGrid(r.positions, r.count, r.opacity, 44);   // bounce light is soft: a coarse grid is plenty
+    C.bounce = RE.bounceLight(ctx, C.bgrid, C.albedo, C.diffuse, C.bounce);
+  }
+  const lamps = RE.prepareLamps(s.lamps);
+  C.glow = lamps.some(l => l.glow > 0) ? RE.lampGlow(ctx, lamps, C.glow) : null;
+  C.ctx = ctx;
+  return RE.finish(ctx, s, { albedo: C.albedo, diffuse: C.diffuse, bounce: s.bounce > 0 ? C.bounce : null, glow: C.glow, view, baseColors: r.colors, out, grade: gradeFn(s) });
 }
 
 // ─── depth: crevices and baked shadows ───────────────────────────────────────
@@ -505,6 +596,7 @@ export class SplatLighting {
     if (!refreshRestGeometry(this.rest, this.mesh)) return false;
     this.normals = splatNormals(this.rest);
     this._occ = this._lift = null;   // crevices / baked shadows follow the new geometry
+    this._cine = null;                  // so do the cinematic normals, de-lit colours and bounce grid
     this.groundY = null;                // the shadow goes to the new ground
     return true;
   }
@@ -523,11 +615,11 @@ export class SplatLighting {
     return this.rest.positions;
   }
   /** Normals, turned with any open door / lid so it is lit as it now faces. */
-  _normals() {
+  _normals(base = this.normals) {
     const a = this._partAnimator(), open = a?.openTransforms?.() || [];
-    if (!open.length) return this.normals;
-    const N = this._turned && this._turned.length === this.normals.length ? this._turned : (this._turned = new Float32Array(this.normals.length));
-    N.set(this.normals);
+    if (!open.length) return base;
+    const N = this._turned && this._turned.length === base.length ? this._turned : (this._turned = new Float32Array(base.length));
+    N.set(base);
     for (const { members, q } of open) {
       const [x, y, z, w] = q;
       for (const i of members) {
@@ -606,7 +698,11 @@ export class SplatLighting {
     if (!splats?.setSplat) throw new Error('This Spark build cannot relight splats in place.');
     this._listenParts();
     const P = this._positions();
-    relightColors(this.rest.colors, this._normals(), this.settings, this.lit, P, { ...this._visibility(P), ...this._depth(), opacity: this.rest.opacity });
+    if (this.settings.enabled && this.settings.engine === 'cinematic') this._applyCinematic(P, { fast });
+    else {
+      if (this._halos) for (const h of this._halos.values()) h.visible = false;
+      relightColors(this.rest.colors, this._normals(), this.settings, this.lit, P, { ...this._visibility(P), ...this._depth(), opacity: this.rest.opacity });
+    }
     const rigOn = !!this._rigPositions();
     // 'auto': update the shadow every frame while it is cheap, less often on big scans
     const doShadow = shadow === 'auto' ? ((this._shadowMs ?? 0) < 12 || ((this._shadowSkip = (this._shadowSkip || 0) + 1) % Math.ceil((this._shadowMs || 12) / 12) === 0)) : !!shadow;
@@ -634,6 +730,142 @@ export class SplatLighting {
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:lightingApplied', { detail: this.settings }));
   }
 
+  // ─── cinematic engine ──────────────────────────────────────────────────────
+  /** Everything that depends only on the scan: computed once, cached. */
+  _cinePrep() {
+    // what the scan is (auto / an object / a room) decides which way walls face
+    if (this._cine && this._cine.space !== this.settings.space) this._cine = null;
+    return (this._cine ||= cinePrep(this.rest, { space: this.settings.space }));
+  }
+  _gradeFn() { return gradeFn(this.settings); }
+  _applyCinematic(P, { fast = false } = {}) {
+    const C = this._cinePrep();
+    if (!this.viewLocal) this._pickUpCamera();
+    const posed = P !== this.rest.positions;
+    cineShade(C, this.rest, this.settings, { P, normals: this._normals(C.normals), vis: this._visibility(P), posed, poseStamp: posed ? (this._poseStamp = (this._poseStamp || 0) + 1) : 0, fast, view: this.viewLocal || null, out: this.lit });
+    this._updateHalos(RE.prepareLamps(this.settings.lamps));
+  }
+  /**
+   * Published page: the heavy first pass (normals, de-lighting, lamp shadows,
+   * bounce) runs in a worker so a visitor's phone never freezes; colours are
+   * written when it's done. Falls back to the normal path without workers.
+   */
+  async applyInWorker(settings = this.settings) {
+    this.settings = normalizeLighting(settings) || this.settings;
+    const s = this.settings;
+    if (!s.enabled || s.engine !== 'cinematic' || typeof Worker === 'undefined' || this._rigPositions()) { this.apply(s); return false; }
+    if (!this.viewLocal) this._pickUpCamera();
+    const r = this.rest;
+    const res = await new Promise((resolve, reject) => {
+      let w;
+      try { w = new Worker(new URL('./relight-worker.js', import.meta.url), { type: 'module' }); } catch (e) { reject(e); return; }
+      w.onmessage = (e) => { w.terminate(); e.data?.error ? reject(new Error(e.data.error)) : resolve(e.data); };
+      w.onerror = (e) => { w.terminate(); reject(e.error || new Error(e.message || 'relight worker failed')); };
+      // copies: the worker owns its arrays, the scan's colours here stay untouched
+      const copy = (a) => a.slice(0, a.length);
+      const rest = { count: r.count, positions: copy(r.positions), rotations: copy(r.rotations), scales: copy(r.scales), opacity: copy(r.opacity), colors: copy(r.colors) };
+      w.postMessage({ rest, settings: s, view: this.viewLocal || null }, [rest.positions.buffer, rest.rotations.buffer, rest.scales.buffer, rest.opacity.buffer, rest.colors.buffer]);
+    }).catch((e) => { console.warn('[lighting] worker unavailable, lighting here', e); return null; });
+    if (!res) { this.apply(s); return false; }
+    // take over the worker's caches: moving the camera or a lamp later reuses them
+    this._cine = { ...res.cine, grid: null, ctx: null };
+    this._cine.ctx = { count: r.count, positions: r.positions, normals: res.cine.normals, occ: res.cine.occ, opacity: r.opacity, vis1: res.vis1 || null, vis2: res.vis2 || null, lampVis: res.cine.lampVis };
+    this._cine.grid = { ext: res.cine.ext };
+    this._vis1 = res.vis1 || this._vis1; this._vis2 = res.vis2 || this._vis2;
+    this.lit.set(res.lit);
+    const splats = this.mesh.packedSplats || this.mesh.splats;
+    if (!(splats && this._writeColoursOnly(splats))) { this._writeAll(); }
+    if (splats) splats.needsUpdate = true;
+    this.mesh.updateVersion?.();
+    this._updateHalos(RE.prepareLamps(s.lamps));
+    this.updateShadow();
+    this.atmosphere?.apply(s);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:lightingApplied', { detail: s }));
+    return true;
+  }
+  /**
+   * A soft halo of light around each glowing lamp (a sprite that faces the
+   * camera, added on top), like the bloom round a real bulb.
+   */
+  _updateHalos(lamps) {
+    const { THREE } = this; if (!THREE?.Sprite || !this.mesh?.add) return;
+    this._halos ||= new Map();
+    const want = new Set();
+    for (const l of lamps) {
+      if (!(l.glow > 0) || !(l.e > 0)) continue;
+      want.add(l.id);
+      let h = this._halos.get(l.id);
+      if (!h) {
+        const c = typeof document !== 'undefined' ? document.createElement('canvas') : null; if (!c) return;
+        c.width = c.height = 128;
+        const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+        gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.18, 'rgba(255,255,255,.55)'); gr.addColorStop(0.5, 'rgba(255,255,255,.12)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+        const tex = new THREE.CanvasTexture(c);
+        h = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+        h.name = 'fumoca-lamp-halo'; h.renderOrder = 50;
+        this.mesh.add(h); this._halos.set(l.id, h);
+      }
+      const k = Math.min(1, l.e * l.glow * 0.35);
+      h.material.color.setRGB(...l.c.map(v => Math.min(1, RE.linearToSrgb(v))));
+      h.material.opacity = 0.25 + 0.6 * k;
+      h.position.set(l.p[0], l.p[1], l.p[2]);
+      h.scale.setScalar(l.radius * (0.35 + 0.5 * l.glow));
+      h.visible = true;
+    }
+    for (const [id, h] of this._halos) if (!want.has(id)) h.visible = false;
+  }
+  _cineFinish(C) {
+    const s = this.settings;
+    RE.finish(C.ctx, s, { albedo: C.albedo, diffuse: C.diffuse, bounce: s.bounce > 0 ? C.bounce : null, glow: C.glow, view: this.viewLocal || null, baseColors: this.rest.colors, out: this.lit, grade: gradeFn(s) });
+  }
+  /** Write every splat (positions, shape, opacity and the lit colour). */
+  _writeAll(P = this._positions()) {
+    const { THREE } = this, r = this.rest, A = aliveMask(r), splats = this.mesh.packedSplats || this.mesh.splats;
+    const c = new THREE.Vector3(), sc = new THREE.Vector3(), q = new THREE.Quaternion(), col = new THREE.Color();
+    for (let i = 0; i < r.count; i++) {
+      c.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      sc.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
+      q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
+      col.setRGB(this.lit[i * 3], this.lit[i * 3 + 1], this.lit[i * 3 + 2]);
+      splats.setSplat(i, c, sc, q, A && !A[i] ? 0 : r.opacity[i], col);
+    }
+  }
+  /** Studio's or the viewer's camera, if there is one, for the shine and rim. */
+  _pickUpCamera() {
+    const cam = globalThis._fumocaViewerCamera || globalThis.camera;
+    if (cam?.position) this.setView(cam.position, { refresh: false });
+  }
+  /**
+   * The viewer moved: the shine and rim follow the camera. Only colours are
+   * rewritten (the light and bounce are reused), at most every ~100 ms.
+   */
+  setView(worldPos, { refresh = true } = {}) {
+    if (!worldPos || !this.mesh?.worldToLocal) return;
+    const v = this.mesh.worldToLocal(new this.THREE.Vector3(worldPos.x, worldPos.y, worldPos.z));
+    const prev = this.viewLocal;
+    this.viewLocal = [v.x, v.y, v.z];
+    const s = this.settings, C = this._cine;
+    if (!refresh || !s.enabled || s.engine !== 'cinematic' || !(s.gloss > 0 || s.rim > 0) || !C?.ctx) return;
+    const ext = C.grid?.ext || 1;
+    if (prev && Math.hypot(prev[0] - v.x, prev[1] - v.y, prev[2] - v.z) < ext * 0.004) return;
+    if (this._viewTimer) return;
+    this._viewTimer = setTimeout(() => {
+      this._viewTimer = 0;
+      try {
+        this._cineFinish(C);
+        const splats = this.mesh.packedSplats || this.mesh.splats;
+        if (splats && this._writeColoursOnly(splats)) { splats.needsUpdate = true; this.mesh.updateVersion?.(); }
+        else this.apply(this.settings, { shadow: false });
+      } catch (_) {}
+    }, 90);
+  }
+  /** Keep the shine on the camera: polls a camera's position (cheap) while lit. */
+  followCamera(getCamera) {
+    clearInterval(this._follow);
+    this._follow = setInterval(() => { const c = getCamera?.(); if (c?.position) this.setView(c.position); }, 120);
+  }
+
   updateShadow() {
     const started = performance.now();
     try { return this._updateShadow(); } finally { this._shadowMs = performance.now() - started; }
@@ -641,7 +873,10 @@ export class SplatLighting {
 
   _updateShadow() {
     const { THREE, settings: s } = this;
-    if (!s.enabled || !s.shadow) { if (this.plane) this.plane.visible = false; return; }
+    // Cinematic light on a scan with its own floor: the floor splats get real
+    // shadows, so the flat shadow plane would double them (and show past the floor).
+    const ownFloor = s.engine === 'cinematic' && this._cine?.hasFloor;
+    if (!s.enabled || !s.shadow || ownFloor) { if (this.plane) this.plane.visible = false; return; }
     const map = shadowMap(this._positions(), this.rest.count, this.rest.opacity, s,
       { size: 256, groundY: this.groundY ?? null, stride: Math.max(1, Math.floor(this.rest.count / 120000)) });
     this.groundY = this.groundY ?? map.groundY;           // ground stays put while the rig moves
@@ -681,7 +916,8 @@ export class SplatLighting {
     lamp.on = true;
     for (let k = 1; k <= steps; k++) {
       lamp.fade = on ? k / steps : 1 - k / steps;
-      this.apply(this.settings);
+      // fade steps only rewrite colours (bounce light and shadows reused); the last step is a full pass
+      this.apply(this.settings, k < steps ? { fast: true, shadow: false } : undefined);
       await new Promise(r => setTimeout(r, fadeMs / steps));
     }
     lamp.on = on; delete lamp.fade;
@@ -693,15 +929,19 @@ export class SplatLighting {
   /** Back to the scan's own colours, shadow removed. */
   reset() {
     this.apply({ ...this.settings, enabled: false });
+    if (this._halos) for (const h of this._halos.values()) h.visible = false;
     if (this.plane) this.plane.visible = false;
   }
 
   dispose() {
+    clearInterval(this._follow); clearTimeout(this._viewTimer);
     if (this._onPartFrame) { globalThis.removeEventListener?.('fumoca:partFrame', this._onPartFrame); globalThis.removeEventListener?.('fumoca:partSettled', this._onPartSettled); }
     try { this.reset(); } catch (_) {}
     this.atmosphere?.dispose();
     if (this.plane) { this.plane.parent?.remove(this.plane); this.plane.geometry.dispose(); this.plane.material.map?.dispose(); this.plane.material.dispose(); }
     this.plane = null;
+    if (this._halos) for (const h of this._halos.values()) { h.parent?.remove(h); h.material.map?.dispose(); h.material.dispose(); }
+    this._halos = null;
   }
 }
 
@@ -712,7 +952,10 @@ export async function applyLightingOnViewer(THREE, mesh, saved) {
   if (mesh.initialized) await mesh.initialized;
   const renderer = globalThis._fumocaViewerRenderer;
   const l = new SplatLighting(THREE, mesh, s, { scene: globalThis._fumocaViewerScene || null, host: renderer?.domElement?.parentElement || null });
-  l.apply(s);
+  if (s.engine === 'cinematic') {
+    await l.applyInWorker(s);                       // visitors' phones never freeze on a big scan
+    if (s.gloss > 0 || s.rim > 0) l.followCamera(() => globalThis._fumocaViewerCamera);
+  } else l.apply(s);
   // Light animation saved in Studio (orbit, sunrise, sweep…)
   try {
     const { normalizeLightMotion, LightAnimator } = await import('./light-motion.js');
