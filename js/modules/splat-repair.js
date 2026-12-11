@@ -1,3 +1,4 @@
+import { contentAwareFill as _caFill, growMask as _caGrow } from './content-fill.js';
 /**
  * FUMOCA splat repair — "Photoshop for splats" (CPU, no AI).
  *
@@ -429,3 +430,248 @@ export function cloneStamp(S, from, to, radius, { replace = true, seed = 13 } = 
 }
 
 export default { fastFill, cloneStamp, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
+
+// ── Content-Aware Fill on the surface itself (works from every side) ────────
+
+/**
+ * Flatten the surface around the selection into a straight-on texture made of
+ * the splats' own colours (one cell ≈ one splat spacing), fill the selection
+ * (a logo, a sticker, a stain, a hole) with Content-Aware Fill, and give the
+ * splats their colours back from the filled texture. Empty cells inside the
+ * area (a real hole) get new splats copied from their neighbours.
+ * Only the outer surface is used (`viewDir` = the camera's looking direction),
+ * so the inside of a thin shell (a cap's lining) is left alone.
+ * Returns { texture, filled, size:[W,H], repainted, added, removed }.
+ * `fillFn(rgba, W, H, mask)` may be given (a worker); defaults to the CPU fill.
+ */
+export async function surfaceFill(S, sel, { ring = 1.5, viewDir = null, fillFn = null, image = null, plan = null } = {}) {
+  if (!sel?.length) throw new Error('Select the logo, sticker, stain or hole first.');
+  const P0 = plan || planSurfaceFill(S, sel, { ring, viewDir });
+  const { W, H, tex, mask, cellOf, band, surf } = P0;
+  const filled = image || (fillFn ? await fillFn(tex, W, H, mask) : _caFill(tex, W, H, mask));
+  // repaint every surface splat in the area from the filled texture
+  const at = (u, v) => {   // bilinear in the filled texture, at a uv
+    const gx = (u - P0.u0) / P0.cell - 0.5, gy = (v - P0.v0) / P0.cell - 0.5;
+    const x = Math.max(0, Math.min(W - 1.001, gx)), y = Math.max(0, Math.min(H - 1.001, gy)), ax = Math.floor(x), ay = Math.floor(y), fx = x - ax, fy = y - ay;
+    const g = (xx, yy, k) => filled[(yy * W + xx) * 4 + k];
+    return [0, 1, 2].map(k => (g(ax, ay, k) * (1 - fx) * (1 - fy) + g(ax + 1, ay, k) * fx * (1 - fy) + g(ax, ay + 1, k) * (1 - fx) * fy + g(ax + 1, ay + 1, k) * fx * fy) / 255);
+  };
+  // how much splats naturally vary around their cell on the plain surface (the weave);
+  // more than that inside the area is the logo itself, and is not kept
+  const A = P0.all, dev = [0, 0, 0]; let nd = 0;
+  const selSetR = new Set(P0.sel || sel);
+  const devs = [];   // the plain surface's own variations (the weave), to lend to repainted splats
+  for (const i of band) { if (selSetR.has(i)) continue; const ci = cellOf.get(i); if (P0.mask[ci]) continue; const ws = A[ci * 4 + 3]; if (!ws) continue; const d3 = [0, 1, 2].map(k => S.colors[i * 3 + k] - A[ci * 4 + k] / ws); d3.j = i; devs.push(d3); for (let k = 0; k < 3; k++) dev[k] += d3[k] ** 2; nd++; }
+  let hs = 2166136261 >>> 0; const pick = () => { hs = Math.imul(hs ^ (hs >>> 15), 2246822507) >>> 0; hs = (hs + 0x9e3779b9) >>> 0; return devs.length ? devs[hs % devs.length] : [0, 0, 0]; };
+  let repainted = 0;
+  for (const i of band) {
+    const cIdx = cellOf.get(i); if (cIdx == null || !mask[cIdx]) continue;
+    const [u, v] = surf.uv(P(S, i));
+    const c = at(u, v), d = pick();
+    // the filled colour plus a variation borrowed from the plain surface (the weave, not the logo)
+    for (let k = 0; k < 3; k++) S.colors[i * 3 + k] = Math.min(1, Math.max(0, c[k] + d[k] * 0.75));
+    // a print or sticker is made of bigger, more opaque, flatter, differently turned splats
+    // than the surface: take a plain splat's whole look (opacity, size, turn) so no shape is
+    // left and the weave runs the same way; it stays where it is
+    const j = d.j;
+    if (j != null && selSetR.size) {
+      if (S.opacity?.length === S.alive.length) S.opacity[i] = S.opacity[j];
+      if (S.scaleXYZ?.length === S.alive.length * 3) for (let k = 0; k < 3; k++) S.scaleXYZ[i * 3 + k] = S.scaleXYZ[j * 3 + k];
+      if (S.rotation?.length === S.alive.length * 4) for (let k = 0; k < 4; k++) S.rotation[i * 4 + k] = S.rotation[j * 4 + k];
+    }
+    if (S.paintColors?.length === S.alive.length * 3) { S.paintColors[i * 3] = -1; S.paintColors[i * 3 + 1] = -1; S.paintColors[i * 3 + 2] = -1; }
+    if (S.shCoefficients) for (const [name, arr] of Object.entries(S.shCoefficients)) if (/rest/.test(name) && arr?.length === S.alive.length) arr[i] = 0;
+    if (S.attrEdited?.length === S.alive.length) S.attrEdited[i] = 1;
+    repainted++;
+  }
+  // Density: the area gets as many splats per cell as the plain surface has (a print is
+  // made of fewer, bigger splats; a hole has none). New ones are copies of plain splats,
+  // placed on the surface, coloured from the filled texture.
+  const count = new Float32Array(W * H);
+  for (const i of band) { const ci = cellOf.get(i); if (ci != null) count[ci]++; }
+  let fabricN = 0, fabricCells = 0;
+  for (let ci = 0; ci < W * H; ci++) if (!mask[ci] && count[ci] > 0) { fabricN += count[ci]; fabricCells++; }
+  const per = fabricCells ? fabricN / fabricCells : 0;
+  // smooth the area's count over 5×5 cells (a cell can be empty by chance)
+  const smooth = (ci) => { const x0 = ci % W, y0 = (ci / W) | 0; let n = 0, c = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; n += count[y * W + x]; c++; } return n / c; };
+  const src = [], pos = [], col = [];
+  let rs = 977 >>> 0; const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ci = y * W + x; if (!mask[ci]) continue;
+    const want = (per - smooth(ci)) * 0.45;
+    let k = Math.floor(want) + (rnd() < want - Math.floor(want) ? 1 : 0);
+    while (k-- > 0) {
+      const u = P0.u0 + (x + rnd()) * P0.cell, v = P0.v0 + (y + rnd()) * P0.cell, d = pick();
+      src.push(d.j ?? band[0]); pos.push(...surf.at(u, v));
+      const c = at(u, v); col.push(...[0, 1, 2].map(q => Math.min(1, Math.max(0, c[q] + d[q] * 0.75))));
+    }
+  }
+  if (src.length) {
+    const oldN = S.alive.length;
+    const turns = src.map((s2, k) => { const [u0, v0] = surf.uv(P(S, s2)), [u1, v1] = surf.uv([pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]]); return turnBetween(surf.normalAt(u0, v0), surf.normalAt(u1, v1)); });
+    appendCopies(S, src, Float32Array.from(pos), { turn: turns, select: false });
+    for (let k = 0; k < src.length; k++) for (let j = 0; j < 3; j++) S.colors[(oldN + k) * 3 + j] = col[k * 3 + j];
+  }
+  S.attrVersion = (S.attrVersion || 0) + 1;
+  return { texture: tex, filled, size: [W, H], repainted, added: src.length, removed: 0 };
+}
+
+/** The flattened surface (texture + mask) for a selection, without changing anything. */
+export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells = 420 } = {}) {
+  const c = centroid(S, sel);
+  let rad = 0; for (const i of sel) rad = Math.max(rad, Math.hypot(...sub(P(S, i), c)));
+  rad = Math.max(rad, 1e-6);
+  const grid = buildGrid(S, rad / 6), selSet = new Set(sel);
+  const near = nearIndices(S, grid, c, rad * (1 + ring));
+  const around = near.filter(i => !selSet.has(i));
+  if (around.length < 12) throw new Error('Not enough of the surface around the selection: select a little less, or zoom out.');
+  const sp = spacingOf(S, around) || rad / 40;
+  // fit the surface the selection is ON (a logo sits on the outer fabric, a hole's edge
+  // on the surface), not whatever layer is most common around it (a cap's lining)
+  const fitPts = (sel.length >= 30 ? sel : [...sel, ...around]).map(i => P(S, i));
+  const surf = fitSurface(fitPts, Math.max(sp * 1.5, rad * 0.02), { seed: 11 });
+  if (!surf) throw new Error('Could not find the surface around the selection.');
+  // the outer side: the surface normal points at the camera
+  const out = viewDir && dot(surf.n, viewDir) > 0 ? -1 : 1;   // +1: the outer side is along n
+  const tol = Math.max(sp * 3, surf.residual * 3);
+  // the outer layer only (a thin shell's inside, like a cap's lining, is left alone)
+  const band = near.filter(i => { const [u, v, wv] = surf.uv(P(S, i)); const d = (wv - surf.h(u, v)) * (viewDir ? out : 1); return viewDir ? (d > -tol * 0.9 && d < tol * 2.5) : Math.abs(d) < tol * 1.5; });
+  // texture bounds (uv) around the selection, with a margin of real surface for the fill to learn from
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const i of band) { const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+  let cell = sp * 0.9;
+  if ((u1 - u0) / cell > maxCells || (v1 - v0) / cell > maxCells) cell = Math.max(u1 - u0, v1 - v0) / maxCells;
+  const W = Math.max(8, Math.ceil((u1 - u0) / cell)), H = Math.max(8, Math.ceil((v1 - v0) / cell));
+  const acc = new Float32Array(W * H * 4), all = new Float32Array(W * H * 4), cellOf = new Map(), selCell = new Uint8Array(W * H);
+  for (const i of band) {
+    const [u, v] = surf.uv(P(S, i));
+    const x = Math.min(W - 1, Math.floor((u - u0) / cell)), y = Math.min(H - 1, Math.floor((v - v0) / cell)), ci = y * W + x;
+    cellOf.set(i, ci);
+    { const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1; all[ci * 4] += S.colors[i * 3] * a; all[ci * 4 + 1] += S.colors[i * 3 + 1] * a; all[ci * 4 + 2] += S.colors[i * 3 + 2] * a; all[ci * 4 + 3] += a; }
+    if (selSet.has(i)) { selCell[ci] = 1; continue; }
+    const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1;
+    acc[ci * 4] += S.colors[i * 3] * a; acc[ci * 4 + 1] += S.colors[i * 3 + 1] * a; acc[ci * 4 + 2] += S.colors[i * 3 + 2] * a; acc[ci * 4 + 3] += a;
+  }
+  // a selected cell is filled; so is an empty cell the selection encloses (a hole)
+  // a logo's soft edge reaches a little past what was selected
+  const mask = _caGrow(selCell, W, H, 3);
+  const tex = new Uint8ClampedArray(W * H * 4);
+  for (let ci = 0; ci < W * H; ci++) {
+    const a = acc[ci * 4 + 3];
+    if (a > 0) { for (let k = 0; k < 3; k++) tex[ci * 4 + k] = Math.round(acc[ci * 4 + k] / a * 255); tex[ci * 4 + 3] = 255; }
+  }
+  // empty cells outside the area: fill from neighbours so the fill has clean examples (not black)
+  for (let pass = 0; pass < 6; pass++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const ci = y * W + x; if (tex[ci * 4 + 3] || mask[ci]) continue;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue; const j = yy * W + xx; if (tex[j * 4 + 3] && !mask[j]) { r += tex[j * 4]; g += tex[j * 4 + 1]; b += tex[j * 4 + 2]; n++; } }
+    if (n) { tex[ci * 4] = r / n; tex[ci * 4 + 1] = g / n; tex[ci * 4 + 2] = b / n; tex[ci * 4 + 3] = 254; }
+  }
+  return { W, H, tex, mask, cellOf, band, surf, u0, v0, cell, sp, all };
+}
+
+// ── Patch: cover a selection with real splats copied from a clean area ───────
+/**
+ * Photoshop's Patch tool, for splats. The selected area (any shape) is removed
+ * from the outer surface and replaced by exactly that shape of real splats
+ * copied from around `from` (a clean spot of the same material), bent onto
+ * the surface and turned by `turnDeg` about the surface normal.
+ * Returns { removed, copied }.
+ */
+export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, ring = 0.6, heal = true, plan: given = null, dryRun = false } = {}) {
+  if (!sel?.length) throw new Error('Select what should go first.');
+  const plan = given || planSurfaceFill(S, sel, { ring, viewDir });
+  const { surf, band, cellOf, mask, sp } = plan;
+  // the target area: every outer-surface splat in the (slightly grown) masked cells
+  const target = band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; });
+  const tc = centroid(S, target.length ? target : sel);
+  const [tu, tv] = surf.uv(tc), tBase = surf.at(tu, tv);
+  let tN = surf.normalAt(tu, tv); if (viewDir && dot(tN, viewDir) > 0) tN = tN.map(x => -x);
+  // the area's size from where 95 % of it is (a lasso can catch a few stray floaters)
+  const dists = target.map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
+  const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
+  // the source surface around `from`, as large as the target
+  const grid = buildGrid(S, ext / 4);
+  const A = surfacePatch(S, grid, from, ext * 1.25, sp);
+  if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
+  const [au, av] = A.surf.uv(from), aBase = A.surf.at(au, av);
+  let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
+  // only the source's outer layer
+  const aTol = Math.max(sp * 3, A.surf.residual * 3);
+  const srcIdx = A.idx.filter(i => { const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
+  // source → target: turn the source normal onto the target normal, then the chosen turn about it
+  const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
+  const pos = [], keep = [];
+  const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
+  for (const i of srcIdx) {
+    const d = rotVec(turn, sub(P(S, i), aBase));
+    let p = [tBase[0] + d[0], tBase[1] + d[1], tBase[2] + d[2]];
+    // bend onto the target surface (keep the splat's height above its own surface)
+    const [su, sv, sw] = A.surf.uv(P(S, i)), lift = sw - A.surf.h(su, sv);
+    const [pu, pv2] = surf.uv(p), onT = surf.at(pu, pv2), nT = surf.normalAt(pu, pv2), sgn = dot(nT, tN) < 0 ? -1 : 1;
+    p = [onT[0] + nT[0] * lift * sgn, onT[1] + nT[1] * lift * sgn, onT[2] + nT[2] * lift * sgn];
+    if (!inArea(p)) continue;
+    keep.push(i); pos.push(...p);
+  }
+  if (keep.length < 6) throw new Error('The clean spot is too small or too far round a corner: pick a flatter, bigger clean area.');
+  // healing (like Photoshop's Patch): match the copy's light and colour to what surrounds the area.
+  // Compare the plain surface just outside the area with what the copy brings to that same border.
+  const rim = band.filter(i => { const ci = cellOf.get(i); if (ci == null || mask[ci]) return false; return Math.hypot(...sub(P(S, i), tBase)) < ext * 1.35; });
+  const mean = (idx) => { const m = [0, 0, 0]; for (const i of idx) for (let k = 0; k < 3; k++) m[k] += S.colors[i * 3 + k]; return m.map(v => v / Math.max(1, idx.length)); };
+  const sd = (idx, m) => Math.sqrt(idx.reduce((a, i) => a + [0, 1, 2].reduce((b, k) => b + (S.colors[i * 3 + k] - m[k]) ** 2, 0), 0) / Math.max(1, idx.length * 3));
+  const tMean = mean(rim), sMean = mean(keep);
+  const offset = heal ? tMean.map((v, k) => v - sMean[k]) : [0, 0, 0];
+  if (dryRun) {
+    { const tSet0 = new Set(target); if (keep.filter(i => tSet0.has(i)).length > keep.length * 0.02 || Math.hypot(...sub(aBase, tBase)) < ext * 1.1) return { score: Infinity, n: 0 }; }
+    const sdev = sd(keep, sMean), rimDev = sd(rim, tMean);
+    // a good spot: same colour as around the area, no more busy than the surface around it
+    // and as dense as what it replaces (thinner shows the inside through)
+    const thin = Math.max(0, 1 - keep.length / Math.max(1, target.length));
+    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length };
+  }
+  // the overlap must not be the area itself
+  const tSet = new Set(target);
+  if (keep.filter(i => tSet.has(i)).length > keep.length * 0.02 || Math.hypot(...sub(aBase, tBase)) < ext * 1.1) throw new Error('That spot overlaps what you are removing: click on a clean area at least one area-width away.');
+  for (const i of target) { S.alive[i] = 0; if (S.selected) S.selected[i] = 0; }
+  for (const i of sel) if (S.selected) S.selected[i] = 0;
+  const oldN = S.alive.length;
+  const copied = appendCopies(S, keep, Float32Array.from(pos), { turn, select: false });
+  if (heal) for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + offset[k]));
+  S.attrVersion = (S.attrVersion || 0) + 1;
+  return { removed: target.length, copied, healed: offset };
+}
+function axisAngle(axis, rad) { const n = Math.hypot(...axis) || 1, s = Math.sin(rad / 2); return [Math.cos(rad / 2), axis[0] / n * s, axis[1] / n * s, axis[2] / n * s]; }
+function qmul(a, b) { return [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]]; }
+
+/**
+ * Find a clean spot for Patch: tries spots around the area on the same surface
+ * (several distances, 16 directions, a few turns), scores each by how well its
+ * colour and busyness match the plain surface around the area (seams, prints and
+ * shadows score badly), and returns the best { from, turnDeg, score }.
+ */
+export function findPatchSource(S, sel, { viewDir = null } = {}) {
+  const plan = planSurfaceFill(S, sel, { ring: 2.5, viewDir });
+  const { surf, band, cellOf, mask, sp } = plan;
+  const target = band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; });
+  const tc = centroid(S, target.length ? target : sel), [tu, tv] = surf.uv(tc);
+  const dists = target.map(i => Math.hypot(...sub(P(S, i), tc))).sort((a, b) => a - b);
+  const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
+  // points of the plain surface to try (snap to a real splat near each)
+  const free = band.filter(i => { const ci = cellOf.get(i); return ci != null && !mask[ci]; });
+  const fgrid = new Map(), gk = (a, b) => a * 100003 + b, gc = ext / 3;
+  for (const i of free) { const [u, v] = surf.uv(P(S, i)); const key = gk(Math.floor(u / gc), Math.floor(v / gc)); if (!fgrid.has(key)) fgrid.set(key, i); }
+  let best = null;
+  const mplan = planSurfaceFill(S, sel, { ring: 0.6, viewDir });
+  for (const k of [1.4, 1.9, 2.5]) for (let a = 0; a < 16; a++) {
+    const ang = a / 16 * Math.PI * 2, u = tu + Math.cos(ang) * ext * k, v = tv + Math.sin(ang) * ext * k;
+    const i = fgrid.get(gk(Math.floor(u / gc), Math.floor(v / gc))); if (i == null) continue;
+    const from = P(S, i);
+    for (const turnDeg of [0]) {
+      let r; try { r = patchFromSource(S, sel, from, { viewDir, turnDeg, plan: mplan, dryRun: true }); } catch (_) { continue; }
+      if (r.n < target.length * 0.5) continue;
+      if (!best || r.score < best.score) best = { from, turnDeg, score: r.score };
+    }
+  }
+  if (!best) throw new Error('No clean spot of the same surface around it: click one yourself.');
+  return best;
+}
