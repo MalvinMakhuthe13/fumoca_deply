@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { fitScreenQuad, normalizeTutorial, TutorialPlayer, makeProjector } from './tutorial.js';
 import { runAction } from './hotspot-actions.js';
+import { InteractiveScreens } from './screen-ui.js';
+import { safeMediaUrl } from './safe-url.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const inputCss = 'width:100%;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:inherit;font-size:12px';
@@ -25,9 +27,11 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
     <div class="section">
       <div class="sec-head"><span class="sec-label">Screens</span></div>
       <div class="sec-body" style="padding:10px">
-        <div class="hint">Select the device's screen (phone, laptop, car display, TV) and make it a screen. Steps can then show your own screenshots or recordings on it.</div>
+        <div class="hint">Select the device's screen (phone, laptop, car display, TV) and make it a screen. Steps can show your screenshots or recordings on it, and with <b>📱 pages</b> visitors swipe through them right on the device and tap to go on, like trying the real thing.</div>
         <button type="button" class="ac-btn full" id="tgScreen" style="margin-top:6px">＋ Screen from selection</button>
         <div id="tgScreens" style="margin-top:6px"></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="tgTry" checked> Try the screens here (swipe them in the viewport)</label>
+        <input type="file" id="tgPageFile" accept="image/*,video/mp4,video/webm,video/quicktime" multiple hidden>
       </div>
     </div>
     <div class="section">
@@ -68,15 +72,90 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
 
   function renderScreens() {
     q('#tgScreens').innerHTML = screens.map((s, i) => `
-      <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-        <input data-sc-name="${i}" value="${esc(s.name)}" style="${inputCss};flex:1" maxlength="40">
-        <button type="button" class="ac-btn" data-sc-flip="${i}" title="Show on the other side" style="padding:4px 8px">⇄</button>
-        <button type="button" class="ac-btn" data-sc-del="${i}" style="padding:4px 8px">✕</button>
+      <div style="border:1px solid #2b313a;border-radius:10px;padding:6px;margin-bottom:6px">
+        <div style="display:flex;gap:6px;align-items:center">
+          <input data-sc-name="${i}" value="${esc(s.name)}" style="${inputCss};flex:1" maxlength="40">
+          <button type="button" class="ac-btn" data-sc-flip="${i}" title="Show on the other side" style="padding:4px 8px">⇄</button>
+          <button type="button" class="ac-btn" data-sc-rot="${i}" title="Turn the pictures 90°" style="padding:4px 8px">⟳</button>
+          <button type="button" class="ac-btn" data-sc-del="${i}" style="padding:4px 8px">✕</button>
+        </div>
+        <div style="font-size:11px;opacity:.75;margin:6px 0 4px">📱 Pages visitors swipe through${(s.pages || []).length ? ` (${s.pages.length})` : ''}</div>
+        ${(s.pages || []).map((p, k) => `
+          <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+            <span style="font-size:11px;width:16px;opacity:.6">${k + 1}</span>
+            <input data-pg-name="${i}:${k}" value="${esc(p.name)}" style="${inputCss};flex:1;padding:4px 6px" maxlength="40">
+            <select data-pg-tap="${i}:${k}" title="What a tap on this page does" style="${inputCss};width:auto;padding:4px">${[['next', 'Tap: next'], ['none', 'Tap: nothing'], ...(s.pages || []).filter(x => x.id !== p.id).map(x => [x.id, 'Tap: → ' + x.name])].map(([v, l]) => `<option value="${esc(v)}" ${v === p.tap ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+            <button type="button" class="ac-btn" data-pg-up="${i}:${k}" title="Move up" style="padding:3px 6px" ${k ? '' : 'disabled'}>↑</button>
+            <button type="button" class="ac-btn" data-pg-del="${i}:${k}" style="padding:3px 6px">✕</button>
+          </div>`).join('')}
+        <div style="display:flex;gap:6px">
+          <button type="button" class="ac-btn" data-pg-add="${i}" style="flex:1">＋ Pictures / videos</button>
+          <button type="button" class="ac-btn" data-pg-url="${i}" title="Add a page from a link" style="padding:4px 8px">🔗</button>
+        </div>
+        ${(s.pages || []).length > 1 ? `<label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" data-sc-loop="${i}" ${s.loop ? 'checked' : ''}> Swipe round in a loop</label>` : ''}
       </div>`).join('') || '<div class="hint">No screens yet.</div>';
-    q('#tgScreens').querySelectorAll('[data-sc-name]').forEach(el => el.addEventListener('change', () => { screens[+el.dataset.scName].name = el.value.slice(0, 40); changed(); renderSteps(); }));
-    q('#tgScreens').querySelectorAll('[data-sc-flip]').forEach(el => el.addEventListener('click', () => { const s = screens[+el.dataset.scFlip]; s.flip = !s.flip; changed(); status('Screen flipped to the other side.'); }));
-    q('#tgScreens').querySelectorAll('[data-sc-del]').forEach(el => el.addEventListener('click', () => { const id = screens[+el.dataset.scDel].id; screens.splice(+el.dataset.scDel, 1); steps.forEach(s => { if (s.screenId === id) s.screenId = ''; }); renderScreens(); renderSteps(); changed(); }));
+    const on = (sel, ev, fn) => q('#tgScreens').querySelectorAll(sel).forEach(el => el.addEventListener(ev, () => fn(el)));
+    const ik = (v) => v.split(':').map(Number);
+    on('[data-sc-name]', 'change', el => { screens[+el.dataset.scName].name = el.value.slice(0, 40); changed(); renderSteps(); });
+    on('[data-sc-flip]', 'click', el => { const s = screens[+el.dataset.scFlip]; s.flip = !s.flip; changed(); tryScreens(); status('Screen flipped to the other side.'); });
+    on('[data-sc-rot]', 'click', el => { const s = screens[+el.dataset.scRot]; s.rotate = (((Number.isFinite(s.rotate) ? s.rotate : 0) + 90) % 360); changed(); tryScreens(); status(`Pictures turned to ${s.rotate}°.`); });
+    on('[data-sc-del]', 'click', el => { const id = screens[+el.dataset.scDel].id; screens.splice(+el.dataset.scDel, 1); steps.forEach(s => { if (s.screenId === id) s.screenId = ''; }); renderScreens(); renderSteps(); changed(); tryScreens(); });
+    on('[data-sc-loop]', 'change', el => { screens[+el.dataset.scLoop].loop = el.checked; changed(); tryScreens(); });
+    on('[data-pg-name]', 'change', el => { const [i, k] = ik(el.dataset.pgName); screens[i].pages[k].name = el.value.slice(0, 40); changed(); renderScreens(); });
+    on('[data-pg-tap]', 'change', el => { const [i, k] = ik(el.dataset.pgTap); screens[i].pages[k].tap = el.value; changed(); tryScreens(); });
+    on('[data-pg-up]', 'click', el => { const [i, k] = ik(el.dataset.pgUp); const P = screens[i].pages; [P[k - 1], P[k]] = [P[k], P[k - 1]]; changed(); renderScreens(); tryScreens(); });
+    on('[data-pg-del]', 'click', el => { const [i, k] = ik(el.dataset.pgDel); const P = screens[i].pages, gone = P[k].id; P.splice(k, 1); for (const p of P) if (p.tap === gone) p.tap = 'next'; changed(); renderScreens(); tryScreens(); });
+    on('[data-pg-add]', 'click', el => { pageTarget = +el.dataset.pgAdd; q('#tgPageFile').value = ''; q('#tgPageFile').click(); });
+    on('[data-pg-url]', 'click', el => {
+      const url = prompt('Link to a picture or video (https://…)'); if (!url) return;
+      if (!safeMediaUrl(url)) { status('That link is not a web address (it must start with https://).'); return; }
+      addPage(+el.dataset.pgUrl, url, url.split('/').pop().split('?')[0].slice(0, 40));
+    });
   }
+
+  // ── pages: upload from this computer (kept in your Fumoca storage when signed in) ──
+  let pageTarget = 0;
+  function addPage(i, media, name) {
+    const s = screens[i]; if (!s) return;
+    s.pages = s.pages || [];
+    if (s.pages.length >= 24) { status('Up to 24 pages per screen.'); return; }
+    s.pages.push({ id: 'pg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: name || `Page ${s.pages.length + 1}`, media, tap: 'next' });
+    changed(); renderScreens(); tryScreens();
+  }
+  async function uploadMedia(file) {
+    try {
+      const { default: r2 } = await import('../r2Client.js');
+      const path = `screens/${Date.now()}_${file.name.replace(/[^\w.-]+/g, '_')}`;
+      const res = await r2.upload(path, file);
+      if (res?.publicUrl) return { url: res.publicUrl, kept: true };
+    } catch (_) {}
+    return { url: URL.createObjectURL(file), kept: false };
+  }
+  q('#tgPageFile').addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])]; if (!files.length) return;
+    let local = 0;
+    for (const f of files) {
+      status(`Adding ${f.name}…`);
+      const { url, kept } = await uploadMedia(f);
+      if (!kept) local++;
+      addPage(pageTarget, url, f.name.replace(/\.[^.]+$/, '').slice(0, 40));
+    }
+    status(local ? `Added ${files.length} page${files.length > 1 ? 's' : ''}. ${local} could not be uploaded (not signed in?): they work here, but sign in and add them again before you publish.` : `Added ${files.length} page${files.length > 1 ? 's' : ''}. Swipe the screen in the viewport to try it.`);
+  });
+
+  // ── try it in Studio: swipe the screens right in the viewport ──
+  let live = null;
+  function tryScreens() {
+    const want = q('#tgTry').checked && screens.some(s => s.pages?.length);
+    if (!want) { live?.dispose(); live = null; return; }
+    const dom = window.renderer?.domElement; if (!dom) return;
+    const parent = window.FumocaSparkGaussian?.getMesh?.() || window.scene;
+    if (live && live.parent !== parent) { live.dispose(); live = null; }
+    if (!live) live = new InteractiveScreens({ THREE, parent, camera: () => window.camera, dom, controls: () => window.controls });
+    live.setScreens(state()?.screens || []);
+    window.FumocaScreensStudio = live;
+  }
+  q('#tgTry').addEventListener('change', tryScreens);
 
   function renderSteps() {
     q('#tgSteps').innerHTML = steps.map((s, i) => {
@@ -162,7 +241,11 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
     const idx = selectedIdx();
     try {
       const fit = fitScreenQuad(window.S.positions, idx);
-      screens.push({ id: 'screen' + Date.now().toString(36), name: 'Screen ' + (screens.length + 1), center: fit.center, u: fit.u, v: fit.v, flip: false });
+      // face the camera you made it from (you are looking at the screen), so pictures aren't mirrored
+      const n = [fit.u[1] * fit.v[2] - fit.u[2] * fit.v[1], fit.u[2] * fit.v[0] - fit.u[0] * fit.v[2], fit.u[0] * fit.v[1] - fit.u[1] * fit.v[0]];
+      const cam = window.camera?.position, toCam = cam ? [cam.x - fit.center[0], cam.y - fit.center[1], cam.z - fit.center[2]] : [0, 0, 1];
+      const flip = n[0] * toCam[0] + n[1] * toCam[1] + n[2] * toCam[2] < 0;
+      screens.push({ id: 'screen' + Date.now().toString(36), name: 'Screen ' + (screens.length + 1), center: fit.center, u: fit.u, v: fit.v, flip });
       renderScreens(); renderSteps(); changed();
       status(`Screen fitted to ${idx.length.toLocaleString()} splats. If media appears on the back, press ⇄.`);
     } catch (e) { status(e.message); }
@@ -182,7 +265,7 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
     const t = normalizeTutorial(window._fumocaCurrentRecord?.meta?.present?.tutorial);
     screens = t?.screens || []; steps = t?.steps || [];
     q('#tgTitle').value = t?.title || 'How it works'; q('#tgAuto').checked = !!t?.autoplay;
-    renderScreens(); renderSteps();
+    renderScreens(); renderSteps(); tryScreens();
   });
 
   renderScreens(); renderSteps();

@@ -91,6 +91,7 @@ export function initPresentViewer() {
   let partsApplied = false;
   let extrasApplied = false;
   let tutorialApplied = false;
+  let screensApplied = false;
   let tourApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
@@ -251,6 +252,17 @@ export function initPresentViewer() {
           parent: window._fumocaPublishedSparkMesh, runAction: (a) => actions.runAction(a),
         });
       }).catch(error => console.warn('[present-viewer] guide failed', error));
+    }
+
+    // Interactive screens: visitors swipe the device's screen (pages) and tap to go on.
+    if (!screensApplied && data.tutorial?.screens?.some?.(sc => sc?.pages?.length) && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
+      screensApplied = true;
+      Promise.all([import('three'), import('./tutorial.js'), import('./screen-ui.js')]).then(([THREE, t, m]) => {
+        const dom = window._fumocaViewerRenderer?.domElement;
+        if (!dom) return;
+        window._fumocaScreens = new m.InteractiveScreens({ THREE, parent: window._fumocaPublishedSparkMesh, camera: () => window._fumocaViewerCamera, dom, controls: () => window._fumocaViewerControls });
+        window._fumocaScreens.setScreens(t.normalizeTutorial(data.tutorial)?.screens || []);
+      }).catch(error => console.warn('[present-viewer] interactive screens failed', error));
     }
 
     // Living photo: gentle camera motion saved in Studio.
