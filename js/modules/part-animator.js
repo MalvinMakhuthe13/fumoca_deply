@@ -11,6 +11,7 @@
  * Parts animate smoothly and in place in the live Spark mesh (setSplat),
  * open ↔ closed with easing — no swapping whole files.
  */
+import { analysePaintSurface, relightPaint } from './paint-relight.js';
 import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
@@ -174,8 +175,39 @@ function _inGamut(L, a, b, Lt, at, bt) {
  *  • very dark splats (tyres, glass, gaps) are mostly left as scanned.
  * Writes into `out`; `base` is the scanned colour.
  */
+/**
+ * Paint is opaque. Scanned surfaces are often half see-through (a door's splats at
+ * 30–60%), so whatever sits behind — the dark underside, the shadow on the ground —
+ * shows through a new colour as dark blotches (on the original scan it reads as
+ * dirt). Painted surface splats are made close to solid; faint haze stays faint.
+ * Returns a copy of `opacity`, or null when nothing is painted.
+ */
+export function paintOpacity(opacity, painted) {
+  if (!opacity || !painted?.length) return null;
+  const out = Float32Array.from(opacity);
+  for (const e of painted) {
+    const a = e.part.paint?.amount ?? 1;
+    for (const i of e.members) {
+      const o = opacity[i];
+      if (o < 0.12) continue;                                   // haze and floaters: leave them faint
+      const solid = 1 - (1 - o) ** 3;                           // 0.3 → 0.66, 0.5 → 0.88, 0.7 → 0.97
+      out[i] = o + (solid - o) * a;
+    }
+  }
+  return out;
+}
+
+const _paintAnalysis = new WeakMap();   // members array → { base, an }: shape + light, colour-free
 export function paintColors(out, base, members, paint, positions = null) {
   if (!paint || !members?.length) return out;
+  // With the splats' positions: repaint from the part's shape and the scan's
+  // light, like a configurator (see paint-relight.js). The analysis is cached,
+  // so switching colours is instant.
+  if (positions && members.length >= 30) {
+    let c = _paintAnalysis.get(members);
+    if (!c || c.base !== base) { c = { base, an: analysePaintSurface(base, members, positions) }; _paintAnalysis.set(members, c); }
+    if (!c.an.stats?.fallback) return relightPaint(out, base, members, paint, c.an);
+  }
   const n = members.length, a = paint.amount;
   const [tR, tG, tB] = hexToRgb(paint.hex), [Lt, at, bt] = rgbToOklab(tR, tG, tB);
   const Ls = new Float32Array(n);
@@ -576,7 +608,14 @@ export class PartAnimator {
     const out = Float32Array.from(base);
     for (const e of painted) paintColors(out, base, e.members, e.part.paint, this.rest.positions);
     this._paintCache = out; this._paintBase = base;
+    this._paintOpacity = paintOpacity(this.rest.opacity, painted);
     return out;
+  }
+
+  /** Opacity to draw splat i with: painted surfaces are a solid coat (see paintOpacity). */
+  _opacity(i) {
+    const po = this._paintCache && this._paintOpacity;
+    return po ? po[i] : this.rest.opacity[i];
   }
 
   /** Change one part's colour now (a visitor picking a swatch). null = scanned colour. */
@@ -585,7 +624,7 @@ export class PartAnimator {
     if (!e) return false;
     const next = normalizePaint(paint);
     e.part = { ...e.part }; if (next) e.part.paint = next; else delete e.part.paint;
-    this._paintCache = null;
+    this._paintCache = null; this._paintOpacity = null;
     this._writePart(e);
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:partPainted', { detail: { mesh: this.mesh, id, paint: next } }));
     return true;
@@ -607,7 +646,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(rq[0], rq[1], rq[2], rq[3]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : this._opacity(i), col);
     }
     splats.needsUpdate = true;
     this.mesh.updateVersion?.();
@@ -635,7 +674,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3] * grow, r.scales[i * 3 + 1] * grow, r.scales[i * 3 + 2] * grow);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : this._opacity(i), col);
     }
     splats.needsUpdate = true;
   }
