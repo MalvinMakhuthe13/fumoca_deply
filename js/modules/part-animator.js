@@ -66,6 +66,9 @@ export function normalizePart(p) {
     } } : {}),
     // a game: put this object somewhere (the bottle in the bin) — a box in the splat's own space
     ...(p.goal && finite3(p.goal.min) && finite3(p.goal.max) ? { goal: { min: p.goal.min.map(Number), max: p.goal.max.map(Number), message: String(p.goal.message || '').replace(/[<>]/g, '').slice(0, 80) } } : {}),
+    // colour this part: a recolour that keeps the scan's shading, plus colour choices for visitors
+    ...(normalizePaint(p.paint) ? { paint: normalizePaint(p.paint) } : {}),
+    ...(normalizeSwatches(p.swatches).length ? { swatches: normalizeSwatches(p.swatches) } : {}),
     sound: SOUNDS.includes(p.sound) ? p.sound : 'none',
     // your own recording (uploaded from your machine), used instead of the built-in sound
     ...(normalizeSoundFile(p.soundFile) ? { soundFile: normalizeSoundFile(p.soundFile) } : {}),
@@ -102,6 +105,49 @@ function normalizeEffect(e) {
     amount: n(e.amount, 0.05, 1, 0.6), spread: n(e.spread, 2, 60, 16), reach: n(e.reach, 0.01, 1000, 0.3),
     ...(['view', 'front', 'back', 'left', 'right', 'up'].includes(e._dirKey) ? { _dirKey: e._dirKey } : {}),
   };
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+export function normalizePaint(pt) {
+  if (!pt || typeof pt !== 'object' || !HEX.test(pt.hex || '')) return null;
+  const a = Number.isFinite(+pt.amount) ? Math.max(0, Math.min(1, +pt.amount)) : 1;
+  return a > 0 ? { hex: pt.hex.toLowerCase(), amount: a } : null;
+}
+export function normalizeSwatches(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.filter(w => w && HEX.test(w.hex || '') && !seen.has(w.hex.toLowerCase()) && seen.add(w.hex.toLowerCase())).slice(0, 12)
+    .map(w => ({ name: String(w.name || w.hex).replace(/[<>]/g, '').trim().slice(0, 30) || w.hex, hex: w.hex.toLowerCase() }));
+}
+export function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+
+/**
+ * Recolour the member splats of a part, keeping the scan's own shading: each
+ * splat keeps its brightness relative to the part's average, so folds, shadows
+ * and reflections stay, and bright highlights stay bright. Writes into `out`.
+ */
+export function paintColors(out, base, members, paint) {
+  if (!paint || !members?.length) return out;
+  const t = hexToRgb(paint.hex), a = paint.amount;
+  const Y = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  let sum = 0;
+  for (const i of members) sum += Y(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]);
+  const mean = Math.max(0.03, sum / members.length), tY = Math.max(0.03, Y(t[0], t[1], t[2]));
+  for (const i of members) {
+    const r = base[i * 3], g = base[i * 3 + 1], b = base[i * 3 + 2], L = Y(r, g, b);
+    // the part's average brightness maps to the chosen colour; darker / brighter splats follow
+    const k = L / mean;
+    let nr = t[0] * k, ng = t[1] * k, nb = t[2] * k;
+    // very dark targets (black paint) still show shape: lift by the original variation
+    if (tY < 0.12) { const lift = (L - mean) * 0.6; nr += lift; ng += lift; nb += lift; }
+    // keep specular highlights (near-white, low colour) close to what was scanned
+    const hl = Math.max(0, Math.min(1, (L - 0.8) / 0.2)) * 0.7;
+    nr = nr * (1 - hl) + r * hl; ng = ng * (1 - hl) + g * hl; nb = nb * (1 - hl) + b * hl;
+    out[i * 3] = r + (Math.min(1, Math.max(0, nr)) - r) * a;
+    out[i * 3 + 1] = g + (Math.min(1, Math.max(0, ng)) - g) * a;
+    out[i * 3 + 2] = b + (Math.min(1, Math.max(0, nb)) - b) * a;
+  }
+  return out;
 }
 
 /** Point along a path at fraction t of its length. */
@@ -356,20 +402,20 @@ export class PartAnimator {
     (globalThis._fumocaPartAnimatorByMesh ||= new WeakMap()).set(mesh, this);
     this._v = { c: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), col: new THREE.Color() };
     this.setParts(parts);
-    this._onLit = () => this.reapply();
+    this._onLit = () => { this._paintCache = null; this.reapply(); };
     globalThis.addEventListener?.('fumoca:lightingApplied', this._onLit);
   }
 
   setParts(parts) {
-    const next = new Map();
+    const next = new Map(), stale = [];
     for (const p of normalizeParts(parts)) {
       const prev = this.parts.get(p.id);
       // Only re-find members when the part's area changed (sliders call this often).
       const areaKey = JSON.stringify([p.box, p.cells?.keys?.length, p.cells?.size, p.cells?.origin, p.cells?.keys?.slice(0, 64), p.cells?.keys?.slice(-64), p.region]);
       const members = prev && prev.areaKey === areaKey ? prev.members : partMembers(this.rest.positions, this.rest.count, p);
       // Splats that left an open part go back to rest before the new pose is written.
-      if (prev && prev.t && prev.members !== members) this._write(prev.members, null);
-      const entry = { part: p, members, areaKey, t: prev ? prev.t : (p.startOpen ? 1 : 0) };
+      if (prev && (prev.t || prev.part.paint) && prev.members !== members) stale.push(prev.members);
+      const entry = { part: p, members, areaKey, t: prev ? prev.t : (p.startOpen ? 1 : 0), repaint: !!(p.paint || prev?.part?.paint) && JSON.stringify(p.paint || null) !== JSON.stringify(prev?.part?.paint || null) };
       if (p.motion.type === 'pick') {
         const same = prev && prev.part.motion.type === 'pick' && prev.part.motion.zone === p.motion.zone && prev.members.length === members.length;
         entry.strands = same && prev.strands ? prev.strands : findStrands(this.rest.positions, this.rest.count, members, p.motion.zone);
@@ -379,16 +425,43 @@ export class PartAnimator {
       next.set(p.id, entry);
     }
     // splats that left a part go back to rest
-    for (const [id, old] of this.parts) if (!next.has(id)) { if (old.t) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
-    this.parts = next; this._explodeOrder = null; this._frame = null;
+    // (the new set is in place first, so a removed part's colour is gone when it is rewritten)
+    const prevParts = this.parts;
+    this.parts = next; this._explodeOrder = null; this._frame = null; this._paintCache = null;
+    for (const m of stale) this._write(m, null);
+    for (const [id, old] of prevParts) if (!next.has(id)) { if (old.t || old.part.paint) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
     this.reapply();
   }
 
   list() { return [...this.parts.values()].map(e => ({ id: e.part.id, name: e.part.name, open: e.t > 0.5, members: e.members.length })); }
 
-  _colors() {
+  _baseColors() {
     const lit = globalThis._fumocaLightingByMesh?.get?.(this.mesh);
     return lit?.settings?.enabled && lit.lit?.length === this.rest.colors.length ? lit.lit : this.rest.colors;
+  }
+
+  /** Colours with every painted part recoloured (cached until parts or lighting change). */
+  _colors() {
+    const base = this._baseColors();
+    const painted = [...this.parts.values()].filter(e => e.part.paint);
+    if (!painted.length) return base;
+    if (this._paintCache && this._paintBase === base) return this._paintCache;
+    const out = Float32Array.from(base);
+    for (const e of painted) paintColors(out, base, e.members, e.part.paint);
+    this._paintCache = out; this._paintBase = base;
+    return out;
+  }
+
+  /** Change one part's colour now (a visitor picking a swatch). null = scanned colour. */
+  setPaint(id, paint) {
+    const e = this.parts.get(id);
+    if (!e) return false;
+    const next = normalizePaint(paint);
+    e.part = { ...e.part }; if (next) e.part.paint = next; else delete e.part.paint;
+    this._paintCache = null;
+    this._writePart(e);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partPainted', { detail: { mesh: this.mesh, id, paint: next } }));
+    return true;
   }
 
   _write(members, part, t = 0, off = null) {
@@ -456,7 +529,7 @@ export class PartAnimator {
     return true;
   }
 
-  reapply() { for (const e of this.parts.values()) if (e.t || e.grab || this.explodeT) this._writePart(e); }
+  reapply() { for (const e of this.parts.values()) if (e.t || e.grab || this.explodeT || e.part.paint || e.repaint) { e.repaint = false; this._writePart(e); } }
 
   /** A picked-up object is where the visitor put it (offset from where it stood). */
   setGrabOffset(id, o) {

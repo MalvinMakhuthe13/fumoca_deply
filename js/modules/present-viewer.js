@@ -51,6 +51,8 @@ function installPartsApi() {
     },
     /** Exploded view: every part flies out, or they come back together. */
     explode(to = 'toggle') { return window._fumocaPartAnimator?.explode?.(to); },
+    /** A visitor picks a colour for a part (a swatch); null = the scanned colour. */
+    paint(id, hex) { return window._fumocaPartAnimator?.setPaint?.(String(id), hex ? { hex, amount: 1 } : null); },
     /** A product step (earlier steps first): see PartAnimator.runStep. */
     runStep(id) {
       const a = window._fumocaPartAnimator;

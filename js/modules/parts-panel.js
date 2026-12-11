@@ -215,6 +215,30 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div class="hint" style="margin-top:4px">Press an object in the viewport and drag it; let go (or flick) to drop or throw it. Published pages work like this for visitors.</div>
       </div>
     </div>
+    <div class="section" id="ptColorSec">
+      <div class="sec-head"><span class="sec-label">🎨 Colour this part</span><span class="sec-badge">KEEPS SHADING</span></div>
+      <div class="sec-body" style="padding:10px">
+        <div class="hint" id="ptColHint">Make a part (select the car body, the cap, the sofa…) or pick one in <b>Parts in this scan</b>, then choose its colour. The scan's folds, shadows and shine stay.</div>
+        <div id="ptColBody" style="display:none">
+          <div class="ctrl-row"><span class="ctrl-label" id="ptColTitle">Colour</span><span class="ctrl-val" id="ptColVal">scanned</span></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type="color" id="ptColPick" value="#c81e1e" style="width:44px;height:32px;padding:0;border:1px solid #2b313a;border-radius:8px;background:none;cursor:pointer" title="Choose any colour">
+            <div id="ptColQuick" style="display:flex;gap:4px;flex-wrap:wrap;flex:1"></div>
+          </div>
+          <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Strength</span><span class="ctrl-val" id="ptColAmtVal">100%</span></div>
+          <input type="range" id="ptColAmt" min="10" max="100" step="5" value="100" style="width:100%">
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button type="button" class="ac-btn lime" id="ptColApply" style="flex:1">Apply colour</button>
+            <button type="button" class="ac-btn" id="ptColReset" style="flex:1" title="Back to the colour that was scanned">Scanned colour</button>
+          </div>
+          <div class="ctrl-row" style="margin-top:10px"><span class="ctrl-label">Colour choices for visitors</span></div>
+          <div class="hint">Add the colours this product comes in. Visitors switch between them with a hotspot.</div>
+          <div style="display:flex;gap:6px;margin-top:4px"><input id="ptColName" class="ac-input" placeholder="Name (e.g. Flame Red)" maxlength="30" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptColAdd">＋ Add this colour</button></div>
+          <div id="ptColSwatches" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>
+          <button type="button" class="ac-btn full" id="ptColHot" style="margin-top:6px">＋ Hotspot with these colour choices</button>
+        </div>
+      </div>
+    </div>
     <div class="section" id="ptExSec">
       <div class="sec-head"><span class="sec-label">💥 Exploded view</span></div>
       <div class="sec-body" style="padding:10px">
@@ -389,7 +413,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   function edit(id) {
     editing = parts.find(p => p.id === id) || null;
     q('#ptEditSec').style.display = editing ? '' : 'none';
-    syncVidUse();
+    syncVidUse(); syncColour();
     if (!editing) return;
     const m = editing.motion, span = boxSpan(editing);
     q('#ptEditTitle').textContent = editing.name;
@@ -760,6 +784,66 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptVidUse').textContent = has ? `Use on “${editing.name}”` : 'Use on this part';
     q('#ptVidUseHint').style.display = has ? 'none' : '';
   }
+  // ── Colour this part ──
+  const QUICK = [['Red', '#c81e1e'], ['Blue', '#1f4fd1'], ['Black', '#141414'], ['White', '#f2f2f2'], ['Silver', '#a9adb3'], ['Yellow', '#f2c81f'], ['Green', '#2f8f3a'], ['Orange', '#e86a17'], ['Pink', '#e05a9c']];
+  q('#ptColQuick').innerHTML = QUICK.map(([n, h]) => `<button type="button" data-hex="${h}" title="${n}" style="width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:${h};cursor:pointer;padding:0"></button>`).join('');
+  function setPartFields(patch) {
+    if (!editing) return;
+    editing = { ...editing, ...patch };
+    for (const k of Object.keys(patch)) if (patch[k] == null) delete editing[k];
+    parts = normalizeParts(parts.map(p => (p.id === editing.id ? editing : p)));
+    editing = parts.find(p => p.id === editing.id) || editing;
+    changed(); syncColour();
+  }
+  function applyColour() {
+    setPartFields({ paint: { hex: q('#ptColPick').value, amount: +q('#ptColAmt').value / 100 } });
+    status(`“${editing.name}” is now ${q('#ptColPick').value}. It shows like this on the published page.`);
+  }
+  function syncColour() {
+    const has = !!editing;
+    q('#ptColBody').style.display = has ? '' : 'none';
+    q('#ptColHint').style.display = has ? 'none' : '';
+    if (!has) return;
+    q('#ptColTitle').textContent = `Colour of “${editing.name}”`;
+    q('#ptColVal').textContent = editing.paint ? `${editing.paint.hex} · ${Math.round(editing.paint.amount * 100)}%` : 'scanned';
+    if (editing.paint) { q('#ptColPick').value = editing.paint.hex; q('#ptColAmt').value = Math.round(editing.paint.amount * 100); q('#ptColAmtVal').textContent = q('#ptColAmt').value + '%'; }
+    const sw = editing.swatches || [];
+    q('#ptColSwatches').innerHTML = sw.length ? sw.map((w, i) => `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 6px 3px 4px;border:1px solid #2b313a;border-radius:999px;font-size:11px"><button type="button" data-try="${i}" title="Try it" style="width:16px;height:16px;border-radius:50%;border:1px solid rgba(255,255,255,.4);background:${w.hex};cursor:pointer;padding:0"></button>${esc(w.name)}<button type="button" data-del="${i}" title="Remove" style="background:none;border:0;color:#ff8a8a;cursor:pointer;padding:0 2px">✕</button></span>`).join('') : '<span class="hint" style="margin:0">No colour choices yet.</span>';
+    q('#ptColHot').disabled = !sw.length;
+  }
+  q('#ptColQuick').addEventListener('click', (e) => { const b = e.target.closest('[data-hex]'); if (!b || !editing) return; q('#ptColPick').value = b.dataset.hex; q('#ptColName').value = b.title; applyColour(); });
+  q('#ptColPick').addEventListener('input', () => { if (!editing) return; ensureAnimator()?.setPaint?.(editing.id, { hex: q('#ptColPick').value, amount: +q('#ptColAmt').value / 100 }); });
+  q('#ptColPick').addEventListener('change', applyColour);
+  q('#ptColAmt').addEventListener('input', () => { q('#ptColAmtVal').textContent = q('#ptColAmt').value + '%'; if (editing) ensureAnimator()?.setPaint?.(editing.id, { hex: q('#ptColPick').value, amount: +q('#ptColAmt').value / 100 }); });
+  q('#ptColAmt').addEventListener('change', () => { if (editing?.paint) applyColour(); });
+  q('#ptColApply').addEventListener('click', applyColour);
+  q('#ptColReset').addEventListener('click', () => { setPartFields({ paint: null }); status(`“${editing?.name}” is back to its scanned colour.`); });
+  q('#ptColAdd').addEventListener('click', () => {
+    if (!editing) return;
+    const hex = q('#ptColPick').value, name = q('#ptColName').value.trim() || hex;
+    const sw = (editing.swatches || []).filter(w => w.hex !== hex.toLowerCase());
+    if (sw.length >= 12) { status('Up to 12 colour choices per part.'); return; }
+    setPartFields({ swatches: [...sw, { name, hex }] }); q('#ptColName').value = '';
+  });
+  q('#ptColSwatches').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-try]'), d = e.target.closest('[data-del]');
+    const sw = editing?.swatches || [];
+    if (t) { const w = sw[+t.dataset.try]; q('#ptColPick').value = w.hex; applyColour(); }
+    if (d) { const next = sw.filter((_, i) => i !== +d.dataset.del); setPartFields({ swatches: next.length ? next : null }); }
+  });
+  q('#ptColHot').addEventListener('click', () => {
+    if (!editing?.swatches?.length) return;
+    const b = editing.box, id = 'hs_colour_' + editing.id;
+    window.FumocaHotspotPro?.addHotspots?.([{
+      id, title: `${editing.name}: colours`, label: 'Colours', type: 'info',
+      wx: (b.min[0] + b.max[0]) / 2, wy: b.max[1], wz: (b.min[2] + b.max[2]) / 2,
+      description: `Choose a colour for ${editing.name}.`, reaction: 'detail', flyOnActivate: false, keepInteractive: true,
+      actions: [...editing.swatches.map((w, i) => ({ id: `col_${i}`, label: w.name, action: { type: 'paint', partId: editing.id, hex: w.hex } })),
+        { id: 'col_scan', label: 'As scanned', action: { type: 'paint', partId: editing.id, hex: null } }],
+    }]);
+    status(`Colour hotspot added on top of “${editing.name}”: visitors tap it and pick a colour.`);
+  });
+
   q('#ptVidJump').addEventListener('click', () => {
     const sec = q('#ptVidSec'); sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     sec.classList.remove('fumoca-flash'); void sec.offsetWidth; sec.classList.add('fumoca-flash');
@@ -970,6 +1054,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     run: (id, to) => (window.FumocaMotionExtrasStudio?.has?.(id) ? window.FumocaMotionExtrasStudio.run(id, to) : ensureAnimator()?.run(id, to)),
     runStep: (id) => ensureAnimator()?.runStep?.(id, { by: 'studio' }),
     explode: (to = 'toggle') => ensureAnimator()?.explode?.(to),
+    paint: (id, hex) => ensureAnimator()?.setPaint?.(String(id), hex ? { hex, amount: 1 } : null),
     get animator() { return ensureAnimator(); },
     /** Change a part (used when a second scan's door panel is attached). */
     updatePart(id, patch) {
