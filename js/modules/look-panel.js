@@ -26,6 +26,8 @@ export function mountLookPanel(container, { onStatus } = {}) {
         <div class="hint">Set the mood of a scan: pick a look, then tweak anything. The shadow follows the splat, the platform and any rig animation. Turn it off to get the scan's own colours back exactly.</div>
         <div id="lkMoods" style="display:flex;flex-wrap:wrap;gap:5px;margin:8px 0">${Object.entries(MOODS).map(([k, m]) => `<button type="button" class="ac-btn" data-mood="${k}" style="padding:5px 8px;font-size:11px">${m.label}</button>`).join('')}</div>
         ${check('lkOn', 'Use lighting')}
+        <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label" title="Cinematic: clean surfaces, the scan's own light taken out, glowing lamps with real shadows, shine and bounce light. Classic: the original look.">Light engine</span>
+          <select id="lkEngine" style="width:150px"><option value="cinematic">Cinematic (new)</option><option value="classic">Classic</option></select></div>
         <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
           <button type="button" class="ac-btn" id="lkGrab" style="flex:1" title="Shows the light as a sun in the scene: drag it to move the light">☀ Show the light in the scene</button>
           <select id="lkGrabWhich" style="width:92px" title="Which light to move"><option value="key">Key light</option><option value="second">Second light</option></select>
@@ -42,6 +44,15 @@ export function mountLookPanel(container, { onStatus } = {}) {
         ${row('lkEl2', 'Height', -30, 90, 1, L.elevation2, v => Math.round(v) + '°')}
         ${row('lkInt2', 'Strength', 0, 2, 0.05, L.intensity2, v => Math.round(v * 100) + '%')}
         <div class="ctrl-row"><span class="ctrl-label">Colour</span><input type="color" id="lkCol2" value="${L.color2}" style="width:48px;height:22px;border:0;background:none"></div>
+        <div id="lkCineBox">
+        <div class="hint" style="margin-top:8px;opacity:.8">Surface &amp; light quality</div>
+        ${row('lkSoft', 'Soft light (wraps round the shadow line)', 0, 1, 0.05, L.softness, v => Math.round(v * 100) + '%')}
+        ${row('lkGloss', 'Shine (moves with the viewer)', 0, 1, 0.05, 0, v => Math.round(v * 100) + '%')}
+        ${row('lkRough', 'Shine spread (sharp ↔ soft)', 0, 1, 0.05, L.roughness, v => Math.round(v * 100) + '%')}
+        ${row('lkRim', 'Edge light (rim)', 0, 1, 0.05, 0, v => Math.round(v * 100) + '%')}
+        ${row('lkBounce', 'Bounce light (colour spills between surfaces)', 0, 1.5, 0.05, L.bounce, v => Math.round(v * 100) + '%')}
+        <div class="ctrl-row"><span class="ctrl-label">Light from the floor</span><span><input type="checkbox" id="lkGroundOn" title="Off: a dim version of the fill colour"> <input type="color" id="lkGround" value="#3a3026" style="width:48px;height:22px;border:0;background:none"></span></div>
+        </div>
         <div class="hint" style="margin-top:8px;opacity:.8">Colour grade</div>
         ${row('lkExp', 'Exposure', -2, 2, 0.05, 0, v => (v > 0 ? '+' : '') + (+v).toFixed(2))}
         ${row('lkCon', 'Contrast', -1, 1, 0.05, 0, v => Math.round(v * 100))}
@@ -52,7 +63,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
         <div class="ctrl-row"><span class="ctrl-label">Background</span><span><input type="checkbox" id="lkBgOn"> <input type="color" id="lkBg" value="#0b0d10" style="width:48px;height:22px;border:0;background:none"></span></div>
         ${row('lkVig', 'Vignette', 0, 1, 0.05, 0, v => Math.round(v * 100) + '%')}
         <div class="hint" style="margin-top:8px;opacity:.8">Lamps — room lights, headlights, a glowing screen</div>
-        <div class="hint" style="font-size:10px;opacity:.6">Select the light fitting (or aim the view at it) and add a lamp. Hotspots can switch lamps on and off in the viewer.</div>
+        <div class="hint" style="font-size:10px;opacity:.6">Select the light fitting (or aim the view at it) and add a lamp. Point lamps shine all round, spots shine in a cone, panels are soft like a window or a softbox. Lamps cast shadows and light up their fitting. Hotspots can switch them on and off in the viewer.</div>
         <div style="display:flex;gap:6px;margin-top:4px">
           <button type="button" class="ac-btn" id="lkLampSel" style="flex:1">＋ Lamp at selection</button>
           <button type="button" class="ac-btn" id="lkLampView" style="flex:1">＋ Lamp at view centre</button>
@@ -63,7 +74,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
         ${row('lkSelfOp', 'Object shadow darkness', 0, 1, 0.05, 0.85, v => Math.round(v * 100) + '%')}
         ${row('lkAo', 'Depth in folds and creases', 0, 1, 0.05, 0.5, v => Math.round(v * 100) + '%')}
         ${row('lkContact', 'Contact shadow (where it touches the ground)', 0, 1, 0.05, 0.6, v => Math.round(v * 100) + '%')}
-        ${row('lkDelight', 'Soften shadows baked into the scan', 0, 1, 0.05, 0, v => Math.round(v * 100) + '%')}
+        ${row('lkDelight', 'Take out the scan\'s own light &amp; shadows', 0, 1, 0.05, 0.6, v => Math.round(v * 100) + '%')}
         ${check('lkSh', 'Shadow on the ground', true)}
         ${row('lkShOp', 'Shadow darkness', 0, 1, 0.05, L.shadowOpacity, v => Math.round(v * 100) + '%')}
         ${row('lkShSoft', 'Shadow softness', 0, 1, 0.05, L.shadowSoftness, v => Math.round(v * 100) + '%')}
@@ -134,6 +145,13 @@ export function mountLookPanel(container, { onStatus } = {}) {
     if (!q('#lkOn').checked) q('#lkOn').checked = true;
     renderLamps(); applyLighting(); window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
   }
+  /** Point a spot / panel at what the view is centred on (or straight down). */
+  function aimLamp(l) {
+    const t = window.controls?.target;
+    const d = t ? [t.x - l.position[0], t.y - l.position[1], t.z - l.position[2]] : [0, -1, 0];
+    const len = Math.hypot(...d);
+    l.direction = len > 1e-6 ? d.map(v => v / len) : [0, -1, 0];
+  }
   function renderLamps() {
     const size = sceneSize();
     q('#lkLamps').innerHTML = lamps.map((l, i) => `
@@ -144,7 +162,15 @@ export function mountLookPanel(container, { onStatus } = {}) {
           <input type="color" data-lamp-col="${i}" value="${l.color}" style="width:28px;height:20px;border:0;background:none">
           <button type="button" class="ac-btn" data-lamp-del="${i}" style="padding:2px 6px">✕</button>
         </div>
+        <div style="display:flex;gap:6px;margin-top:6px;align-items:center">
+          <select data-lamp-type="${i}" style="flex:1"><option value="point"${(l.type || 'point') === 'point' ? ' selected' : ''}>💡 Point (all round)</option><option value="spot"${l.type === 'spot' ? ' selected' : ''}>🔦 Spot (cone)</option><option value="area"${l.type === 'area' ? ' selected' : ''}>▭ Panel / window (soft)</option></select>
+          ${l.type === 'spot' || l.type === 'area' ? `<button type="button" class="ac-btn" data-lamp-aim="${i}" style="padding:2px 6px" title="Point it at what the view is centred on">🎯 Aim at view centre</button>` : ''}
+        </div>
         <div class="ctrl-row"><span class="ctrl-label">Strength</span></div><input type="range" data-lamp-int="${i}" min="0" max="5" step="0.05" value="${l.intensity}" style="width:100%">
+        ${l.type === 'spot' ? `<div class="ctrl-row"><span class="ctrl-label">Cone width</span></div><input type="range" data-lamp-ang="${i}" min="6" max="150" step="1" value="${l.angle ?? 50}" style="width:100%">
+        <div class="ctrl-row"><span class="ctrl-label">Cone edge (hard ↔ soft)</span></div><input type="range" data-lamp-edge="${i}" min="0" max="1" step="0.05" value="${l.softEdge ?? 0.35}" style="width:100%">` : ''}
+        <div class="ctrl-row"><span class="ctrl-label">Fitting glow</span></div><input type="range" data-lamp-glow="${i}" min="0" max="1" step="0.05" value="${l.glow ?? 0.6}" style="width:100%">
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" data-lamp-sh="${i}"${l.shadows !== false ? ' checked' : ''}> Casts shadows</label>
         <div class="ctrl-row"><span class="ctrl-label">Reach</span></div><input type="range" data-lamp-rad="${i}" min="${(size * 0.01).toFixed(4)}" max="${(size * 1.2).toFixed(4)}" step="${(size / 500).toFixed(5)}" value="${l.radius}" style="width:100%">
       </div>`).join('');
     const bind = (sel, fn, ev = 'input') => q('#lkLamps').querySelectorAll(sel).forEach(el => el.addEventListener(ev, () => { fn(el); applyLighting(); }));
@@ -153,6 +179,21 @@ export function mountLookPanel(container, { onStatus } = {}) {
     bind('[data-lamp-col]', el => { lamps[+el.dataset.lampCol].color = el.value; });
     bind('[data-lamp-int]', el => { lamps[+el.dataset.lampInt].intensity = +el.value; });
     bind('[data-lamp-rad]', el => { lamps[+el.dataset.lampRad].radius = +el.value; });
+    bind('[data-lamp-ang]', el => { lamps[+el.dataset.lampAng].angle = +el.value; });
+    bind('[data-lamp-edge]', el => { lamps[+el.dataset.lampEdge].softEdge = +el.value; });
+    bind('[data-lamp-glow]', el => { lamps[+el.dataset.lampGlow].glow = +el.value; });
+    bind('[data-lamp-sh]', el => { lamps[+el.dataset.lampSh].shadows = el.checked; }, 'change');
+    q('#lkLamps').querySelectorAll('[data-lamp-type]').forEach(el => el.addEventListener('change', () => {
+      const l = lamps[+el.dataset.lampType]; l.type = el.value;
+      if (l.type !== 'point' && !l.direction) aimLamp(l);
+      if (!q('#lkEngine').value || q('#lkEngine').value === 'classic') status('Spot and panel lamps need the Cinematic light engine — switched it on.');
+      q('#lkEngine').value = 'cinematic'; syncCine();
+      renderLamps(); applyLighting(); window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
+    }));
+    q('#lkLamps').querySelectorAll('[data-lamp-aim]').forEach(el => el.addEventListener('click', () => {
+      aimLamp(lamps[+el.dataset.lampAim]); applyLighting(); window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
+      status('Aimed at the centre of the view.');
+    }));
     q('#lkLamps').querySelectorAll('[data-lamp-del]').forEach(b => b.addEventListener('click', () => { lamps.splice(+b.dataset.lampDel, 1); renderLamps(); applyLighting(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); }));
     q('#lkLamps').querySelectorAll('input').forEach(el => el.addEventListener('change', () => window.dispatchEvent(new CustomEvent('fumoca:lookChange'))));
   }
@@ -166,6 +207,8 @@ export function mountLookPanel(container, { onStatus } = {}) {
     shadow: q('#lkSh').checked, shadowOpacity: +q('#lkShOp').value, shadowSoftness: +q('#lkShSoft').value,
     selfShadow: q('#lkSelf').checked, selfShadowStrength: +q('#lkSelfOp').value,
     ao: +q('#lkAo').value, contactShadow: +q('#lkContact').value, delight: +q('#lkDelight').value,
+    engine: q('#lkEngine').value, softness: +q('#lkSoft').value, gloss: +q('#lkGloss').value, roughness: +q('#lkRough').value,
+    rim: +q('#lkRim').value, bounce: +q('#lkBounce').value, groundColor: q('#lkGroundOn').checked ? q('#lkGround').value : '',
     lamps,
     ...(motionKeys.length >= 2 ? { motion: motionState() } : {}),
   });
@@ -179,6 +222,11 @@ export function mountLookPanel(container, { onStatus } = {}) {
     set('lkSh', ls.shadow); set('lkShOp', ls.shadowOpacity); set('lkShSoft', ls.shadowSoftness);
     set('lkSelf', ls.selfShadow !== false); set('lkSelfOp', ls.selfShadowStrength ?? 0.85);
     set('lkAo', ls.ao ?? 0.5); set('lkContact', ls.contactShadow ?? 0.6); set('lkDelight', ls.delight ?? 0);
+    set('lkEngine', ls.engine === 'classic' ? 'classic' : 'cinematic');
+    set('lkSoft', ls.softness ?? L.softness); set('lkGloss', ls.gloss ?? 0); set('lkRough', ls.roughness ?? L.roughness);
+    set('lkRim', ls.rim ?? 0); set('lkBounce', ls.bounce ?? L.bounce);
+    set('lkGroundOn', !!ls.groundColor); if (ls.groundColor) set('lkGround', ls.groundColor);
+    syncCine();
     preset = ls.preset || 'custom';
     if (Array.isArray(ls.lamps)) { lamps = ls.lamps.map(l => ({ ...l })); renderLamps(); }
     container.querySelectorAll('[data-mood]').forEach(b => b.classList.toggle('lime', b.dataset.mood === preset));
@@ -195,12 +243,16 @@ export function mountLookPanel(container, { onStatus } = {}) {
     if (!mesh) return null;
     if (lighting && lightingMesh === mesh) return lighting;
     lighting?.dispose?.();
-    try { lighting = new SplatLighting(THREE, mesh, null, { scene: window.scene || null, host: window.renderer?.domElement?.parentElement || null }); lightingMesh = mesh; }
+    try {
+      lighting = new SplatLighting(THREE, mesh, null, { scene: window.scene || null, host: window.renderer?.domElement?.parentElement || null }); lightingMesh = mesh;
+      lighting.followCamera?.(() => window.camera);   // the shine and rim follow the Studio view
+    }
     catch (e) { lighting = null; status(e.message); }
     return lighting;
   }
   let lightTimer = 0;
-  function applyLighting() {
+  /** fast: while a slider is dragged (bounce light reused, colours only); the release does a full pass. */
+  function applyLighting({ fast = false } = {}) {
     clearTimeout(lightTimer);
     lightTimer = setTimeout(() => {
       const s = lightState();
@@ -215,7 +267,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
         return;
       }
       const t0 = performance.now();
-      try { l.apply(s); status(s.enabled ? `Lit in ${Math.round(performance.now() - t0)} ms.` : 'Lighting off — original colours.'); }
+      try { l.apply(s, fast && l._cine ? { fast: true } : undefined); status(s.enabled ? `Lit in ${Math.round(performance.now() - t0)} ms${s.engine === 'cinematic' && l._cine?.prepMs > 300 && !l._toldPrep ? ` (the first time includes preparing the scan: ${(l._cine.prepMs / 1000).toFixed(1)} s, once)` : ''}.` : 'Lighting off — original colours.'); if (s.engine === 'cinematic' && l._cine) l._toldPrep = true; }
       catch (e) { status(e.message); }
     }, 60);
   }
@@ -229,7 +281,11 @@ export function mountLookPanel(container, { onStatus } = {}) {
     const t = window.controls?.target; if (!t) return;
     addLamp([t.x, t.y, t.z]); status('Lamp added where the view is pointing.');
   });
-  const LIGHT_IDS = ['lkOn', 'lkAz', 'lkEl', 'lkInt', 'lkCol', 'lkAmb', 'lkAmbCol', 'lk2', 'lkAz2', 'lkEl2', 'lkInt2', 'lkCol2',
+  /** The cinematic-only controls show only with that engine. */
+  function syncCine() { const box = q('#lkCineBox'); if (box) box.style.display = q('#lkEngine').value === 'cinematic' ? '' : 'none'; }
+  q('#lkEngine').addEventListener('change', () => { syncCine(); status(q('#lkEngine').value === 'cinematic' ? 'Cinematic light: the first light takes a moment while the scan is prepared.' : 'Classic light: the original look.'); });
+  syncCine();
+  const LIGHT_IDS = ['lkEngine', 'lkSoft', 'lkGloss', 'lkRough', 'lkRim', 'lkBounce', 'lkGroundOn', 'lkGround', 'lkOn', 'lkAz', 'lkEl', 'lkInt', 'lkCol', 'lkAmb', 'lkAmbCol', 'lk2', 'lkAz2', 'lkEl2', 'lkInt2', 'lkCol2',
     'lkExp', 'lkCon', 'lkSat', 'lkWarm', 'lkTint', 'lkBgOn', 'lkBg', 'lkVig', 'lkSh', 'lkShOp', 'lkShSoft', 'lkSelf', 'lkSelfOp', 'lkAo', 'lkContact', 'lkDelight'];
   container.querySelectorAll('[data-mood]').forEach(btn => btn.addEventListener('click', () => {
     const ls = { ...moodSettings(btn.dataset.mood, lightState()), lamps };
@@ -239,11 +295,12 @@ export function mountLookPanel(container, { onStatus } = {}) {
   }));
   q('#lkOn').addEventListener('change', () => { if (!q('#lkOn').checked && grab) setGrab(false); });
   LIGHT_IDS.forEach(id => {
-    q('#' + id).addEventListener('input', () => {
+    const el = q('#' + id), slider = el.type === 'range';
+    el.addEventListener('input', () => {
       if (id !== 'lkOn' && preset !== 'custom') { preset = 'custom'; container.querySelectorAll('[data-mood]').forEach(b => b.classList.remove('lime')); }
-      syncLabels(); applyLighting();
+      syncLabels(); applyLighting({ fast: slider });
     });
-    q('#' + id).addEventListener('change', () => window.dispatchEvent(new CustomEvent('fumoca:lookChange')));
+    el.addEventListener('change', () => { if (slider) applyLighting(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); });
   });
 
   // Edits written in place use the scan's colours; light them again.
@@ -461,6 +518,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
       lkAz2: v => Math.round(v) + '°', lkEl2: v => Math.round(v) + '°', lkInt2: v => Math.round(v * 100) + '%',
       lkExp: v => (v > 0 ? '+' : '') + (+v).toFixed(2), lkCon: v => Math.round(v * 100), lkSat: v => Math.round(v * 100),
       lkWarm: v => Math.round(v * 100), lkTint: v => Math.round(v * 100), lkVig: v => Math.round(v * 100) + '%',
+      lkSoft: v => Math.round(v * 100) + '%', lkGloss: v => Math.round(v * 100) + '%', lkRough: v => Math.round(v * 100) + '%', lkRim: v => Math.round(v * 100) + '%', lkBounce: v => Math.round(v * 100) + '%',
       lkShOp: v => Math.round(v * 100) + '%', lkSelfOp: v => Math.round(v * 100) + '%', lkAo: v => Math.round(v * 100) + '%', lkContact: v => Math.round(v * 100) + '%', lkDelight: v => Math.round(v * 100) + '%', lkShSoft: v => Math.round(v * 100) + '%', lmDur: v => (+v).toFixed(1) + ' s',
       vwMin: v => Math.round(v * 100) + '% of start', vwMax: v => (+v).toFixed(2) + '× start', vwSpin: v => (+v === 0 ? 'off' : Math.round(v) + '°/s'),
     };
@@ -516,7 +574,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
       setLightControls(ls);
       loadMotion(normalizeLightMotion(ls.motion));
       if (ls.enabled) setTimeout(applyLighting, 2500);
-    } else { q('#lkOn').checked = false; loadMotion(null); }
+    } else { q('#lkOn').checked = false; q('#lkEngine').value = 'cinematic'; syncCine(); loadMotion(null); }
     if (vs) {
       startView = vs.startView; q('#vwMin').value = vs.zoomMin; q('#vwMax').value = vs.zoomMax; q('#vwLockZoom').checked = vs.lockZoom;
       q('#vwLockRot').checked = vs.lockRotate; q('#vwPan').checked = vs.allowPan; q('#vwFixed').checked = vs.fixed; q('#vwFit').checked = vs.fitScreens !== false; q('#vwSpin').value = vs.spin;

@@ -335,7 +335,7 @@ jobs:
       - name: Test smooth in-place Spark editing in Chromium
         run: node tests/browser/spark-inplace-edit.browser.mjs
       - name: Test lighting, shadows and viewer settings
-        run: node --experimental-default-type=module tests/splat-lighting.test.mjs && node --experimental-default-type=module tests/view-settings.test.mjs
+        run: node --experimental-default-type=module tests/splat-lighting.test.mjs && node --experimental-default-type=module tests/relight-engine.test.mjs && node --experimental-default-type=module tests/view-settings.test.mjs
       - name: Test embeds that sell (button rules, local QR codes)
         run: node --experimental-default-type=module tests/embed-cta.test.mjs
       - name: Test the embed player and Studio's embed panel in Chromium (database faked)
@@ -424,6 +424,8 @@ jobs:
         run: node --experimental-default-type=module tests/tour-mode.test.mjs
       - name: Test Studio Look tab end-to-end in Chromium
         run: node tests/browser/look-panel.browser.mjs
+      - name: Test cinematic relighting through Spark (lamps glow, worker = Studio)
+        run: node tests/browser/relight-lab.browser.mjs
       - name: Test living photo (one image, no AI)
         run: node --experimental-default-type=module tests/living-photo.test.mjs
       - name: Test Studio living photo panel end-to-end in Chromium
