@@ -11,6 +11,7 @@
  * Parts animate smoothly and in place in the live Spark mesh (setSplat),
  * open ↔ closed with easing — no swapping whole files.
  */
+import { analysePaintSurface, relightPaint } from './paint-relight.js';
 import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
 import { pickTransform, pickPhases, strandPull, findStrands, regionMembers, normalizeRegion, makeUtensil, poseUtensil, UTENSILS } from './food-pick.js';
@@ -123,31 +124,134 @@ export function normalizeSwatches(list) {
 }
 export function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
 
+// ── colour this part: behave like paint, not a tint ──────────────────────────
+const _lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const _srgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+/** sRGB (0..1) → OKLab [L, a, b] */
+export function rgbToOklab(r, g, b) {
+  r = _lin(r); g = _lin(g); b = _lin(b);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+/** OKLab → sRGB (0..1), unclamped */
+export function oklabToRgb(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [_srgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), _srgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s), _srgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)];
+}
+const _smooth = (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 /**
- * Recolour the member splats of a part, keeping the scan's own shading: each
- * splat keeps its brightness relative to the part's average, so folds, shadows
- * and reflections stay, and bright highlights stay bright. Writes into `out`.
+ * Keep the colour inside what a screen can show. Paint stays its colour: an
+ * out-of-range shade moves toward the paint colour itself (a little darker,
+ * a little less vivid), never toward grey, which is what turned red pink.
  */
-export function paintColors(out, base, members, paint) {
+function _inGamut(L, a, b, Lt, at, bt) {
+  const ok = (c) => c.every(v => v >= -1e-4 && v <= 1 + 1e-4);
+  let c = oklabToRgb(L, a, b);
+  if (ok(c)) return c;
+  if (L <= Lt) {
+    // a shadow shade: same darkness, a little less vivid (dark paint is still that colour)
+    for (let k = 0; k < 14 && !ok(c); k++) { a *= 0.88; b *= 0.88; c = oklabToRgb(L, a, b); }
+    return c.map(v => Math.min(1, Math.max(0, v)));
+  }
+  // a sunlit shade: bisect along the line to the paint colour (which is in range)
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 14; k++) {
+    const f = (lo + hi) / 2, t = oklabToRgb(L + (Lt - L) * f, a + (at - a) * f, b + (bt - b) * f);
+    if (ok(t)) { hi = f; c = t; } else lo = f;
+  }
+  return ok(c) ? c : oklabToRgb(Lt, at, bt);
+}
+
+/**
+ * Recolour a part the way paint looks, not like a tint over the scan.
+ *  • lightness carries the shape: the part's typical brightness becomes the
+ *    paint's own lightness, shadows a deeper shade of it;
+ *  • reflections (splats brighter than the panel) keep their scanned
+ *    brightness and lose colour, the way sky and sun sit on top of glossy paint;
+ *  • dirt and stains (small, local dark marks) are smoothed out of the shading
+ *    when the splats' positions are given, so they don't become blotches;
+ *  • very dark splats (tyres, glass, gaps) are mostly left as scanned.
+ * Writes into `out`; `base` is the scanned colour.
+ */
+/**
+ * Paint is opaque. Scanned surfaces are often half see-through (a door's splats at
+ * 30–60%), so whatever sits behind — the dark underside, the shadow on the ground —
+ * shows through a new colour as dark blotches (on the original scan it reads as
+ * dirt). Painted surface splats are made close to solid; faint haze stays faint.
+ * Returns a copy of `opacity`, or null when nothing is painted.
+ */
+export function paintOpacity(opacity, painted) {
+  if (!opacity || !painted?.length) return null;
+  const out = Float32Array.from(opacity);
+  for (const e of painted) {
+    const a = e.part.paint?.amount ?? 1;
+    for (const i of e.members) {
+      const o = opacity[i];
+      if (o < 0.12) continue;                                   // haze and floaters: leave them faint
+      const solid = 1 - (1 - o) ** 3;                           // 0.3 → 0.66, 0.5 → 0.88, 0.7 → 0.97
+      out[i] = o + (solid - o) * a;
+    }
+  }
+  return out;
+}
+
+const _paintAnalysis = new WeakMap();   // members array → { base, an }: shape + light, colour-free
+export function paintColors(out, base, members, paint, positions = null) {
   if (!paint || !members?.length) return out;
-  const t = hexToRgb(paint.hex), a = paint.amount;
-  const Y = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  let sum = 0;
-  for (const i of members) sum += Y(base[i * 3], base[i * 3 + 1], base[i * 3 + 2]);
-  const mean = Math.max(0.03, sum / members.length), tY = Math.max(0.03, Y(t[0], t[1], t[2]));
-  for (const i of members) {
-    const r = base[i * 3], g = base[i * 3 + 1], b = base[i * 3 + 2], L = Y(r, g, b);
-    // the part's average brightness maps to the chosen colour; darker / brighter splats follow
-    const k = L / mean;
-    let nr = t[0] * k, ng = t[1] * k, nb = t[2] * k;
-    // very dark targets (black paint) still show shape: lift by the original variation
-    if (tY < 0.12) { const lift = (L - mean) * 0.6; nr += lift; ng += lift; nb += lift; }
-    // keep specular highlights (near-white, low colour) close to what was scanned
-    const hl = Math.max(0, Math.min(1, (L - 0.8) / 0.2)) * 0.7;
-    nr = nr * (1 - hl) + r * hl; ng = ng * (1 - hl) + g * hl; nb = nb * (1 - hl) + b * hl;
-    out[i * 3] = r + (Math.min(1, Math.max(0, nr)) - r) * a;
-    out[i * 3 + 1] = g + (Math.min(1, Math.max(0, ng)) - g) * a;
-    out[i * 3 + 2] = b + (Math.min(1, Math.max(0, nb)) - b) * a;
+  // With the splats' positions: repaint from the part's shape and the scan's
+  // light, like a configurator (see paint-relight.js). The analysis is cached,
+  // so switching colours is instant.
+  if (positions && members.length >= 30) {
+    let c = _paintAnalysis.get(members);
+    if (!c || c.base !== base) { c = { base, an: analysePaintSurface(base, members, positions) }; _paintAnalysis.set(members, c); }
+    if (!c.an.stats?.fallback) return relightPaint(out, base, members, paint, c.an);
+  }
+  const n = members.length, a = paint.amount;
+  const [tR, tG, tB] = hexToRgb(paint.hex), [Lt, at, bt] = rgbToOklab(tR, tG, tB);
+  const Ls = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const i = members[k]; Ls[k] = rgbToOklab(base[i * 3], base[i * 3 + 1], base[i * 3 + 2])[0]; }
+  const L0 = Float32Array.from(Ls);
+  // the panel's typical lightness (median: a few reflections or tyres don't move it)
+  const sorted = Float32Array.from(L0).sort(), Lb = Math.max(0.05, sorted[Math.floor((n - 1) * 0.5)]);
+  // smooth the shading over the neighbourhood: keeps the form, drops grime and speckle
+  if (positions && n > 20) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const i of members) for (let c = 0; c < 3; c++) { const v = positions[i * 3 + c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+    // neighbourhood: about 1/32 of the part, and never smaller than a few splat spacings
+    const ext = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    const cell = Math.max(1e-6, ext / 32, 1.5 * ext / Math.sqrt(n));
+    const key = (i) => { const x = Math.floor((positions[i * 3] - lo[0]) / cell), y = Math.floor((positions[i * 3 + 1] - lo[1]) / cell), z = Math.floor((positions[i * 3 + 2] - lo[2]) / cell); return [x, y, z]; };
+    const sum = new Map(), id = (x, y, z) => (x * 4096 + y) * 4096 + z;
+    for (let k = 0; k < n; k++) { const [x, y, z] = key(members[k]), h = id(x, y, z), e = sum.get(h); if (e) { e[0] += L0[k]; e[1]++; } else sum.set(h, [L0[k], 1]); }
+    for (let k = 0; k < n; k++) {
+      const [x, y, z] = key(members[k]); let s = 0, c = 0;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) { const e = sum.get(id(x + dx, y + dy, z + dz)); if (e) { s += e[0]; c += e[1]; } }
+      // keep some of the splat's own detail (panel edges, creases), lose most of the grime
+      Ls[k] = c ? 0.78 * (s / c) + 0.22 * L0[k] : L0[k];
+    }
+  }
+  for (let k = 0; k < n; k++) {
+    const i = members[k], r = base[i * 3], g = base[i * 3 + 1], b = base[i * 3 + 2], L = L0[k];
+    // how much of a reflection this splat is: clearly brighter than the panel itself
+    // (sunlit paint is brighter too, so only real glare counts: well above the panel, near white)
+    const refl = _smooth(Lb + (1 - Lb) * 0.45, Lb + (1 - Lb) * 0.92, L);
+    // shading of the panel relative to its typical lightness (from the smoothed shading)
+    const sh = Math.min(1.35, Ls[k] / Lb);
+    // paint lightness: the colour's own lightness at a normal panel, darker in shadow
+    // shadow side darkens fully; the sunlit side only brightens gently (paint keeps its colour in sun)
+    let Ln = sh <= 1 ? Lt * Math.pow(sh, 1.1) : Lt + (Math.min(0.97, Lt * sh) - Lt) * 0.45;
+    Ln = Ln * (1 - refl) + Math.max(Ln, L) * refl;                // reflections keep their brightness
+    // colour: full in the body of the panel, washed out in reflections, fading in deep shadow
+    const chroma = (1 - refl) ** 1.5 * _smooth(0.02, 0.18, Ln);
+    const [nr, ng, nb] = _inGamut(Ln, at * chroma, bt * chroma, Lt, at, bt);
+    // rubber, dark glass, gaps: near-black in absolute terms — leave them mostly as scanned.
+    // (Shaded paint is only dark *relative* to the sunlit panel, so it still gets painted.)
+    const w = a * (0.1 + 0.9 * _smooth(0.2, 0.32, L));
+    out[i * 3] = r + (Math.min(1, Math.max(0, nr)) - r) * w;
+    out[i * 3 + 1] = g + (Math.min(1, Math.max(0, ng)) - g) * w;
+    out[i * 3 + 2] = b + (Math.min(1, Math.max(0, nb)) - b) * w;
   }
   return out;
 }
@@ -502,9 +606,16 @@ export class PartAnimator {
     if (!painted.length) return base;
     if (this._paintCache && this._paintBase === base) return this._paintCache;
     const out = Float32Array.from(base);
-    for (const e of painted) paintColors(out, base, e.members, e.part.paint);
+    for (const e of painted) paintColors(out, base, e.members, e.part.paint, this.rest.positions);
     this._paintCache = out; this._paintBase = base;
+    this._paintOpacity = paintOpacity(this.rest.opacity, painted);
     return out;
+  }
+
+  /** Opacity to draw splat i with: painted surfaces are a solid coat (see paintOpacity). */
+  _opacity(i) {
+    const po = this._paintCache && this._paintOpacity;
+    return po ? po[i] : this.rest.opacity[i];
   }
 
   /** Change one part's colour now (a visitor picking a swatch). null = scanned colour. */
@@ -513,7 +624,7 @@ export class PartAnimator {
     if (!e) return false;
     const next = normalizePaint(paint);
     e.part = { ...e.part }; if (next) e.part.paint = next; else delete e.part.paint;
-    this._paintCache = null;
+    this._paintCache = null; this._paintOpacity = null;
     this._writePart(e);
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:partPainted', { detail: { mesh: this.mesh, id, paint: next } }));
     return true;
@@ -535,7 +646,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
       q.set(rq[0], rq[1], rq[2], rq[3]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : this._opacity(i), col);
     }
     splats.needsUpdate = true;
     this.mesh.updateVersion?.();
@@ -563,7 +674,7 @@ export class PartAnimator {
       s.set(r.scales[i * 3] * grow, r.scales[i * 3 + 1] * grow, r.scales[i * 3 + 2] * grow);
       q.set(r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]);
       col.setRGB(C[i * 3], C[i * 3 + 1], C[i * 3 + 2]);
-      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : r.opacity[i], col);
+      splats.setSplat(i, c, s, q, A && !A[i] ? 0 : this._opacity(i), col);
     }
     splats.needsUpdate = true;
   }
