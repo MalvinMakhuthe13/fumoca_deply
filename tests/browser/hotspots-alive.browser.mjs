@@ -59,16 +59,17 @@ try {
     window.__opened = []; window.__hover = []; window.__links = [];
     window.addEventListener('fumoca:hotspotOpened', e => window.__opened.push(e.detail));
     window.addEventListener('fumoca:hotspotHover', e => window.__hover.push(e.detail));
+    window.__flash = 0; new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.classList?.contains('fumoca-press-flash')) window.__flash++; }).observe(document.body, { childList: true, subtree: true });
     window.open = (u) => { window.__links.push(String(u)); return null; };
   });
 
   // hotspots on the wall: one per reaction, plus a hover one and a hover + click one
-  const reactions = ['fly', 'detail', 'image_detail', 'pulse_isolate', 'evidence', 'story_beat', 'audio', 'link', 'overlay', 'custom'];
+  const reactions = ['fly', 'detail', 'image_detail', 'pulse_isolate', 'evidence', 'story_beat', 'audio', 'link', 'overlay', 'custom', 'press'];
   const spots = reactions.map((r, k) => ({ id: `hs_${r}`, title: `R ${r}`, reaction: r, description: `About ${r}`,
     wx: -0.75 + (k % 5) * 0.37, wy: 0.45 - Math.floor(k / 5) * 0.4, wz: 0.01,
     mediaImage: '/qa/pic.png', audioUrl: r === 'audio' ? '/qa/sound.wav' : '', link: r === 'link' ? 'https://example.com/buy' : '',
     overlayUrl: r === 'overlay' ? 'https://example.com/other.ply' : '', storyDelay: 900,
-    ...(r === 'custom' ? { flyOnActivate: false, showCard: true } : {}) }));
+    ...(r === 'custom' ? { flyOnActivate: false, showCard: true } : {}), ...(r === 'press' ? { pressFlash: true, flashColor: '#ffeeaa' } : {}) }));
   spots.push({ id: 'hs_hover', title: 'Hover me', trigger: 'hover', description: 'Only on hover', mediaImage: '/qa/pic.png', ctaLink: 'https://example.com/shop', ctaLabel: 'Shop', productPrice: 'R 1 299', wx: -0.2, wy: -0.25, wz: 0.01 });
   spots.push({ id: 'hs_both', title: 'Hover then click', trigger: 'both', description: 'Peek, then go in', wx: 0.2, wy: -0.25, wz: 0.01 });
   await page.evaluate((l) => window.FumocaHotspotPro.addHotspots(l), spots);
@@ -98,6 +99,7 @@ try {
       overlay: document.getElementById('nestedSplatOverlay').classList.contains('visible'),
       links: window.__links.slice(), opened: window.__opened.map(o => o.id),
       cam: window.camera.position.toArray().join(','),
+      flash: window.__flash,
     }));
     st.moved = st.cam !== camBefore;
     results[r] = st;
@@ -107,6 +109,8 @@ try {
   if (process.env.QA_DEBUG) for (const [k, v] of Object.entries(results)) console.log('R', k, JSON.stringify({ ...v, cardText: v.cardText.replace(/\s+/g, ' ').slice(0, 90) }));
   const ok = (cond, msg) => assert.ok(cond, msg + ' ' + JSON.stringify(results).slice(0, 400));
   ok(results.fly.moved && !results.fly.card, 'Fly only: camera flies, no card');
+  ok(results.press.flash > 0 && !results.press.card && !results.press.moved, 'Press button: the flash fires from the spot, no card, no camera move');
+  ok(await page.evaluate(() => document.querySelector('.hotspot-marker[data-id="hs_press"]')?.dataset.reaction === 'press'), 'press marker looks like a button');
   ok(results.detail.card && results.detail.cardText.includes('About detail'), 'Detail card opens on a real click');
   ok(results.image_detail.card && results.image_detail.layout === 'side', 'Image + detail: side card');
   ok(results.pulse_isolate.card && results.pulse_isolate.pulse, 'Scene Pulse: spotlight + card');
