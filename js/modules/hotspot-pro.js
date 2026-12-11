@@ -3,7 +3,9 @@ window._fumocaUseHotspotPro = true;
 import * as THREE from 'three';
 import { safeHttpUrl, safeMediaUrl } from './safe-url.js';
 import { renderActionButtons, runAction } from './hotspot-actions.js';
-import { authorPartToggle } from './nif-part-toggle.js';
+// nif-part-toggle pulls in the uploader (and Supabase from a CDN): loaded only when an
+// author makes a part toggle, so hotspots never wait on — or die with — that CDN
+const loadPartToggle = () => import('./nif-part-toggle.js');
 
 const hotspotLayer = document.getElementById('hotspotLayer');
 const hotspotBtn = document.getElementById('hotspotBtn');
@@ -457,10 +459,15 @@ function normalizeHotspot(h, index = 0) {
     // Hover preview (desktop): a close-up photo / note shown on hover, e.g. a scratch or a detail
     hoverImage: typeof h?.hoverImage === 'string' ? h.hoverImage : '',
     hoverText: typeof h?.hoverText === 'string' ? h.hoverText.slice(0, 280) : '',
+    // What makes it react: 'click' (default), 'hover' (shows its content while the pointer
+    // rests on it; a tap does the same on phones) or 'both' (hover shows, click goes all in)
+    trigger: ['click', 'hover', 'both'].includes(h?.trigger) ? h.trigger : 'click',
     // Voice-over for guided tours: the tour waits for it to finish
     narrationUrl: typeof h?.narrationUrl === 'string' ? h.narrationUrl : '',
     // Run the experience actions (open door, light switch…) as soon as the hotspot is clicked
     autoRunActions: !!h?.autoRunActions,
+    // Story Beat: how long before it moves on to the next hotspot (ms)
+    storyDelay: Number.isFinite(+h?.storyDelay) ? Math.max(800, Math.min(30000, +h.storyDelay)) : 3200,
     action,
   };
 }
@@ -859,8 +866,11 @@ function _ensurePulseOverlay() {
 function startScenePulse(h) {
   const overlay = _ensurePulseOverlay();
   const ring = document.getElementById('hsScenePulseRing');
-  const x = Number.isFinite(+h.x) ? +h.x : 50;
-  const y = Number.isFinite(+h.y) ? +h.y : 50;
+  // where the hotspot is on screen now (its saved x/y is where it was when placed,
+  // so after the camera moved the spotlight used to light empty space)
+  const live = getRenderPosition(h);
+  const x = live && !live.behind && Number.isFinite(live.x) ? live.x : (Number.isFinite(+h.x) ? +h.x : 50);
+  const y = live && !live.behind && Number.isFinite(live.y) ? live.y : (Number.isFinite(+h.y) ? +h.y : 50);
 
   // Remember prior focus CSS so we can restore
   const root = document.documentElement;
@@ -1070,7 +1080,10 @@ function _resolveReaction(h) {
     return {
       fly: h.flyOnActivate !== false ? fromPreset.fly : false,
       card: h.showCard !== false ? fromPreset.card : false,
-      layout: h.cardLayout || fromPreset.layout,
+      // a preset decides its own layout (Image + detail and Scene Pulse are side cards);
+      // the layout picker belongs to Custom mix. (Every saved hotspot carried
+      // cardLayout 'standard', which used to override the preset.)
+      layout: fromPreset.layout,
       audio: !!(h.autoplayAudio || h.audioAutoplay || fromPreset.audio),
       link: !!(h.openLinkOnActivate || fromPreset.link),
       overlay: !!(h.overlayAutoplay || fromPreset.overlay),
@@ -1272,42 +1285,179 @@ function closeInfo() {
   renderHotspots();
 }
 
+// Markers are made once and only moved every frame. (They used to be thrown
+// away and rebuilt 60 times a second: a real click — press and release on the
+// same element, ~100 ms apart — never landed, and hover flickered.)
+const _markers = new Map();   // id → { el, sig }
+const _markerSig = (h) => [h.title, h.type, h.trigger, h.hoverImage, h.hoverText, h.reaction].join('\u0001');
 function renderHotspots() {
   window._fumocaHotspots = state.hotspots.slice();
   if (!hotspotLayer) return;
-  hotspotLayer.innerHTML = '';
   hotspotLayer.style.display = state.markersVisible ? '' : 'none';
   // The layer covers the whole screen: it must never take touches/drags from
   // the 3D view. Each marker button takes its own clicks (pointer-events:auto).
   hotspotLayer.style.pointerEvents = 'none';
+  const live = new Set();
   for (const h of state.hotspots) {
-    const pos = getRenderPosition(h);
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = `hotspot-marker${state.activeId === h.id ? ' active pulse' : ''}`;
-    el.dataset.id = h.id;
-    el.dataset.type = h.type;
-    el.style.left = `${pos.x}%`;
-    el.style.top = `${pos.y}%`;
-    el.style.pointerEvents = 'auto';
-    el.title = h.title;
-    el.setAttribute('aria-label', h.title || 'Hotspot');
-    el.innerHTML = `<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
-    el.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      _hideHoverCard();
-      activateHotspot(h);
-    });
-    if (h.hoverImage || h.hoverText) {
-      el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') _showHoverCard(h, el); });
-      el.addEventListener('pointerleave', _hideHoverCard);
-      el.addEventListener('focus', () => _showHoverCard(h, el));
-      el.addEventListener('blur', _hideHoverCard);
+    live.add(h.id);
+    let m = _markers.get(h.id);
+    const sig = _markerSig(h);
+    if (!m || m.sig !== sig || m.el.parentNode !== hotspotLayer) {
+      if (m) m.el.remove();
+      m = { el: makeMarker(h), sig };
+      _markers.set(h.id, m);
+      hotspotLayer.appendChild(m.el);
     }
-    hotspotLayer.appendChild(el);
+    const pos = getRenderPosition(h), el = m.el;
+    const left = `${pos.x}%`, top = `${pos.y}%`;
+    if (el.style.left !== left) el.style.left = left;
+    if (el.style.top !== top) el.style.top = top;
+    const cls = `hotspot-marker${state.activeId === h.id ? ' active pulse' : ''}${_hover.id === h.id ? ' hovered' : ''}`;
+    if (el.className !== cls) el.className = cls;
   }
+  for (const [id, m] of _markers) if (!live.has(id)) { m.el.remove(); _markers.delete(id); if (_hover.id === id) _endHover(true); }
 }
+
+function makeMarker(h) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'hotspot-marker';
+  el.dataset.id = h.id;
+  el.dataset.type = h.type;
+  el.dataset.trigger = h.trigger || 'click';
+  el.style.pointerEvents = 'auto';
+  el.title = h.title;
+  el.setAttribute('aria-label', h.title || 'Hotspot');
+  el.innerHTML = `<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
+  const byHover = h.trigger === 'hover' || h.trigger === 'both';
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    _hideHoverCard();
+    const cur = state.hotspots.find(x => x.id === h.id) || h;
+    // hover-only hotspots: a click / tap pins the same preview (phones have no hover)
+    if (cur.trigger === 'hover') { _startHover(cur, el, { pinned: true }); return; }
+    _endHover(true);
+    activateHotspot(cur);
+  });
+  if (byHover) {
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; const cur = state.hotspots.find(x => x.id === h.id) || h; _startHover(cur, el); });
+    el.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') _leaveSoon(); });
+    el.addEventListener('focus', () => { const cur = state.hotspots.find(x => x.id === h.id) || h; _startHover(cur, el); });
+    el.addEventListener('blur', () => _leaveSoon());
+  } else if (h.hoverImage || h.hoverText) {
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') _showHoverCard(h, el); });
+    el.addEventListener('pointerleave', _hideHoverCard);
+    el.addEventListener('focus', () => _showHoverCard(h, el));
+    el.addEventListener('blur', _hideHoverCard);
+  }
+  return el;
+}
+
+// ── Hover hotspots: the hotspot's own content, live, while the pointer rests on it ──
+const _hover = { id: null, card: null, timer: 0, pinned: false, pulse: false, audio: null };
+function _hoverCardEl() {
+  if (_hover.card) return _hover.card;
+  const c = document.createElement('div');
+  c.className = 'fumoca-hover-live';
+  c.setAttribute('role', 'dialog');
+  Object.assign(c.style, {
+    position: 'fixed', zIndex: '60', width: 'min(320px, 86vw)', maxHeight: '70vh', overflow: 'auto',
+    background: 'rgba(10,12,16,.96)', border: '1px solid rgba(200,255,0,.35)', borderRadius: '14px',
+    color: '#fff', font: '13px/1.45 Inter, system-ui, sans-serif', boxShadow: '0 18px 50px rgba(0,0,0,.55)',
+    opacity: '0', transform: 'translateY(6px) scale(.98)', transition: 'opacity .16s ease, transform .16s ease',
+    pointerEvents: 'auto',
+  });
+  // moving into the card keeps it open, so links and buttons in it can be used
+  c.addEventListener('pointerenter', () => { clearTimeout(_hover.timer); });
+  c.addEventListener('pointerleave', () => _leaveSoon());
+  document.body.appendChild(c);
+  _hover.card = c;
+  return c;
+}
+function _hoverHtml(h) {
+  const img = safeMediaUrl(h.mediaImage || h.hoverImage || '');
+  const vid = safeMediaUrl(h.mediaVideo || '');
+  const body = h.description || h.hoverText || '';
+  const price = h.productPrice ? `<div style="font-weight:800;color:#c8ff00;margin-top:4px">${escapeHtml(h.productLabel ? `${h.productLabel} · ` : '')}${escapeHtml(h.productPrice)}</div>` : '';
+  const cta = safeHttpUrl(h.ctaLink || h.link);
+  const gallery = Array.isArray(h.gallery) ? h.gallery.slice(0, 4).map(safeMediaUrl).filter(Boolean) : [];
+  return `${vid ? `<video src="${escapeHtml(vid)}" autoplay muted loop playsinline style="display:block;width:100%;max-height:200px;object-fit:cover;border-radius:14px 14px 0 0"></video>`
+    : img ? `<img src="${escapeHtml(img)}" alt="" style="display:block;width:100%;max-height:200px;object-fit:cover;border-radius:14px 14px 0 0">` : ''}
+    <div style="padding:11px 13px 12px">
+      <div style="font-weight:800;font-size:14px">${escapeHtml(h.title || '')}</div>${price}
+      ${body ? `<div style="opacity:.82;margin-top:4px;white-space:pre-wrap">${escapeHtml(body)}</div>` : ''}
+      ${gallery.length ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(4, gallery.length)},1fr);gap:6px;margin-top:8px">${gallery.map(g => `<img src="${escapeHtml(g)}" alt="" style="width:100%;height:56px;object-fit:cover;border-radius:8px">`).join('')}</div>` : ''}
+      <div class="hs-live-actions" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:9px">
+        ${cta ? `<a href="${escapeHtml(cta)}" target="_blank" rel="noopener" style="background:#c8ff00;color:#000;font-weight:800;padding:6px 11px;border-radius:999px;text-decoration:none">${escapeHtml(h.ctaLabel || 'Open')}</a>` : ''}
+        ${buildNestedSplatUrl(h) ? `<button type="button" data-hs-live-overlay style="background:#1d2330;color:#fff;border:1px solid rgba(255,255,255,.2);padding:6px 11px;border-radius:999px;cursor:pointer">Open in 3D</button>` : ''}
+        ${h.trigger === 'both' ? `<button type="button" data-hs-live-more style="background:transparent;color:#c8ff00;border:1px solid rgba(200,255,0,.4);padding:6px 11px;border-radius:999px;cursor:pointer">More</button>` : ''}
+      </div>
+    </div>`;
+}
+function _placeLiveCard(c, anchor) {
+  // keep the card inside the 3D view (not over Studio's panels or timeline),
+  // beside the marker so the marker itself stays visible
+  const r = anchor.getBoundingClientRect();
+  const host = document.getElementById('viewport') || document.getElementById('stageHost') || null;
+  let b = host ? host.getBoundingClientRect() : null;
+  if (!b || b.width < 240 || b.height < 160) b = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
+  const media = c.querySelector('img,video');
+  if (media) media.style.maxHeight = (b.height < 520 ? Math.max(90, Math.round(b.height * 0.32)) : 200) + 'px';
+  const w = c.offsetWidth || 320, hgt = c.offsetHeight || 200, pad = 8, gap = 14;
+  let left = r.right + gap;
+  if (left + w > b.right - pad) left = r.left - w - gap;           // no room on the right → left side
+  if (left < b.left + pad) left = Math.max(b.left + pad, Math.min(b.right - w - pad, r.left + r.width / 2 - w / 2));
+  let top = r.top + r.height / 2 - hgt / 2;                          // centred on the marker
+  top = Math.max(b.top + pad, Math.min(b.bottom - hgt - pad, top));
+  if (hgt > b.height - 2 * pad) top = Math.max(pad, Math.min(innerHeight - hgt - pad, r.top - 20));
+  c.style.left = `${Math.round(left)}px`; c.style.top = `${Math.round(top)}px`;
+}
+function _startHover(h, anchor, { pinned = false } = {}) {
+  clearTimeout(_hover.timer);
+  if (_hover.id === h.id) { _hover.pinned = _hover.pinned || pinned; return; }
+  _endHover(true);
+  _hover.id = h.id; _hover.pinned = pinned;
+  const rx = _resolveReaction(h);
+  const c = _hoverCardEl();
+  c.innerHTML = _hoverHtml(h);
+  if (Array.isArray(h.actions) && h.actions.length) renderActionButtons(h, c.querySelector('.hs-live-actions'), { hotspot: h });
+  c.querySelector('[data-hs-live-overlay]')?.addEventListener('click', () => { _endHover(true); openNestedSplat(h); });
+  c.querySelector('[data-hs-live-more]')?.addEventListener('click', () => { _endHover(true); activateHotspot(h); });
+  _placeLiveCard(c, anchor);
+  c.querySelector('img,video')?.addEventListener('load', () => _placeLiveCard(c, anchor), { once: true });
+  requestAnimationFrame(() => { c.style.opacity = '1'; c.style.transform = 'translateY(0) scale(1)'; });
+  // the reaction itself, without flying the camera: spotlight, sound, actions
+  if (rx.pulse) { startScenePulse(h); _hover.pulse = true; }
+  if ((rx.audio || h.reaction === 'audio') && h.audioUrl) {
+    try { const a = new Audio(safeMediaUrl(h.audioUrl)); a.volume = 0.9; a.play().catch(() => {}); _hover.audio = a; } catch (_) {}
+  }
+  if (h.autoRunActions && Array.isArray(h.actions)) for (const a of h.actions) if (a?.action) runAction(a.action, { hotspot: h }).catch?.(() => {});
+  renderHotspots();
+  window.dispatchEvent(new CustomEvent('fumoca:hotspotHover', { detail: { id: h.id, reaction: h.reaction || 'detail' } }));
+  track('hotspot_hover', { id: h.id, reaction: h.reaction || 'detail' });
+}
+function _leaveSoon() {
+  clearTimeout(_hover.timer);
+  if (_hover.pinned) return;
+  _hover.timer = setTimeout(() => _endHover(), 220);
+}
+function _endHover(now = false) {
+  clearTimeout(_hover.timer);
+  if (!_hover.id) return;
+  _hover.id = null; _hover.pinned = false;
+  if (_hover.pulse) { _hover.pulse = false; if (!state.activeId) stopScenePulse(); }
+  if (_hover.audio) { try { _hover.audio.pause(); } catch (_) {} _hover.audio = null; }
+  const c = _hover.card;
+  if (c) { c.style.opacity = '0'; c.style.transform = 'translateY(6px) scale(.98)'; if (now) c.innerHTML = ''; }
+  renderHotspots();
+}
+// a pinned preview (tap on a phone) closes when tapping elsewhere
+if (typeof document !== 'undefined') document.addEventListener('pointerdown', (e) => {
+  if (!_hover.id || !_hover.pinned) return;
+  if (e.target?.closest?.('.fumoca-hover-live, .hotspot-marker')) return;
+  _endHover(true);
+}, true);
 
 // Hover preview card: a close-up image / short note next to the hotspot.
 let _hoverCard = null;
@@ -1568,6 +1718,7 @@ async function commitHotspotEditor() {
     state.draft.title = title || state.draft.title || 'Hotspot';
     state.draft.type = type;
     state.draft.reaction = reaction;
+    state.draft.trigger = form.querySelector('[name="trigger"]:checked')?.value || 'click';
     state.draft.description = description;
     state.draft.zoom = zoom;
     state.draft.link = link;
@@ -1645,6 +1796,8 @@ async function commitHotspotEditor() {
 
   state.draft = null;
   state.editingId = null;
+  // you just made or changed a hotspot: show the markers so you can try it
+  state.markersVisible = true;
   exitPlaceMode();
   renderHotspots();
   renderPanel();
@@ -1726,7 +1879,18 @@ function _editorFormHtml(h) {
         </label>
 
         <div style="display:grid;gap:6px;">
-          <div style="font-size:11px;color:rgba(255,255,255,.55);">On-click reaction</div>
+          <div style="font-size:11px;color:rgba(255,255,255,.55);">When does it react?</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+            ${[['click', 'Click', 'Opens when clicked'], ['hover', 'Hover', 'Shows while the pointer rests on it · tap on phones'], ['both', 'Hover + click', 'Hover shows it, click goes all in']].map(([v, l, d]) => `
+              <label title="${d}" style="display:grid;gap:2px;padding:8px;border-radius:10px;border:1px solid ${(h.trigger || 'click') === v ? 'rgba(200,255,0,.45)' : 'rgba(255,255,255,.08)'};background:${(h.trigger || 'click') === v ? 'rgba(200,255,0,.08)' : 'transparent'};cursor:pointer;font-size:12px;color:#fff;">
+                <span><input type="radio" name="trigger" value="${v}" ${(h.trigger || 'click') === v ? 'checked' : ''}> ${l}</span>
+                <span style="font-size:10px;color:rgba(255,255,255,.45);">${d}</span>
+              </label>`).join('')}
+          </div>
+        </div>
+
+        <div style="display:grid;gap:6px;">
+          <div style="font-size:11px;color:rgba(255,255,255,.55);">Reaction</div>
           <div style="display:grid;gap:6px;">
             ${reactionOptions.map(r => `
               <label style="display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;border:1px solid ${reaction === r.id ? 'rgba(200,255,0,.45)' : 'rgba(255,255,255,.08)'};background:${reaction === r.id ? 'rgba(200,255,0,.08)' : 'transparent'};cursor:pointer;">
@@ -1966,6 +2130,7 @@ async function animatePartFlow(h) {
   if (statusBtn) { statusBtn.textContent = 'Baking…'; statusBtn.disabled = true; }
 
   try {
+    const { authorPartToggle } = await loadPartToggle();
     const { openNifUrl, layers } = await authorPartToggle(nifUrl, layer, { axis, angleDeg });
 
     // Preview before committing — show the baked "open" state live via the
@@ -2183,6 +2348,7 @@ window.FumocaHotspotPro = {
       const i = state.hotspots.findIndex((x) => x.id === n.id);
       if (i >= 0) state.hotspots[i] = n; else state.hotspots.push(n);
     }
+    if (state.hotspots.length) state.markersVisible = true;
     window._fumocaHotspots = state.hotspots.slice();
     renderHotspots(); renderPanel(); saveRemote();
     return state.hotspots.length;

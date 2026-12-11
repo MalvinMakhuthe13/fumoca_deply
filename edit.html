@@ -7712,7 +7712,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261203-devices03"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261211-alive01"></script>
 <script type="module" src="js/modules/tool-finder.js"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8404,7 +8404,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261203-devices03');
+      await import('/js/modules/hotspot-pro.js?v=20261211-alive01');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
