@@ -157,6 +157,11 @@ input[type=file]{display:none}
 #viewportTransformHud .hud-axis{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.08)}
 #viewportTransformHud .hud-more{width:100%;margin-top:5px;color:rgba(255,255,255,.58);font-size:9px}
 #viewportTransformHud .hud-axis button{padding:6px 2px;font:600 9px var(--font-mono)}
+#viewportTransformHud .hud-title{cursor:pointer;user-select:none}
+#viewportTransformHud .hud-title .hud-chev{margin-left:6px;opacity:.7}
+#viewportTransformHud.collapsed{width:auto;padding:6px 10px}
+#viewportTransformHud.collapsed .hud-title{margin:0}
+#viewportTransformHud.collapsed>:not(.hud-title){display:none!important}
 #viewportTransformHud .hud-hint{margin:7px 2px 0;color:rgba(255,255,255,.4);font-size:9px;line-height:1.4}
 #compareBeforeImage{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:5;pointer-events:none;clip-path:inset(0 50% 0 0);display:none}
 @media(max-width:760px){#viewportTransformHud{left:8px;top:8px;width:198px}#viewportTransformHud .hud-hint{display:none}}
@@ -1431,7 +1436,6 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
 
   <!-- VIEWPORT -->
   <div id="viewport">
-    <canvas id="viewportCanvas"></canvas>
     <div id="lassoSvgLayer"><svg id="lassoSvg"></svg></div>
     <div id="viewportGrid">
       <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
@@ -1440,7 +1444,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
       </svg>
     </div>
     <div id="viewportTransformHud" aria-label="Viewport transform controls">
-      <div class="hud-title"><span>Viewport tools</span><span id="hudSelectionCount">Scene</span></div>
+      <div class="hud-title" id="hudTitleToggle" title="Show / hide the viewport tools"><span>Viewport tools<span class="hud-chev" id="hudChev">▸</span></span><span id="hudSelectionCount">Scene</span></div>
       <div class="hud-tools">
         <button type="button" data-hud-mode="orbit" title="Orbit the view (B)">Orbit</button>
         <button type="button" data-hud-mode="pan" title="Pan the view (H)">Pan</button>
@@ -1464,6 +1468,17 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
       <button type="button" class="hud-more" data-hud-tab="transform">More transform controls…</button>
       <div class="hud-hint" id="viewportHudHint">Choose a tool, then drag its gizmo on the model.</div>
     </div>
+    <script>
+    // Viewport tools start folded so they never cover the scan; click the title to open.
+    (() => {
+      const hud = document.getElementById('viewportTransformHud'), chev = document.getElementById('hudChev');
+      let open = false; try { open = localStorage.getItem('fumoca.hudOpen') === '1'; } catch (_) {}
+      const set = (o) => { open = o; hud.classList.toggle('collapsed', !o); chev.textContent = o ? '▾' : '▸'; try { localStorage.setItem('fumoca.hudOpen', o ? '1' : '0'); } catch (_) {} };
+      set(open);
+      document.getElementById('hudTitleToggle').addEventListener('click', () => set(!open));
+      window.FumocaViewportHud = { open: () => set(true), close: () => set(false) };
+    })();
+    </script>
     <div id="cameraDirectorOverlay" role="group" aria-label="Camera Director viewport controls"
       style="display:none;position:absolute;left:50%;bottom:54px;transform:translateX(-50%);z-index:14;align-items:center;gap:7px;padding:8px 10px;border:1px solid rgba(75,205,230,.22);border-radius:12px;background:rgba(5,10,15,.88);backdrop-filter:blur(14px);box-shadow:0 8px 28px rgba(0,0,0,.38);max-width:calc(100% - 28px);">
       <span style="font-size:9px;font-weight:800;letter-spacing:.12em;color:#6f8793;white-space:nowrap">CAMERA DIRECTOR</span>
@@ -7698,6 +7713,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
 <script type="module" src="js/modules/hotspot-pro.js?v=20261203-devices03"></script>
+<script type="module" src="js/modules/tool-finder.js"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
 

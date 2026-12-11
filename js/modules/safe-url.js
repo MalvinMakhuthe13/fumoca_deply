@@ -7,6 +7,10 @@
  * Adapted from the helpers in PR #10.
  */
 export function safeHttpUrl(value) {
+  // Blank means "no URL". Resolving '' against the page would return the
+  // page's own address, so an empty video field became a broken video of the
+  // Studio page (hiding the image) and an empty link pointed back at itself.
+  if (!String(value ?? '').trim()) return '';
   try {
     const url = new URL(String(value || '').trim(), window.location.href);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
@@ -14,6 +18,7 @@ export function safeHttpUrl(value) {
 }
 
 export function safeMediaUrl(value) {
+  if (!String(value ?? '').trim()) return '';
   const httpUrl = safeHttpUrl(value);
   if (httpUrl) return httpUrl;
   try {

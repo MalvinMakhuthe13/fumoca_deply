@@ -305,7 +305,13 @@ function getCurrentViewerAnchor() {
 function _getViewRect() {
   // Studio renders into #viewport; viewer uses #stage / #stageHost.
   // Always prefer the live WebGL canvas when present.
+  // The live WebGL canvas first: Studio's #viewport also holds other canvases
+  // (overlays, placeholders), and measuring one of those put every click ray
+  // and every marker in the wrong place.
+  const gl = window.renderer?.domElement || window._fumocaGlRenderer?.domElement;
   const canvas =
+    (gl?.tagName === 'CANVAS' && gl.isConnected ? gl : null) ||
+    document.getElementById('fumocaWebGLCanvas') ||
     document.querySelector('#viewport canvas') ||
     document.querySelector('#stageHost canvas') ||
     document.querySelector('#stage canvas') ||

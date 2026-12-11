@@ -48,6 +48,7 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn" id="solidMeshToggle" disabled style="flex:1">Show splat</button>
           <button type="button" class="ac-btn cyan" id="solidMeshDownload" disabled style="flex:1">Download .glb</button>
+          <button type="button" class="ac-btn rose" id="solidMeshRemove" disabled style="flex:1" title="Delete the mesh and go back to the splat">✕ Remove mesh</button>
         </div>
         <div style="height:4px;border-radius:4px;background:rgba(255,255,255,.1);margin-top:8px;overflow:hidden"><i id="solidMeshBar" style="display:block;height:100%;width:0;background:var(--neon,#c8ff00);transition:width .2s"></i></div>
         <div class="hint" id="solidMeshStatus" role="status" style="margin-top:6px">Load a splat, pick a quality, then build.</div>
@@ -113,13 +114,29 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
       if (d.type === 'error') { status('Could not build the mesh: ' + d.message, 0); return; }
       glb = d.glb;
       showPreview(d.mesh);
-      q('#solidMeshToggle').disabled = false; q('#solidMeshDownload').disabled = false;
+      q('#solidMeshToggle').disabled = false; q('#solidMeshDownload').disabled = false; q('#solidMeshRemove').disabled = false;
       status(`Solid mesh ready · ${(d.mesh.indices.length / 3).toLocaleString()} triangles · ${(glb.byteLength / 1048576).toFixed(1)} MB .glb`, 1);
     };
     worker.onerror = (e) => { worker?.terminate(); worker = null; q('#solidMeshBuild').disabled = false; status('Mesh worker failed: ' + (e.message || 'unknown error'), 0); };
     worker.postMessage({ gaussians: g, options: opts }, [g.positions.buffer, g.colors.buffer, g.opacities.buffer, g.scales.buffer, g.rotations.buffer]);
   });
   q('#solidMeshToggle').addEventListener('click', () => setView(!showingMesh));
+  // Remove the mesh entirely: dispose it, bring the splat back, reset the buttons.
+  function removeMesh() {
+    if (worker) { worker.terminate(); worker = null; q('#solidMeshBuild').disabled = false; }
+    if (meshObj) {
+      meshObj.parent?.remove(meshObj);
+      meshObj.geometry?.dispose(); meshObj.material?.map?.dispose(); meshObj.material?.dispose();
+      meshObj = null;
+    }
+    glb = null;
+    setView(false);
+    q('#solidMeshToggle').textContent = 'Show mesh';
+    q('#solidMeshToggle').disabled = true; q('#solidMeshDownload').disabled = true; q('#solidMeshRemove').disabled = true;
+    status('Mesh removed. The splat is back.', 0);
+    window.dispatchEvent(new CustomEvent('fumoca:solidMeshRemoved'));
+  }
+  q('#solidMeshRemove').addEventListener('click', removeMesh);
   q('#solidMeshDownload').addEventListener('click', () => {
     if (!glb) return;
     const name = (window.S?.fileName || 'fumoca').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') + '-solid.glb';
@@ -128,6 +145,6 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
     a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   });
-  window.FumocaSolidMesh = { build: () => q('#solidMeshBuild').click(), get glb() { return glb; }, setPreset: (p) => { preset = p; } };
+  window.FumocaSolidMesh = { build: () => q('#solidMeshBuild').click(), remove: removeMesh, get glb() { return glb; }, get visible() { return !!meshObj && showingMesh; }, setPreset: (p) => { preset = p; } };
   return { destroy() { worker?.terminate(); q('#solidMeshSection')?.remove(); } };
 }
