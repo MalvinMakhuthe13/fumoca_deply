@@ -1,4 +1,5 @@
 import { safeHttpUrl, safeMediaUrl } from './safe-url.js';
+import { playFlash } from './press-flash.js';
 /**
  * FUMOCA Hotspot Actions v1
  * ══════════════════════════════════════════════════════════════════════════
@@ -38,6 +39,7 @@ import { safeHttpUrl, safeMediaUrl } from './safe-url.js';
  *   - state         dispatch a state-change event (for configurator demos)
  *   - fly           fly the camera to a given view on the parent viewer
  *   - multi         run a sequence of actions
+ *   - flash         a burst of light at the hotspot (camera flash, lamp)
  * ══════════════════════════════════════════════════════════════════════════
  */
 
@@ -227,6 +229,15 @@ export async function runAction(action, context = {}) {
 
     case 'audio_stop':
       return stopAllAudio();
+
+    case 'flash':
+      // A burst of light where the visitor pressed (or at the hotspot).
+      // context.point is in client pixels; press-flash.js falls back to the
+      // middle of the 3D view without one.
+      return playFlash(
+        { color: action.color, strength: action.strength, durationMs: action.durationMs },
+        context.point || null,
+      );
 
     case 'video':
       return showVideo(action.url);
@@ -529,7 +540,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'paint']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'paint', 'flash']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);
