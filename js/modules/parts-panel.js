@@ -126,7 +126,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       <div class="sec-body" style="padding:10px">
         <input id="ptName" class="ac-input" style="width:100%;padding:6px 8px" maxlength="60">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Motion</span></div>
-        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option></select>
+        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option><option value="poses">Through scanned states (Inside tab ⑤)</option></select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Hinge / pivot on</span></div>
         <select id="ptSide" class="ac-select" style="width:100%"><option value="fitted">Fitted to the panel (automatic)</option>${['left', 'right', 'front', 'back', 'top', 'bottom', 'center'].map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)} edge</option>`).join('').replace('Center edge', 'Centre')}</select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Axis</span></div>
@@ -1062,7 +1062,9 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       if (i < 0) return false;
       const next = normalizeParts([{ ...parts[i], ...patch, id }])[0];
       if (!next) return false;
-      parts[i] = next; changed(); return true;
+      parts[i] = next; changed();
+      if (editing?.id === id) edit(id);   // the open editor shows the new motion (and won't write the old one back)
+      return true;
     },
     get(id) { const p = parts.find(x => x.id === id); return p ? JSON.parse(JSON.stringify(p)) : null; },
     /** Add a part made elsewhere (e.g. found from an open and a closed scan). Returns its id. */

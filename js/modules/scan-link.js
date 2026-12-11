@@ -619,3 +619,51 @@ export function pickSplat(positions, count, accept, camera, px, py, w, h, radius
   const i = near[0][0];
   return { index: i, point: pos(positions, i) };
 }
+
+// ─── states from scans: where is the part in this state? ─────────────────────
+const xyzwToMat = (q) => quatToMat([q[3], q[0], q[1], q[2]]); // [x,y,z,w] → row-major 3×3
+const axisQuat = (a, rad) => { const s = Math.sin(rad / 2); return [a[0] * s, a[1] * s, a[2] * s, Math.cos(rad / 2)]; };
+function centroid(P, idx) { const c = [0, 0, 0]; for (const i of idx) { c[0] += P[i * 3]; c[1] += P[i * 3 + 1]; c[2] += P[i * 3 + 2]; } return c.map(v => v / Math.max(1, idx.length)); }
+function principalAxes(P, idx, c) {
+  const C = [0, 0, 0, 0, 0, 0, 0, 0, 0], st = Math.max(1, Math.floor(idx.length / 20000));
+  for (let k = 0; k < idx.length; k += st) { const i = idx[k], d = [P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]]; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a * 3 + b] += d[a] * d[b]; }
+  // power-iterate the three axes (deflating), enough for start guesses
+  const axes = [];
+  let M = C.slice();
+  for (let n = 0; n < 3; n++) {
+    let v = [1, 0.3 + n * 0.2, 0.1 + n * 0.4];
+    for (let it = 0; it < 40; it++) { const w = [M[0] * v[0] + M[1] * v[1] + M[2] * v[2], M[3] * v[0] + M[4] * v[1] + M[5] * v[2], M[6] * v[0] + M[7] * v[1] + M[8] * v[2]]; const l = Math.hypot(...w) || 1; v = w.map(x => x / l); }
+    const lam = v[0] * (M[0] * v[0] + M[1] * v[1] + M[2] * v[2]) + v[1] * (M[3] * v[0] + M[4] * v[1] + M[5] * v[2]) + v[2] * (M[6] * v[0] + M[7] * v[1] + M[8] * v[2]);
+    axes.push(v);
+    M = M.map((m, k) => m - lam * v[Math.floor(k / 3)] * v[k % 3]);
+  }
+  return axes;
+}
+
+/**
+ * Find the rigid move that puts the closed part (partIdx) onto the same part
+ * as seen in a state scan (stateIdx): x' = R(q)·x + t. Tries many starting
+ * turns (about the part's own axes and the world axes, plus any hint) with a
+ * short fit each, keeps the best and refines it. Returns { q:[x,y,z,w], t, rms, overlap, score }.
+ */
+export function fitPartPose(positions, partIdx, stateIdx, { spacing, hints = [] } = {}) {
+  const sp = spacing || estimateSpacing(positions, stateIdx);
+  const cp = centroid(positions, partIdx), cs = centroid(positions, stateIdx);
+  const axes = [...principalAxes(positions, partIdx, cp), [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const starts = [[0, 0, 0, 1], ...hints.filter(h => Array.isArray(h?.q)).map(h => h.q)];
+  for (const a of axes) for (const deg of [30, 60, 90, 120, 150, 180, -30, -60, -90, -120, -150]) starts.push(axisQuat(a, deg * Math.PI / 180));
+  const toT = (q, t) => ({ R: xyzwToMat(q), t, s: 1 });
+  const startT = (q) => { const r = xyzwToMat(q), rc = [r[0] * cp[0] + r[1] * cp[1] + r[2] * cp[2], r[3] * cp[0] + r[4] * cp[1] + r[5] * cp[2], r[6] * cp[0] + r[7] * cp[1] + r[8] * cp[2]]; return toT(q, [cs[0] - rc[0], cs[1] - rc[1], cs[2] - rc[2]]); };
+  const scoreOf = (r) => r.overlap - Math.min(1, r.rms / (sp * 6)) * 0.5;
+  let best = null;
+  const tries = [...hints.filter(h => Array.isArray(h?.q) && finite3T(h.t)).map(h => toT(h.q, h.t)), ...starts.map(startT)];
+  for (const T0 of tries) {
+    const r = refineAlignment(positions, stateIdx, partIdx, T0, { spacing: sp, iterations: 10, samples: 2500, scale: false, startRadius: sp * 20 });
+    const s = scoreOf(r);
+    if (!best || s > best.s) best = { s, r };
+  }
+  const fin = refineAlignment(positions, stateIdx, partIdx, best.r.T, { spacing: sp, iterations: 50, samples: 9000, scale: false, startRadius: sp * 4 });
+  const w = matToQuat(fin.T.R);   // [w,x,y,z]
+  return { q: [w[1], w[2], w[3], w[0]], t: fin.T.t.slice(), rms: fin.rms, overlap: fin.overlap, score: scoreOf(fin), spacing: sp };
+}
+function finite3T(v) { return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite); }
