@@ -483,7 +483,99 @@ export function cloneLook(S, from, to, radius, { strength = 1, sharpen = true, c
   return { changed };
 }
 
-export default { fastFill, cloneStamp, cloneLook, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
+// ── Copy a fix and drop it on the problem (Photoshop: copy, paste, drag) ──
+/** Keep a copy of the selected splats (a clear patch) to put somewhere else. */
+export function copyPiece(S, idx) {
+  idx = idx.filter(i => S.alive[i]);
+  if (idx.length < 6) throw new Error('Select the clear part you want to copy first (brush, lasso or box).');
+  const c = centroid(S, idx), pts = idx.map(i => P(S, i));
+  const pl = pcaPlane(pts), n = norm(pl.n || pl.normal || [0, 1, 0]);
+  let radius = 0; for (const q of pts) radius = Math.max(radius, Math.hypot(...sub(q, c)));
+  const sp = spacingOf(S, idx) || radius / 30;
+  // keep the source values (the scan may change before it is dropped)
+  const take = (arr, k) => (arr && arr.length >= S.alive.length * k ? Float32Array.from(idx.flatMap(i => Array.from(arr.subarray ? arr.subarray(i * k, i * k + k) : arr.slice(i * k, i * k + k)))) : null);
+  return { idx, c, n, radius, sp, offsets: Float32Array.from(pts.flatMap(q => sub(q, c))), colors: take(S.colors, 3), scale: take(S.scaleXYZ, 3), opacity: take(S.opacity, 1) };
+}
+
+/** Where every copied splat lands when the copy sits on `base` (facing `normal`), spun by `spinDeg`. */
+export function placePiece(piece, base, normal, spinDeg = 0, viewDir = null) {
+  let nB = norm(normal || piece.n);
+  if (viewDir && dot(nB, viewDir) > 0) nB = nB.map(v => -v);
+  let nA = piece.n; if (dot(nA, nB) < 0) nA = nA.map(v => -v);
+  const q = qMulWXYZ(axisAngle(nB, spinDeg * Math.PI / 180), turnBetween(nA, nB));
+  const N = piece.idx.length, pos = new Float32Array(N * 3), o = piece.offsets;
+  for (let k = 0; k < N; k++) { const d = rotVec(q, [o[k * 3], o[k * 3 + 1], o[k * 3 + 2]]); pos[k * 3] = base[0] + d[0]; pos[k * 3 + 1] = base[1] + d[1]; pos[k * 3 + 2] = base[2] + d[2]; }
+  return { pos, q, n: nB };
+}
+
+/** The surface under a point: its facing and the point on it. */
+export function surfaceAt(S, p, r, grid = null) {
+  grid = grid || buildGrid(S, r / 3);
+  const sp = spacingOf(S, nearIndices(S, grid, p, r)) || r / 30;
+  const B = surfacePatch(S, grid, p, r, sp);
+  if (!B) return null;
+  const [u, v] = B.surf.uv(p);
+  return { n: B.n, point: B.surf.at(u, v), idx: B.idx, grid, sp };
+}
+
+/**
+ * Drop the copy's LOOK onto the splats already at the spot (nothing floats):
+ * every splat under the copy takes the colour (and crispness) of the copied
+ * splat that lands nearest it. Soft edge. Returns { changed }.
+ */
+export function pasteLook(S, piece, placed, { strength = 1, sharpen = true, grid = null } = {}) {
+  const r = piece.radius, base = [0, 1, 2].map(k => 0), N = piece.idx.length;
+  for (let k = 0; k < N; k++) for (let j = 0; j < 3; j++) base[j] += placed.pos[k * 3 + j] / N;
+  grid = grid || buildGrid(S, Math.max(r / 6, piece.sp * 2));
+  // the copy's own landing spots, for a fast nearest lookup
+  const cell = Math.max(piece.sp * 1.5, 1e-6), map = new Map(), key = (x, y, z) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+  for (let k = 0; k < N; k++) { const kk = key(placed.pos[k * 3], placed.pos[k * 3 + 1], placed.pos[k * 3 + 2]); (map.get(kk) || map.set(kk, []).get(kk)).push(k); }
+  const nearCopy = (p) => {
+    const cx = Math.floor(p[0] / cell), cy = Math.floor(p[1] / cell), cz = Math.floor(p[2] / cell); let best = -1, bd = Infinity;
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (const k of map.get(`${cx + dx},${cy + dy},${cz + dz}`) || []) { const d = Math.hypot(placed.pos[k * 3] - p[0], placed.pos[k * 3 + 1] - p[1], placed.pos[k * 3 + 2] - p[2]); if (d < bd) { bd = d; best = k; } }
+    return { k: best, d: bd };
+  };
+  const C0 = 0.28209479177387814, sh = S.shCoefficients, attrs = S.shAttributes, own = new Set(piece.idx);
+  const setDc = (i, c, v) => { if (!sh) return; const dc = (v - 0.5) / C0, attr = `f_dc_${c}`; if (sh[attr] && typeof sh[attr] === 'object') sh[attr][i] = dc; else if (Array.isArray(attrs)) { const a = attrs.indexOf(attr); if (a >= 0 && sh.length) sh[i * attrs.length + a] = dc; } };
+  let changed = 0;
+  for (const i of nearIndices(S, grid, base, r * 1.15)) {
+    if (!S.alive[i] || own.has(i)) continue;
+    const p = P(S, i), hit = nearCopy(p);
+    if (hit.k < 0 || hit.d > piece.sp * 3) continue;
+    const edge = Math.hypot(...sub(p, base)) / r, w = strength * Math.max(0, Math.min(1, (1.1 - edge) / 0.3));
+    if (w <= 0.01) continue;
+    const k = hit.k;
+    if (piece.colors) {
+      const painted = S.paintColors && S.paintColors[i * 3] >= 0;
+      for (let c = 0; c < 3; c++) { const sv = piece.colors[k * 3 + c];
+        if (painted) S.paintColors[i * 3 + c] += (sv - S.paintColors[i * 3 + c]) * w;
+        else { const nv = S.colors[i * 3 + c] + (sv - S.colors[i * 3 + c]) * w; S.colors[i * 3 + c] = nv; setDc(i, c, nv); } }
+    }
+    if (sharpen) {
+      if (piece.scale && S.scaleXYZ) for (let c = 0; c < 3; c++) S.scaleXYZ[i * 3 + c] += (piece.scale[k * 3 + c] - S.scaleXYZ[i * 3 + c]) * w;
+      if (piece.opacity && S.opacity) S.opacity[i] += (piece.opacity[k] - S.opacity[i]) * w;
+      if (S.attrEdited) S.attrEdited[i] = 1;
+    }
+    changed++;
+  }
+  return { changed };
+}
+
+/** Drop real copies of the splats there; `replace` first removes what was under them. */
+export function pasteSplats(S, piece, placed, { replace = true, grid = null } = {}) {
+  let removed = 0;
+  if (replace) {
+    const N = piece.idx.length, cell = piece.sp * 1.5, occ = new Set(), key = (x, y, z) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+    let base = [0, 0, 0]; for (let k = 0; k < N; k++) { occ.add(key(placed.pos[k * 3], placed.pos[k * 3 + 1], placed.pos[k * 3 + 2])); for (let j = 0; j < 3; j++) base[j] += placed.pos[k * 3 + j] / N; }
+    grid = grid || buildGrid(S, Math.max(piece.radius / 6, piece.sp * 2));
+    const own = new Set(piece.idx);
+    for (const i of nearIndices(S, grid, base, piece.radius * 1.1)) if (S.alive[i] && !own.has(i) && occ.has(key(...P(S, i)))) { S.alive[i] = 0; removed++; }
+  }
+  const added = appendCopies(S, piece.idx, placed.pos, { turn: placed.q, select: false });
+  return { added, removed };
+}
+
+export default { fastFill, cloneStamp, cloneLook, copyPiece, placePiece, pasteLook, pasteSplats, surfaceAt, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
 
 // ── Content-Aware Fill on the surface itself (works from every side) ────────
 
