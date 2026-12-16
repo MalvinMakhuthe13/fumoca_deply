@@ -106,7 +106,7 @@ export function buildShellAsync(src, opts, onProgress) {
 }
 
 export class CollisionPlay {
-  constructor(THREE, { mesh, camera, controls = null, dom, settings, shell, hotspots = null, onStatus = null, keys = true, keyGate = null } = {}) {
+  constructor(THREE, { mesh, camera, controls = null, dom, settings, shell, hotspots = null, onStatus = null, keys = true, keyGate = null, showKey = true } = {}) {
     this.THREE = THREE; this.mesh = mesh; this.dom = dom; this.shell = shell;
     this._cam = typeof camera === 'function' ? camera : () => camera;
     this._ctl = typeof controls === 'function' ? controls : () => controls;
@@ -114,6 +114,7 @@ export class CollisionPlay {
     this.hotspots = hotspots || (() => globalThis.FumocaHotspotPro?.getHotspots?.() || globalThis._fumocaHotspots || []);
     this.status = onStatus || (() => {});
     this.keyGate = keyGate || (() => true);
+    this.showKey = showKey;
     this.balls = []; this.walking = false; this.showing = false; this.stopped = false;
     this.cameraStops = this.s.cameraStops;
     const sh = shell, up = sh.up, size = Math.hypot(...sh.dims) * sh.cell;
@@ -500,7 +501,7 @@ export class CollisionPlay {
       const k = e.key.toLowerCase();
       // Studio has its own one-letter tools: only take keys when allowed (or while walking)
       if (!this.walking && !this.keyGate()) return;
-      if (k === 'v') { this.setShow(!this.showing); this.onChange?.(); }
+      if (k === 'v' && this.showKey) { this._flash = false; this.setShow(!this.showing); this.onChange?.(); }
       else if (k === 'b' && this.s.balls) this.throwBall();
       else if (this.walking && (k === 'w' || e.key === 'ArrowUp')) this.stepForward(this.eye * 0.3);
       else if (this.walking && (k === 's' || e.key === 'ArrowDown')) this.stepForward(-this.eye * 0.3);

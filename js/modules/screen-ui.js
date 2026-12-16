@@ -55,7 +55,7 @@ export class InteractiveScreens {
         const mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.DoubleSide, toneMapped: false, depthWrite: false }));
         mesh.name = 'fumoca-interactive-screen'; mesh.renderOrder = 31;
         this.parent.add(mesh);
-        it = { mesh, canvas, tex, index: 0, offset: 0, anim: null, media: new Map() };
+        it = { mesh, canvas, tex, index: 0, offset: 0, anim: null, media: new Map(), on: !s.startsOff, power: s.startsOff ? 0 : 1 };
         this.items.set(s.id, it);
       }
       it.s = s; it.index = Math.min(it.index, s.pages.length - 1);
@@ -86,7 +86,7 @@ export class InteractiveScreens {
       if (/\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url)) {
         const vid = document.createElement('video');
         Object.assign(vid, { src: url, crossOrigin: 'anonymous', muted: true, loop: true, playsInline: true });
-        vid.play().catch(() => {});
+        if (it.on !== false) vid.play().catch(() => {});
         it.media.set(p.media, { el: vid, w: () => vid.videoWidth || 9, h: () => vid.videoHeight || 16, video: true });
       } else {
         const img = new Image(); img.crossOrigin = 'anonymous';
@@ -105,6 +105,21 @@ export class InteractiveScreens {
   /** Draw: the current page slid by `offset` (content widths), its neighbour beside it, and dots. */
   _draw(it) {
     const c = it.canvas, g = c.getContext('2d'), rot = this._rot(it), side = rot % 180 !== 0;
+    // switched off: a black glass screen (with the old-TV "line" while switching off / on)
+    if (it.power < 1) {
+      g.save(); g.fillStyle = '#050607'; g.fillRect(0, 0, c.width, c.height);
+      const p = it.power;
+      if (p > 0) {
+        const h = c.height * Math.max(0.006, p * p), w = c.width * Math.min(1, 0.15 + p * 1.6);
+        g.globalAlpha = Math.min(1, p * 3); g.fillStyle = '#e8f4ff';
+        g.fillRect((c.width - w) / 2, (c.height - h) / 2, w, h);
+      }
+      // a soft reflection so it still reads as glass
+      const gr = g.createLinearGradient(0, 0, c.width, c.height); gr.addColorStop(0, 'rgba(255,255,255,.07)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)');
+      g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
+      g.restore(); it.tex.needsUpdate = true;
+      if (p > 0.85) { /* the picture comes up under the line */ } else return;
+    }
     const cw = side ? c.height : c.width, ch = side ? c.width : c.height;
     g.save(); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
     g.translate(c.width / 2, c.height / 2); g.rotate(rot * Math.PI / 180); g.translate(-cw / 2, -ch / 2);
@@ -131,12 +146,18 @@ export class InteractiveScreens {
     const step = () => {
       this.raf = 0; let more = false;
       for (const it of this.items.values()) {
+        if (it.powerAnim) {
+          const a = it.powerAnim, f = Math.min(1, (performance.now() - a.t0) / a.ms);
+          it.power = a.from + (a.to - a.from) * f;
+          if (f >= 1) { it.power = a.to; it.powerAnim = null; }
+          this._draw(it); more = true;
+        }
         if (it.anim) {
           const a = it.anim, f = Math.min(1, (performance.now() - a.t0) / a.ms), e = 1 - (1 - f) ** 3;
           it.offset = a.from + (a.to - a.from) * e;
           if (f >= 1) { it.offset = 0; if (a.then != null) it.index = a.then; it.anim = null; this._emit(it); }
           more = true; this._draw(it);
-        } else if ([...it.media.values()].some(m => m.video && !m.el.paused)) { this._draw(it); more = true; }
+        } else if (it.on && [...it.media.values()].some(m => m.video && !m.el.paused)) { this._draw(it); more = true; }
       }
       if (more) this.raf = requestAnimationFrame(step);
     };
@@ -155,6 +176,30 @@ export class InteractiveScreens {
     it.anim = { from: it.offset, to: dir, t0: performance.now(), ms: 320, then: to };
     this._kick(); return true;
   }
+
+  /** Switch a screen on / off ('toggle' flips it). sound: unmute its videos (needs a press). */
+  setPower(screenId, to = 'toggle', { sound = false } = {}) {
+    const list = screenId === '*' || !screenId ? [...this.items.values()] : [this.items.get(screenId)].filter(Boolean);
+    for (const it of list) {
+      const on = to === 'toggle' ? !it.on : (to === 'on' || to === true);
+      it.on = on;
+      it.powerAnim = { from: it.power, to: on ? 1 : 0, t0: performance.now(), ms: on ? 420 : 260 };
+      for (const m of it.media.values()) if (m.video) { if (on) { if (sound) m.el.muted = false; m.el.play().catch(() => {}); } else m.el.pause(); }
+      window.dispatchEvent(new CustomEvent('fumoca:screenPower', { detail: { screenId: it.s.id, on } }));
+    }
+    this._kick();
+    return list.length > 0;
+  }
+  /** Next / previous page (switches the screen on if it was off). */
+  step(screenId, dir = 1) {
+    const list = screenId === '*' || !screenId ? [...this.items.values()] : [this.items.get(screenId)].filter(Boolean);
+    for (const it of list) {
+      if (!it.on) this.setPower(it.s.id, 'on');
+      const n = it.s.pages.length; this.go(it.s.id, ((it.index + dir) % n + n) % n);
+    }
+    return list.length > 0;
+  }
+  ids() { return [...this.items.values()].map(it => ({ id: it.s.id, name: it.s.name, on: it.on })); }
 
   // ── pointer: swipe and tap on the device ──
   _hit(e) {
@@ -175,7 +220,7 @@ export class InteractiveScreens {
   }
   onDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const h = this._hit(e); if (!h) return;
+    const h = this._hit(e); if (!h || !h.it.on) return;
     e.stopPropagation(); e.preventDefault();
     const c = this.ctl(); this.drag = { it: h.it, x0: this._contentX(h.it, h.uv), t0: performance.now(), moved: 0, ctlWas: c ? c.enabled : null, id: e.pointerId };
     if (c) c.enabled = false;

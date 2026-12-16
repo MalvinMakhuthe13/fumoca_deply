@@ -119,8 +119,9 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
       play.onChange = syncButtons;
       window.FumocaCollision.play = play;
       enable(true); syncButtons();
-      status(`Solid: ${shell.solidCount.toLocaleString()} voxels of ${(shell.cell * play._localScale()).toPrecision(2)} units (${((performance.now() - t0) / 1000).toFixed(1)} s). Press V to see it.`);
-      play.setShow(true); syncButtons();
+      status(`Solid: ${shell.solidCount.toLocaleString()} voxels of ${(shell.cell * play._localScale()).toPrecision(2)} units (${((performance.now() - t0) / 1000).toFixed(1)} s). It's invisible — balls and walls still work. 👁 Show (or V) to check it.`);
+      // the shell works hidden: show it only on request (flash it briefly so you know where it is)
+      play.setShow(true); syncButtons(); setTimeout(() => { if (play && play._flash) { play.setShow(false); syncButtons(); } }, 1600); play._flash = true;
       window.dispatchEvent(new CustomEvent('fumoca:collisionBuilt', { detail: { shell } }));
     } catch (e) { status(e.message || String(e)); }
     finally { building = false; q('#clBuild').disabled = false; q('#clBuild').textContent = '🧱 Rebuild collision'; }
@@ -129,7 +130,7 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
   q('#clBuild').addEventListener('click', build);
   q('#clFlip').addEventListener('click', () => { const b = document.getElementById('orientFlipBtn'); if (!b) return status('Use Transform → Flip upside down.'); b.click(); stop(); status('Turned over. Build the collision again.'); });
   q('#clLevel').addEventListener('click', async () => { const r = await window.FumocaSitFlat?.(); if (r) { stop(); changed(); status(`Levelled (turned ${r.angleDeg.toFixed(1)}°). Rebuild the collision.`); } });
-  q('#clShow').addEventListener('click', () => { play?.setShow(!play.showing); syncButtons(); });
+  q('#clShow').addEventListener('click', () => { if (play) play._flash = false; play?.setShow(!play.showing); syncButtons(); });
   q('#clWalk').addEventListener('click', () => { if (!play) return; play.ballMode = false; play.setWalk(!play.walking); syncButtons(); });
   q('#clBallMode').addEventListener('click', () => { if (!play) return; play.ballMode = !play.ballMode; if (play.ballMode) window.FumocaStudioHooks?.setMode?.('orbit'); syncButtons(); status(play.ballMode ? 'Click in the viewport to throw balls at that spot.' : ''); });
   q('#clThrow').addEventListener('click', () => play?.throwBall());

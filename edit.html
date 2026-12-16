@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261211-solid01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261216-list01"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -725,7 +725,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
   </div>
   <div class="tool-group">
     <span class="tool-group-label">Select</span>
-    <button class="tool-btn" id="toolSphere" title="3D Sphere Select (brush radius)">◯</button>
+    <button class="tool-btn" id="toolSphere" title="Sphere brush: a 3D ball on the surface under the cursor selects only what is inside it (not the far side). Drag to paint, Alt to remove, [ ] size">◯</button>
     <button class="tool-btn" id="toolBox" title="Box Select (X)">▭</button>
     <button class="tool-btn" id="toolLasso" title="Lasso (L)">⟡</button>
     <button class="tool-btn" id="toolOutline" title="Outline with points (O): click dots around the area, click the first dot (or double-click / Enter) to select the visible surface inside. You can orbit between dots.">⬠</button>
@@ -1103,6 +1103,11 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
               </div>
               <div class="hint" id="measureCalibrationStatus">Uncalibrated — distances display in source units.</div>
               <div id="measurementsList" class="hint">No measurements yet.</div>
+              <div class="btn-grid col2" style="margin-top:6px">
+                <button type="button" class="ac-btn" id="measureToolBtn" title="Click two points on the scan">📏 Measure</button>
+                <button type="button" class="ac-btn" id="measureBoxBtn" title="Length × width × height of the whole object (level it first)">📦 Whole object</button>
+              </div>
+              <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="measurePublish" checked> Show the sizes on the published page</label>
               <button type="button" class="ac-btn full" id="clearMeasurementsBtn" style="margin-top:6px">Clear measurements</button>
             </div>
           </div>
@@ -3644,7 +3649,9 @@ async function loadFile(file, urlOverride) {
   window._fumocaLoadedFile = file;
   window._fumocaLoadedFormat = S.fileType;
   const localSceneId = [file.name, file.size, file.lastModified || 0].join(':');
+  window._fumocaPrevSceneIdentity = window._fumocaSceneIdentity || null;
   window._fumocaSceneIdentity = localSceneId;
+  window._fumocaSceneFromUrl = !!urlOverride;
   window.dispatchEvent(new CustomEvent('fumoca:fileLoaded', {
     detail: { count: parsed.count, file, format:S.fileType, sceneId:localSceneId }
   }));
@@ -4458,20 +4465,72 @@ let _xformAccum = null;
 let _xformIndices = null;
 
 
-function selectSphereAtScreen(sx, sy) {
-  if (!S.positions || !S.alive || !window.FumocaSmartSelect) return 0;
-  const W=viewport.clientWidth,H=viewport.clientHeight;
-  const projected=new THREE.Vector3(); let anchor=-1,best=Infinity;
-  for(let i=0;i<S.alive.length;i++) if(S.alive[i]) {
-    projected.set(S.positions[i*3],S.positions[i*3+1],S.positions[i*3+2]).project(camera);
-    if(projected.z < -1 || projected.z > 1) continue;
-    const dx=(projected.x*.5+.5)*W-sx,dy=(-projected.y*.5+.5)*H-sy,d=dx*dx+dy*dy;
-    if(d<best){best=d;anchor=i;}
-  }
-  if(anchor<0 || best>S.brushSize*S.brushSize) return 0;
-  const worldRadius = S.brushSize * (2 * Math.max(0.001,camera.position.distanceTo(controls.target)) * Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / Math.max(1,H));
-  return window.FumocaSmartSelect.selectDepthSlice({x:S.positions[anchor*3],y:S.positions[anchor*3+1],z:S.positions[anchor*3+2]},worldRadius);
+// ─── SPHERE BRUSH (3D, like SuperSplat) ─────────────────────────────────────
+// The sphere sits on the surface under the cursor (the front-most splat along
+// the view ray), and only what is inside the ball is selected — the far side
+// of the object and the background behind it are left alone.
+// Alt = remove from the selection. [ and ] change the size.
+let _sphereGizmo = null, _sphereLast = null, _sphereSubtract = false;
+function _sphereWorldRadius(anchor) {
+  const H = Math.max(1, viewport.clientHeight);
+  const depth = Math.max(1e-4, anchor.clone().applyMatrix4(camera.matrixWorldInverse).z * -1);
+  return S.brushSize * (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / H);
 }
+function _sphereAnchorAt(sx, sy) {
+  const r = viewport.getBoundingClientRect();
+  const hit = _measurementPointAt(r.left + sx, r.top + sy);
+  return hit ? hit.point.clone() : null;
+}
+function _sphereShow(anchor, radius) {
+  if (!_sphereGizmo) {
+    const g = new THREE.Group(); g.name = 'fumoca-sphere-brush'; g.renderOrder = 999;
+    const fill = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: 0xc8ff00, transparent: true, opacity: 0.12, depthWrite: false, depthTest: false }));
+    const wire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1, 2)), new THREE.LineBasicMaterial({ color: 0xc8ff00, transparent: true, opacity: 0.55, depthTest: false }));
+    fill.renderOrder = wire.renderOrder = 999; g.add(fill, wire); g.userData.fill = fill; g.userData.wire = wire;
+    scene.add(g); _sphereGizmo = g;
+  }
+  const col = _sphereSubtract ? 0xff5a4a : 0xc8ff00;
+  _sphereGizmo.userData.fill.material.color.setHex(col); _sphereGizmo.userData.wire.material.color.setHex(col);
+  _sphereGizmo.position.copy(anchor); _sphereGizmo.scale.setScalar(radius); _sphereGizmo.visible = true;
+}
+function _sphereHide() { if (_sphereGizmo) _sphereGizmo.visible = false; }
+window.FumocaSphereBrush = { hide: _sphereHide, get gizmo() { return _sphereGizmo; } };
+function selectSphereAtScreen(sx, sy, subtract = _sphereSubtract) {
+  if (!S.positions || !S.alive) return 0;
+  const anchor = _sphereAnchorAt(sx, sy);
+  if (!anchor) return 0;
+  const radius = _sphereWorldRadius(anchor), r2 = radius * radius;
+  _sphereShow(anchor, radius); _sphereLast = { anchor, radius };
+  let count = 0;
+  const P = S.positions, ax = anchor.x, ay = anchor.y, az = anchor.z;
+  for (let i = 0; i < S.alive.length; i++) {
+    if (!S.alive[i]) continue;
+    const dx = P[i*3] - ax, dy = P[i*3+1] - ay, dz = P[i*3+2] - az;
+    if (dx*dx + dy*dy + dz*dz <= r2) { S.selected[i] = subtract ? 0 : 1; count++; }
+  }
+  return count;
+}
+// hover preview: the ball follows the surface under the cursor
+let _sphereHoverT = 0;
+window.addEventListener('pointermove', (e) => {
+  if (S.mode !== 'sphere') { _sphereHide(); return; }
+  _sphereSubtract = !!e.altKey;
+  const now = performance.now(); if (now - _sphereHoverT < 40) return; _sphereHoverT = now;
+  const r = viewport.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { _sphereHide(); return; }
+  const anchor = _sphereAnchorAt(e.clientX - r.left, e.clientY - r.top);
+  if (anchor) _sphereShow(anchor, _sphereWorldRadius(anchor)); else _sphereHide();
+});
+window.addEventListener('keydown', (e) => {
+  if (S.mode !== 'sphere' || /INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '')) return;
+  if (e.key === '[' || e.key === ']') {
+    S.brushSize = Math.max(4, Math.min(400, Math.round(S.brushSize * (e.key === ']' ? 1.15 : 1 / 1.15))));
+    const sl = document.getElementById('brushSize'); if (sl) { sl.value = S.brushSize; sl.dispatchEvent(new Event('input')); }
+    if (_sphereLast) _sphereShow(_sphereLast.anchor, _sphereWorldRadius(_sphereLast.anchor));
+    setStatus(`Sphere size ${S.brushSize}px`);
+    e.preventDefault();
+  }
+});
 
 // ─── AUTO CLEANUP ────────────────────────────────────────────────────────────
 function estimateCore() {
@@ -5399,7 +5458,8 @@ function setMode(mode) {
     const el = $(id); if (el) el.className = `tool-btn${m === mode ? ' active' : ''}`;
   });
   const ring = $('brushRing');
-  if (mode.includes('brush') || mode === 'paint' || mode === 'sphere' || mode === 'smear' || mode === 'fill') {
+  if (mode !== 'sphere') window.FumocaSphereBrush?.hide();
+  if (mode.includes('brush') || mode === 'paint' || mode === 'smear' || mode === 'fill') {
     ring.style.display = 'block';
     ring.className = mode === 'brush-erase' ? 'erase' : (mode === 'fill' ? 'fill' : '');
   } else { ring.style.display = 'none'; }
@@ -5554,7 +5614,8 @@ function renderMeasurementOverlay() {
     const el = document.createElementNS('http://www.w3.org/2000/svg','text');
     el.setAttribute('x',p.x);el.setAttribute('y',p.y-8);el.setAttribute('text-anchor','middle');el.setAttribute('fill','#dfff72');el.setAttribute('font-size','12');el.setAttribute('font-weight','700');el.setAttribute('paint-order','stroke');el.setAttribute('stroke','#090b07');el.setAttribute('stroke-width','4');el.setAttribute('class','measurement-mark');el.textContent=text;svg.appendChild(el);
   };
-  for (const item of S.measurements) {
+  // finished measurements are drawn in the 3D scene (measure-studio.js) so they show in recordings too
+  for (const item of (window.FumocaMeasureStudio ? [] : S.measurements)) {
     const pa=_measurementPosition(item.a), pb=_measurementPosition(item.b); if(!pa||!pb) continue;
     const a=project(pa), b=project(pb); if(!a||!b) continue;
     const el=document.createElementNS('http://www.w3.org/2000/svg','line');
@@ -5563,13 +5624,20 @@ function renderMeasurementOverlay() {
   }
   if (S.measurementStart) { const point=_measurementPosition(S.measurementStart); const p=point&&project(point); if(p) marker(p); }
 }
+window._fumocaMeasurePos = (endpoint) => _measurementPosition(endpoint);
+window.renderMeasurementList = () => renderMeasurementList();
 function renderMeasurementList() {
+  window.dispatchEvent(new CustomEvent('fumoca:measurementsChanged'));
   const list=$('measurementsList'); if(!list) return;
   list.replaceChildren();
   if(!S.measurements.length){list.textContent='No measurements yet.';return;}
   S.measurements.forEach((item,index)=>{
     const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0';
     const text=document.createElement('span');text.textContent=`${index+1}. ${_measureLabel(_measurementPosition(item.a).distanceTo(_measurementPosition(item.b)))}`;
+    const name=document.createElement('input');name.type='text';name.placeholder='Name (e.g. Wheel)';name.value=item.label||'';name.maxLength=40;
+    name.style.cssText='flex:1;min-width:0;padding:4px 6px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-size:11px';
+    name.addEventListener('change',()=>{item.label=name.value.trim();window.dispatchEvent(new CustomEvent('fumoca:measurementsChanged'));});
+    row.append(name);
     const remove=document.createElement('button');remove.type='button';remove.className='ac-btn';remove.textContent='Remove';remove.addEventListener('click',()=>{S.measurements.splice(index,1);renderMeasurementList();renderMeasurementOverlay();});
     row.append(text,remove);list.appendChild(row);
   });
@@ -5740,7 +5808,9 @@ renderer.domElement.addEventListener('pointerdown', e => {
     pushHistory(S.mode);
     const depthOn = document.getElementById('depthBrushToggle')?.checked;
     if (S.mode === 'sphere') {
-      selectSphereAtScreen(x,y); rebuildGeometry();
+      _sphereSubtract = !!e.altKey;
+      const n = selectSphereAtScreen(x,y); rebuildGeometry();
+      setStatus(n ? `Sphere: ${fmt(selectedPointCount())} selected` : 'Sphere: point at the object (nothing under the cursor)', n ? 'ok' : 'warn');
     } else if (depthOn && S.mode === 'brush-select' && window.FumocaSmartSelect) {
       window.FumocaSmartSelect.smartBrush(x, y, S.brushSize, true);
       rebuildGeometry();
@@ -5752,7 +5822,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
 });
 window.addEventListener('pointermove', e => {
   const ring = $('brushRing');
-  if (S.mode.includes('brush') || S.mode === 'paint' || S.mode === 'sphere' || S.mode === 'smear' || S.mode === 'fill') {
+  if (S.mode.includes('brush') || S.mode === 'paint' || S.mode === 'smear' || S.mode === 'fill') {
     ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
     const d = S.brushSize * 2;
     ring.style.width = d + 'px'; ring.style.height = d + 'px';
@@ -7718,8 +7788,8 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261211-solid01"></script>
-<script type="module" src="js/modules/tool-finder.js?v=20261211-solid01"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list01"></script>
+<script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
 
@@ -8410,7 +8480,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261211-solid01');
+      await import('/js/modules/hotspot-pro.js?v=20261216-list01');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8730,7 +8800,7 @@ if (!window._fumocaBooted) {
   // Step-by-step product guides (how to use it).
   const guideRoot = document.getElementById('tab-guide');
   if (guideRoot) {
-    import('./js/modules/tutorial-panel.js?v=20261126-guide01')
+    import('./js/modules/tutorial-panel.js?v=20261216-list01')
       .then((m) => m.mountTutorialPanel(guideRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] guide panel', e));
   }
@@ -8751,6 +8821,14 @@ if (!window._fumocaBooted) {
       .catch((e) => console.warn('[Studio] tour panel', e));
   }
 
+  // Measurements drawn in 3D (Studio + published page + recordings).
+  import('./js/modules/measure-studio.js?v=20261216-list01').catch((e) => console.warn('[Studio] measure', e));
+
+  // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
+  import('./js/modules/selection-colour.js?v=20261216-list01')
+    .then((m) => m.mountSelectionColour(document.getElementById('tab-select')))
+    .catch((e) => console.warn('[Studio] selection colour', e));
+
   // Solid scenes: collision shell, walk, bouncing balls.
   const solidRoot = document.getElementById('tab-solid');
   if (solidRoot) {
@@ -8764,7 +8842,11 @@ if (!window._fumocaBooted) {
   if (handoffRoot) {
     import('./js/modules/video-handoff-panel.js?v=20261211-handoff01')
       .then((m) => m.mountVideoHandoffPanel(handoffRoot, { onStatus: status }))
-      .catch((e) => console.warn('[Studio] video → 3D panel', e));
+      .catch((e) => console.warn('[Studio] video → 3D panel', e))
+      // a clip of the same place, laid onto the scan with depth (after the handoff panel fills the tab)
+      .then(() => import('./js/modules/video-match-panel.js?v=20261216-list01'))
+      .then((m) => m.mountVideoMatch(handoffRoot))
+      .catch((e) => console.warn('[Studio] video match', e));
   }
 
   // Single photo → living photo (no AI). Replaces the old AI-first panel.

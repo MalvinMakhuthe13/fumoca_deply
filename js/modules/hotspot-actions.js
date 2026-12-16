@@ -41,6 +41,7 @@ import { playFlash } from './press-flash.js';
  *   - multi         run a sequence of actions
  *   - flash         a burst of light at the hotspot (camera flash, lamp)
  *   - walk          walk the visitor to this spot (solid scenes)
+ *   - screen        a TV / phone screen: power on-off, next / previous page
  *   - balls         drop bouncing balls here (solid scenes)
  * ══════════════════════════════════════════════════════════════════════════
  */
@@ -412,6 +413,15 @@ export async function runAction(action, context = {}) {
       return parts.paint(String(action.partId), hex);
     }
 
+    case 'screen': {
+      // TV / phone / car display: power, next and previous page
+      const sc = window._fumocaScreens || window.FumocaScreensStudio;
+      if (!sc) { console.warn('[FumocaHotspotActions] screen action: no interactive screen in this scene (Guide → screens with pages)'); return; }
+      const id = action.screenId || '*', op = ['power', 'on', 'off', 'next', 'prev'].includes(action.op) ? action.op : 'power';
+      if (op === 'next' || op === 'prev') return sc.step(id, op === 'next' ? 1 : -1);
+      return sc.setPower(id, op === 'power' ? 'toggle' : op, { sound: !!action.sound });
+    }
+
     case 'walk':
     case 'balls': {
       // Solid scenes: walk the visitor to this spot, or drop balls here
@@ -552,7 +562,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'paint', 'flash']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'screen', 'paint', 'flash']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);

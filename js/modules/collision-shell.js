@@ -83,7 +83,8 @@ export function buildShell(positions, count, {
   solid = cleanGrid(solid, nx, ny, nz);
   const upAxis = dominantAxis(up), upSign = Math.sign(up[upAxis]) || 1;
   // 3. mode
-  if (mode === 'object') solid = fillClosed(solid, nx, ny, nz);
+  if (mode === 'surface') { /* just the surfaces: for seeing what hides what */ }
+  else if (mode === 'object') solid = fillClosed(solid, nx, ny, nz);
   else {
     const thick = dilate(solid, nx, ny, nz, 1);
     let outside;

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { safeHttpUrl, safeMediaUrl } from './safe-url.js';
 import { renderActionButtons, runAction } from './hotspot-actions.js';
 import { playFlash } from './press-flash.js';
+import { isOccluded } from './hotspot-occlusion.js';
 // nif-part-toggle pulls in the uploader (and Supabase from a CDN): loaded only when an
 // author makes a part toggle, so hotspots never wait on — or die with — that CDN
 const loadPartToggle = () => import('./nif-part-toggle.js');
@@ -208,7 +209,9 @@ function pickPrecisePointOnSplat(ray, fallbackTarget) {
   return bestPoint;
 }
 
+const _occludePref = (() => { try { return localStorage.getItem('fumoca.hsOcclude') !== '0'; } catch (_) { return true; } })();
 const state = {
+  occlude: _occludePref,
   hotspots: [],
   activeId: null,
   canManage: false,
@@ -468,6 +471,8 @@ function normalizeHotspot(h, index = 0) {
     trigger: ['click', 'hover', 'both'].includes(h?.trigger) ? h.trigger : 'click',
     // hidden point: no dot is drawn; the spot still reacts when pressed or hovered
     hideMarker: !!h?.hideMarker,
+    // how the point looks: glass (default), classic ring, number, label (always shows the title)
+    markerStyle: ['glass', 'classic', 'number', 'label'].includes(h?.markerStyle) ? h.markerStyle : 'glass',
     // Voice-over for guided tours: the tour waits for it to finish
     narrationUrl: typeof h?.narrationUrl === 'string' ? h.narrationUrl : '',
     // Run the experience actions (open door, light switch…) as soon as the hotspot is clicked
@@ -1310,8 +1315,19 @@ function closeInfo() {
 // Markers are made once and only moved every frame. (They used to be thrown
 // away and rebuilt 60 times a second: a real click — press and release on the
 // same element, ~100 ms apart — never landed, and hover flickered.)
+const _hsCamera = () => window._fumocaViewerCamera || window._fumocaViewer?.camera || window._fumocaCamera || window.camera;
+/** Is there a scene on screen for these points to belong to? */
+function _sceneShown() {
+  const S = window.S;
+  if (S && Array.isArray(S.alive) === false && S.alive && S.alive.length === 0) return false;
+  const sg = window.FumocaSparkGaussian;
+  const mesh = window._fumocaPublishedSparkMesh || (sg?.isEnabled?.() ? sg.getMesh?.() : null);
+  if (!mesh) return true;   // other renderers: nothing to check against
+  for (let o = mesh; o; o = o.parent) if (o.visible === false) return false;
+  return !!mesh.parent;
+}
 const _markers = new Map();   // id → { el, sig }
-const _markerSig = (h) => [h.title, h.type, h.trigger, h.hoverImage, h.hoverText, h.reaction].join('\u0001');
+const _markerSig = (h) => [h.title, h.type, h.trigger, h.hoverImage, h.hoverText, h.reaction, h.markerStyle].join('\u0001');
 function renderHotspots() {
   window._fumocaHotspots = state.hotspots.slice();
   if (!hotspotLayer) return;
@@ -1338,12 +1354,14 @@ function renderHotspots() {
       hotspotLayer.appendChild(m.el);
     }
     const pos = getRenderPosition(h), el = m.el;
+    // a point hidden behind the object, off camera, or whose scene is gone fades away
+    const away = pos.behind || !_sceneShown() || (state.occlude && !(state.placeMode || state.draft?.id === h.id) && isOccluded(h, _hsCamera(), THREE));
     const left = `${pos.x}%`, top = `${pos.y}%`;
     if (el.style.left !== left) el.style.left = left;
     if (el.style.top !== top) el.style.top = top;
     const pressed = state.pressedId === h.id && now < state.pressedUntil;
     const editing = hotspotPanel?.classList.contains('open');
-    const cls = `hotspot-marker${state.activeId === h.id && !h.hideMarker ? ' active pulse' : ''}${_hover.id === h.id ? ' hovered' : ''}${pressed ? ' hs-pressed' : ''}${h.hideMarker ? (editing ? ' hs-hidden hs-hidden-edit' : ' hs-hidden') : ''}`;
+    const cls = `hotspot-marker${state.activeId === h.id && !h.hideMarker ? ' active pulse' : ''}${_hover.id === h.id ? ' hovered' : ''}${pressed ? ' hs-pressed' : ''}${h.hideMarker ? (editing ? ' hs-hidden hs-hidden-edit' : ' hs-hidden') : ''}${away ? ' hs-away' : ''}`;
     if (el.className !== cls) el.className = cls;
   }
   for (const [id, m] of _markers) if (!live.has(id)) { m.el.remove(); _markers.delete(id); if (_hover.id === id) _endHover(true); }
@@ -1372,6 +1390,18 @@ function _ensurePressStyles() {
     .hotspot-marker[data-reaction="press"].hs-pressed{transform:translate(-50%,-50%) scale(.72);animation:none;}
     @keyframes fumocaPressInvite{0%{box-shadow:0 0 0 0 rgba(255,255,255,.45)}70%{box-shadow:0 0 0 12px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
     @media (prefers-reduced-motion: reduce){.hotspot-marker[data-reaction="press"]{animation:none;}}
+    .hotspot-marker{transition:opacity .22s ease, transform .22s ease, box-shadow .2s;}
+    .hotspot-marker.hs-away{opacity:0!important;pointer-events:none!important;transform:translate(-50%,-50%) scale(.55)!important;}
+    .hotspot-marker[data-style="glass"]{width:22px;height:22px;border:1.5px solid rgba(255,255,255,.9);background:rgba(255,255,255,.16);box-shadow:0 2px 10px rgba(0,0,0,.35);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+    .hotspot-marker[data-style="glass"]::after{inset:7px;background:#fff;box-shadow:0 0 6px rgba(255,255,255,.8);}
+    .hotspot-marker[data-style="glass"]:hover,.hotspot-marker[data-style="glass"].active{transform:translate(-50%,-50%) scale(1.18);box-shadow:0 0 0 6px rgba(255,255,255,.12),0 2px 14px rgba(0,0,0,.4);}
+    .hotspot-marker[data-style="number"]{width:24px;height:24px;border:none;background:#fff;color:#0b0d10;box-shadow:0 2px 10px rgba(0,0,0,.4);display:grid;place-items:center;font:800 12px/1 system-ui,sans-serif;}
+    .hotspot-marker[data-style="number"]::after{display:none;}
+    .hotspot-marker[data-style="number"]:hover,.hotspot-marker[data-style="number"].active{background:#c8ff00;}
+    .hotspot-marker[data-style="label"]{width:12px;height:12px;border:2px solid #fff;background:rgba(0,0,0,.35);box-shadow:0 1px 6px rgba(0,0,0,.4);}
+    .hotspot-marker[data-style="label"]::after{display:none;}
+    .hotspot-marker[data-style="label"] .hotspot-pill{display:block!important;top:auto;bottom:16px;background:rgba(10,12,14,.78);color:#fff;border-color:rgba(255,255,255,.25);backdrop-filter:blur(6px);}
+    .hotspot-marker[data-style="glass"] .hotspot-pill,.hotspot-marker[data-style="number"] .hotspot-pill{color:#fff;border-color:rgba(255,255,255,.25);background:rgba(10,12,14,.82);top:30px;}
     .hotspot-marker.hs-hidden{background:transparent!important;border-color:transparent!important;box-shadow:none!important;animation:none!important;cursor:pointer;width:34px;height:34px;}
     .hotspot-marker.hs-hidden::after,.hotspot-marker.hs-hidden::before{display:none!important;}
     .hotspot-marker.hs-hidden .hotspot-pill{opacity:0!important;}
@@ -1393,7 +1423,9 @@ function makeMarker(h) {
   el.style.pointerEvents = 'auto';
   el.title = h.title;
   el.setAttribute('aria-label', h.reaction === 'press' ? `Press: ${h.title || 'button'}` : (h.title || 'Hotspot'));
-  el.innerHTML = `<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
+  el.dataset.style = h.markerStyle || 'glass';
+  const num = state.hotspots.findIndex(x => x.id === h.id) + 1;
+  el.innerHTML = `${el.dataset.style === 'number' ? `<span class="hs-num">${num || ''}</span>` : ''}<span class="hotspot-pill">${escapeHtml(h.title)}</span>`;
   const byHover = h.trigger === 'hover' || h.trigger === 'both';
   el.addEventListener('click', (e) => {
     e.preventDefault();
@@ -1807,13 +1839,14 @@ async function commitHotspotEditor() {
     if (exp && !(/^(walk|balls):/.test(exp) && ![state.draft.wx, state.draft.wy, state.draft.wz].every(v => Number.isFinite(+v) && v !== null))) {
       const [kind, ...rest] = exp.split(':'); const ref = rest.join(':');
       const here = [state.draft.wx, state.draft.wy, state.draft.wz].map(Number);
-      const action = kind === 'walk' ? { type: 'walk', point: here }
+      const action = kind === 'screen' ? { type: 'screen', op: rest[0] || 'power', screenId: rest.slice(1).join(':') || '*', sound: true }
+        : kind === 'walk' ? { type: 'walk', point: here }
         : kind === 'balls' ? { type: 'balls', point: here, count: 5 }
         : kind === 'explode' ? { type: 'explode', to: 'toggle' }
         : kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
         : kind === 'lamp' ? { type: 'lighting', lampId: ref, to: 'toggle' }
         : { type: 'lighting', mood: ref };
-      const icon = kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
+      const icon = kind === 'screen' ? (rest[0] === 'power' ? '⏻' : rest[0] === 'next' ? '▶' : '◀') : kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
       const opt = _experienceOptions().find(o => o.v === exp);
       kept.push({ id: 'exp_' + Date.now().toString(36), fromExperience: true, icon, label: expLabel || opt?.l || 'Interact', action });
     }
@@ -1892,6 +1925,11 @@ function _experienceOptions() {
   const partList = window.FumocaParts?.list?.() || [];
   for (const p of partList) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
   if (partList.length > 1) opts.push({ v: 'explode:all', l: '💥 Exploded view (all parts apart / together)' });
+  const tvs = (window.FumocaTutorial?.getTutorial?.()?.screens || window.__FUMOCA_PRESENT__?.tutorial?.screens || []).filter(sc => sc?.pages?.length);
+  for (const sc of tvs) opts.push(
+    { v: `screen:power:${sc.id}`, l: `📺 ${sc.name}: power on / off` },
+    { v: `screen:next:${sc.id}`, l: `▶ ${sc.name}: next (channel / page)` },
+    { v: `screen:prev:${sc.id}`, l: `◀ ${sc.name}: previous` });
   opts.push({ v: 'walk:here', l: '🚶 Walk visitors to this spot (Solid · Play)' }, { v: 'balls:here', l: '⚽ Drop bouncing balls here (Solid · Play)' });
   const lamps = window.FumocaLook?.lamps?.() || window._fumocaLighting?.settings?.lamps || [];
   for (const l of lamps) opts.push({ v: 'lamp:' + l.id, l: `Light switch: ${l.name}` });
@@ -1901,7 +1939,7 @@ function _experienceOptions() {
 }
 function _experienceFieldsHtml(h) {
   const current = (h.actions || []).find(a => a?.fromExperience)?.action;
-  const sel = current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
+  const sel = current?.type === 'screen' ? `screen:${current.op}:${current.screenId}` : current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
   const input = 'width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.35);color:#fff;font-size:13px;';
   return `
     <div style="display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid rgba(200,255,0,.18);background:rgba(200,255,0,.03)">
@@ -2079,6 +2117,10 @@ function renderPanel() {
         <div class="e-label"><span>Experience actions</span><span class="e-val">${state.saving ? 'Saving…' : 'Ready'}</span></div>
         <button class="e-btn e-btn-primary" id="hsNextTour">Next hotspot</button>
         <button class="e-btn e-btn-ghost" id="hsToggleMarkers">${state.markersVisible ? 'Hide scene markers' : 'Show scene markers'}</button>
+        <select class="e-btn e-btn-ghost" id="hsPointStyle" title="How the points look to visitors">
+          ${[['glass', '◉ Glass dot'], ['number', '① Numbers'], ['label', '🏷 Labels'], ['classic', '◎ Classic ring']].map(([v, l]) => `<option value="${v}" ${(state.hotspots[0]?.markerStyle || 'glass') === v ? 'selected' : ''}>Points: ${l}</option>`).join('')}
+        </select>
+        <label class="e-btn e-btn-ghost" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer" title="A point on the far side of the object is hidden until you turn to it"><input type="checkbox" id="hsOcclude" ${state.occlude ? 'checked' : ''}> Hide points behind the object</label>
         <button class="e-btn e-btn-ghost" id="hsHidePoints" title="Visitors see no dots; pressing or hovering each spot still works">${state.hotspots.length && state.hotspots.every(h => h.hideMarker) ? '◉ Show the points to visitors' : '◌ Hide the points (press the spot)'}</button>
         <button class="e-btn e-btn-warn" id="hsToggleTour">${state.tourActive ? 'Stop tour' : 'Start tour'}</button>
         <button class="e-btn e-btn-ghost" id="hsPresentBtn">${document.fullscreenElement ? '🡼 Exit present' : '🎦 Present'}</button>
@@ -2106,6 +2148,18 @@ function renderPanel() {
 
   hotspotPanel.querySelector('#hsPanelClose')?.addEventListener('click', () => openPanel(false));
   hotspotPanel.querySelector('#hsNextTour')?.addEventListener('click', nextHotspot);
+  hotspotPanel.querySelector('#hsPointStyle')?.addEventListener('change', (e) => {
+    const v = e.target.value;
+    state.hotspots = state.hotspots.map(h => ({ ...h, markerStyle: v }));
+    window._fumocaHotspots = state.hotspots.slice();
+    renderHotspots(); saveRemote?.();
+    window.dispatchEvent(new CustomEvent('fumoca:hotspotsChanged', { detail: { hotspots: state.hotspots } }));
+  });
+  hotspotPanel.querySelector('#hsOcclude')?.addEventListener('change', (e) => {
+    state.occlude = !!e.target.checked;
+    try { localStorage.setItem('fumoca.hsOcclude', state.occlude ? '1' : '0'); } catch (_) {}
+    renderHotspots();
+  });
   hotspotPanel.querySelector('#hsHidePoints')?.addEventListener('click', () => {
     const hide = !(state.hotspots.length && state.hotspots.every(h => h.hideMarker));
     state.hotspots = state.hotspots.map(h => ({ ...h, hideMarker: hide }));
@@ -2313,6 +2367,14 @@ function attachUi() {
   // Editor: reload hotspots when a new file loads and reset point cloud cache
   window.addEventListener('fumoca:fileLoaded', async () => {
     pointCloudCache.loaded = false; pointCloudCache.url = '';
+    // a different scan dropped in on top of another: the old scene's points go with it
+    const prev = window._fumocaPrevSceneIdentity, cur = window._fumocaSceneIdentity;
+    if (prev && cur && prev !== cur && !window._fumocaSceneFromUrl) {
+      closeInfo?.();
+      state.hotspots = []; window._fumocaHotspots = [];
+      renderPanel(); renderHotspots();
+      return;
+    }
     await loadHotspots(); renderHotspots();
   });
   window.addEventListener('fumoca:permissionsReady', (e) => { state.canManage = !!e.detail?.canManage; renderPanel(); });

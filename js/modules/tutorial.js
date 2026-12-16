@@ -59,7 +59,7 @@ export function normalizeScreen(s, i = 0) {
     center: s.center.map(Number), u: s.u.map(Number), v: s.v.map(Number),
     flip: !!s.flip, offset: num(s.offset, -0.2, 0.2, 0.002),
     // interactive screen: pages visitors swipe through on the device, and tap
-    ...(normalizePages(s.pages).length ? { pages: normalizePages(s.pages), interactive: s.interactive !== false, loop: !!s.loop, ...([0, 90, 180, 270].includes(+s.rotate) ? { rotate: +s.rotate } : {}) } : {}),
+    ...(normalizePages(s.pages).length ? { pages: normalizePages(s.pages), interactive: s.interactive !== false, loop: !!s.loop, startsOff: !!s.startsOff, ...([0, 90, 180, 270].includes(+s.rotate) ? { rotate: +s.rotate } : {}) } : {}),
   };
 }
 

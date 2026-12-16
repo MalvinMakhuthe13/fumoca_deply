@@ -102,6 +102,8 @@ export function initPresentViewer() {
   let screensApplied = false;
   let tourApplied = false;
   let collisionApplied = false;
+  let measureApplied = false;
+  let videoMatchApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
   const tryApply = () => {
@@ -273,6 +275,45 @@ export function initPresentViewer() {
       }).catch(error => console.warn('[present-viewer] tour failed', error));
     }
 
+    // A video matched to the scene, laid onto the scan with depth.
+    if (!videoMatchApplied && data.videoMatch?.show !== false && data.videoMatch?.grid && window._fumocaPublishedSparkMesh && window._fumocaViewerCamera) {
+      videoMatchApplied = true;
+      Promise.all([import('three'), import('./video-match.js')]).then(([THREE, m]) => {
+        const view = new m.VideoMatchView(THREE, window._fumocaPublishedSparkMesh, data.videoMatch, { camera: () => window._fumocaViewerCamera });
+        window._fumocaVideoMatch = view;
+        // phones block autoplay with sound: a button starts it (and the sound, if allowed)
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'fumoca-vm-btn';
+        b.style.cssText = 'all:unset;position:fixed;right:max(12px, env(safe-area-inset-right));top:calc(104px + env(safe-area-inset-top));z-index:60;cursor:pointer;padding:8px 12px;border-radius:999px;font:600 12px/1 system-ui,sans-serif;color:#fff;background:rgba(10,12,14,.72);box-shadow:0 2px 10px rgba(0,0,0,.35);';
+        const label = () => { b.textContent = view.video.paused ? '▶ Video' : (view.d.sound ? (view.video.muted ? '🔇 Sound on' : '⏸ Video') : '⏸ Video'); };
+        b.addEventListener('click', () => {
+          const v = view.video;
+          if (v.paused) view.play(false);
+          else if (view.d.sound && v.muted) v.muted = false;
+          else v.pause();
+          setTimeout(label, 50);
+        });
+        view.video.addEventListener('play', label); view.video.addEventListener('pause', label);
+        document.body.appendChild(b); label();
+      }).catch(error => console.warn('[present-viewer] video match failed', error));
+    }
+
+    // Sizes: measurement lines and labels in the scene, with a show / hide button.
+    if (!measureApplied && data.measure?.show && window._fumocaPublishedSparkMesh) {
+      measureApplied = true;
+      Promise.all([import('three'), import('./measure-3d.js')]).then(([THREE, m]) => {
+        const md = m.normalizeMeasure(data.measure); if (!md || (!md.items.length && !md.box)) return;
+        const view = new m.Measure3D(THREE, window._fumocaPublishedSparkMesh);
+        view.set(md); window._fumocaMeasure = view;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'fumoca-measure-btn'; b.textContent = '📏 Sizes';
+        b.title = 'Show or hide the measurements';
+        b.style.cssText = 'all:unset;position:fixed;right:max(12px, env(safe-area-inset-right));top:calc(64px + env(safe-area-inset-top));z-index:60;cursor:pointer;padding:8px 12px;border-radius:999px;font:600 12px/1 system-ui,sans-serif;color:#111;background:#c8ff00;box-shadow:0 2px 10px rgba(0,0,0,.35);';
+        b.addEventListener('click', () => { const on = !view.group.visible; view.setVisible(on); b.style.background = on ? '#c8ff00' : 'rgba(10,12,14,.72)'; b.style.color = on ? '#111' : '#fff'; });
+        document.body.appendChild(b);
+      }).catch(error => console.warn('[present-viewer] sizes failed', error));
+    }
+
     // Solid scene: camera stops at walls, walk around, throw bouncing balls.
     if (!collisionApplied && data.collision?.enabled && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
       collisionApplied = true;
@@ -286,7 +327,7 @@ export function initPresentViewer() {
         const shell = await m.buildShellAsync(src, { mode: c.mode, detail: c.detail, solidness: c.solidness, seed: c.seed, up: [upL.x, upL.y, upL.z] });
         // a building tour has its own walk: keep the walls, skip the second walk button
         const settings = data.tour?.enabled ? { ...c, walk: false } : c;
-        const play = new m.CollisionPlay(THREE, { mesh, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom: viewerDom(), settings, shell });
+        const play = new m.CollisionPlay(THREE, { mesh, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom: viewerDom(), settings, shell, showKey: false });
         window._fumocaSolid = play;
         m.mountSolidBar(play, document.body, { bottom: data.tour?.enabled ? 74 : 18 });
       }).catch(error => console.warn('[present-viewer] solid scene failed', error));
