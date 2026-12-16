@@ -58,7 +58,7 @@ export class InteractiveScreens {
         const back = new T.Mesh(mesh.geometry, new T.MeshBasicMaterial({ color: 0x0b0c0e, side: T.BackSide, transparent: true, opacity: 0.92, depthWrite: false }));
         back.renderOrder = 31; mesh.add(back);
         this.parent.add(mesh);
-        it = { mesh, canvas, tex, index: 0, offset: 0, anim: null, media: new Map(), on: !s.startsOff, power: s.startsOff ? 0 : 1 };
+        it = { mesh, canvas, tex, index: 0, offset: 0, anim: null, media: new Map(), on: !s.startsOff, power: s.startsOff ? 0 : 1, home: !!s.menu };
         this.items.set(s.id, it);
       }
       it.s = s; it.index = Math.min(it.index, s.pages.length - 1);
@@ -124,6 +124,7 @@ export class InteractiveScreens {
       if (p > 0.85) { /* the picture comes up under the line */ } else return;
     }
     const cw = side ? c.height : c.width, ch = side ? c.width : c.height;
+    if (it.s.menu && it.home) { this._drawMenu(it, g, c, cw, ch, rot); return; }
     g.save(); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
     g.translate(c.width / 2, c.height / 2); g.rotate(rot * Math.PI / 180); g.translate(-cw / 2, -ch / 2);
     const n = it.s.pages.length, cover = (m, x) => {
@@ -136,12 +137,61 @@ export class InteractiveScreens {
     cover(pageAt(it.index), -off);
     if (it.offset > 0.001 && (it.index < n - 1 || it.s.loop)) cover(pageAt(it.index + 1), cw - off);
     if (it.offset < -0.001 && (it.index > 0 || it.s.loop)) cover(pageAt(it.index - 1), -cw - off);
-    if (n > 1) {   // page dots
+    if (it.s.menu) {   // ⌂ back to the menu
+      const r = Math.min(cw, ch) * 0.06, x = r * 1.6, y = r * 1.6;
+      g.fillStyle = 'rgba(10,12,14,.65)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fff'; g.font = `700 ${Math.round(r * 1.1)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('⌂', x, y + r * 0.05);
+    }
+    if (n > 1 && !it.s.menu) {   // page dots
       const r = Math.max(3, cw * 0.012), gap = r * 3.2, x0 = cw / 2 - (n - 1) * gap / 2, y = ch - r * 4;
       for (let k = 0; k < n; k++) { g.beginPath(); g.arc(x0 + k * gap, y, k === it.index ? r * 1.25 : r, 0, Math.PI * 2); g.fillStyle = k === it.index ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.45)'; g.fill(); }
     }
     g.restore();
     it.tex.needsUpdate = true;
+  }
+
+  /** The home menu: a tile for every page (its picture and name), a clock — a car / TV infotainment home. */
+  _drawMenu(it, g, c, cw, ch, rot) {
+    g.save();
+    g.translate(c.width / 2, c.height / 2); g.rotate(rot * Math.PI / 180); g.translate(-cw / 2, -ch / 2);
+    const bg = g.createLinearGradient(0, 0, cw, ch); bg.addColorStop(0, '#11151b'); bg.addColorStop(1, '#05070a');
+    g.fillStyle = bg; g.fillRect(0, 0, cw, ch);
+    const pages = it.s.pages, n = pages.length, wide = cw >= ch;
+    const cols = n <= 2 ? n : n <= 4 ? 2 : n <= 6 ? 3 : 4, rows = Math.ceil(n / cols);
+    const top = ch * 0.14, pad = Math.min(cw, ch) * 0.035;
+    const tw = (cw - pad * (cols + 1)) / cols, th = Math.min((ch - top - pad * (rows + 1)) / rows, tw * (wide ? 0.75 : 1.1));
+    const fs = Math.max(10, Math.round(Math.min(cw, ch) * 0.045));
+    g.fillStyle = 'rgba(255,255,255,.92)'; g.font = `700 ${fs}px system-ui, sans-serif`; g.textBaseline = 'middle';
+    g.textAlign = 'left'; g.fillText(it.s.name || 'Menu', pad * 1.2, top / 2);
+    const now = new Date(); g.textAlign = 'right'; g.fillText(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, cw - pad * 1.2, top / 2);
+    it.tiles = [];
+    pages.forEach((p, k) => {
+      const col = k % cols, row = Math.floor(k / cols), x = pad + col * (tw + pad), y = top + pad + row * (th + pad);
+      const r = Math.min(tw, th) * 0.08;
+      g.save(); g.beginPath(); g.roundRect ? g.roundRect(x, y, tw, th, r) : g.rect(x, y, tw, th); g.clip();
+      g.fillStyle = '#1b2129'; g.fillRect(x, y, tw, th);
+      const m = it.media.get(p.media);
+      if (m && m.w() && m.h()) { const sc = Math.max(tw / m.w(), th / m.h()); g.globalAlpha = 0.85; g.drawImage(m.el, x + (tw - m.w() * sc) / 2, y + (th - m.h() * sc) / 2, m.w() * sc, m.h() * sc); g.globalAlpha = 1; }
+      const sh = g.createLinearGradient(0, y + th * 0.5, 0, y + th); sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(0,0,0,.75)');
+      g.fillStyle = sh; g.fillRect(x, y, tw, th);
+      g.fillStyle = '#fff'; g.font = `600 ${Math.round(fs * 0.8)}px system-ui, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      g.fillText(p.name, x + pad * 0.6, y + th - pad * 0.6, tw - pad * 1.2);
+      g.restore();
+      it.tiles.push({ k, x: x / cw, y: y / ch, w: tw / cw, h: th / ch });
+    });
+    g.restore();
+    it.tex.needsUpdate = true;
+  }
+  /** Plane uv → where on the (rotated) content, 0..1 both ways. */
+  _contentUV(it, uv) {
+    const rot = this._rot(it), X = uv.x - 0.5, Y = (1 - uv.y) - 0.5, a = -rot * Math.PI / 180;
+    return { u: X * Math.cos(a) - Y * Math.sin(a) + 0.5, v: X * Math.sin(a) + Y * Math.cos(a) + 0.5 };
+  }
+  /** Back to the home menu. */
+  home(screenId) {
+    const list = screenId === '*' || !screenId ? [...this.items.values()] : [this.items.get(screenId)].filter(Boolean);
+    for (const it of list) if (it.s.menu) { it.home = true; it.offset = 0; it.anim = null; this._draw(it); }
+    return list.length > 0;
   }
 
   _kick() {
@@ -225,13 +275,14 @@ export class InteractiveScreens {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const h = this._hit(e); if (!h || !h.it.on) return;
     e.stopPropagation(); e.preventDefault();
-    const c = this.ctl(); this.drag = { it: h.it, x0: this._contentX(h.it, h.uv), t0: performance.now(), moved: 0, ctlWas: c ? c.enabled : null, id: e.pointerId };
+    const c = this.ctl(); this.drag = { it: h.it, x0: this._contentX(h.it, h.uv), uv: h.uv, t0: performance.now(), moved: 0, ctlWas: c ? c.enabled : null, id: e.pointerId };
     if (c) c.enabled = false;
     h.it.anim = null;
   }
   onMove(e) {
     const d = this.drag; if (!d || e.pointerId !== d.id) return;
     e.stopPropagation();
+    if (d.it.s.menu && d.it.home) return;   // the menu doesn't slide
     // keep following even off the screen: intersect the screen's plane
     const it = d.it, T = this.T, r = this.dom.getBoundingClientRect();
     this._ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -251,6 +302,20 @@ export class InteractiveScreens {
     this.drag = null;
     const c = this.ctl(); if (c && d.ctlWas != null) c.enabled = d.ctlWas;
     const it = d.it, n = it.s.pages.length, quick = performance.now() - d.t0 < 450;
+    if (d.moved < 0.02 && quick && it.s.menu) {   // the menu: a tile opens its page; ⌂ goes home
+      const { u, v } = this._contentUV(it, d.uv);
+      if (it.home) {
+        const t = (it.tiles || []).find(t => u >= t.x && u <= t.x + t.w && v >= t.y && v <= t.y + t.h);
+        if (t) { it.home = false; it.index = t.k; it.offset = 0; this._draw(it); this._emit(it); }
+      } else {
+        const rot = this._rot(it), side = rot % 180 !== 0, cw = side ? it.canvas.height : it.canvas.width, ch = side ? it.canvas.width : it.canvas.height;
+        const r = Math.min(cw, ch) * 0.06;
+        if (u * cw < r * 3.2 && v * ch < r * 3.2) { it.home = true; this._draw(it); }
+        else { it.offset = 0; const to = tapTarget(it.s.pages, it.index); if (to >= 0) this.go(it.s.id, to); else this._draw(it); }
+      }
+      window.dispatchEvent(new CustomEvent('fumoca:screenTap', { detail: { screenId: it.s.id, index: it.home ? -1 : it.index } }));
+      return;
+    }
     if (d.moved < 0.02 && quick) {   // a tap
       it.offset = 0; const to = tapTarget(it.s.pages, it.index);
       if (to >= 0) this.go(it.s.id, to); else this._draw(it);

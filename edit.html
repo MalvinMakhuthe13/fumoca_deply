@@ -7824,7 +7824,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list02"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list03"></script>
 <script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8516,7 +8516,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261216-list02');
+      await import('/js/modules/hotspot-pro.js?v=20261216-list03');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8825,7 +8825,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261216-list02')
+    import('./js/modules/parts-panel.js?v=20261216-list03')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -8838,7 +8838,7 @@ if (!window._fumocaBooted) {
   // Step-by-step product guides (how to use it).
   const guideRoot = document.getElementById('tab-guide');
   if (guideRoot) {
-    import('./js/modules/tutorial-panel.js?v=20261216-list01')
+    import('./js/modules/tutorial-panel.js?v=20261216-list03')
       .then((m) => m.mountTutorialPanel(guideRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] guide panel', e));
   }

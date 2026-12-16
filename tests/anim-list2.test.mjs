@@ -45,3 +45,17 @@ test('effects and fitting the subject to any screen', () => {
   const tall = { min: [-0.3, -1, -0.3], max: [0.3, 1, 0.3] };
   assert.ok(boxFitDistance(tall, [0, 0, 0], [0, 0, 1], [0, 1, 0], 50, 9 / 19.5) < boxFitDistance(tall, [0, 0, 0], [0, 0, 1], [0, 1, 0], 50, 16 / 9) * 1.4, 'a tall bottle needs little extra room on a phone');
 });
+
+test('bend: a chain curls from its root, the root stays put, quarter turn lands where a circle says', async () => {
+  const { bendTransform, normalizePart } = await import('../js/modules/part-animator.js');
+  const p = normalizePart({ id: 'lace', box: { min: [0, 0, 0], max: [1, 0.05, 0.05] }, motion: { type: 'bend', pivot: [0, 0, 0], axis: [1, 0, 0], bendDir: [0, 1, 0], length: 1, angle: 90 } });
+  assert.equal(p.motion.type, 'bend');
+  const tf = bendTransform(p.motion, 1);
+  assert.deepEqual(tf.apply([0, 0, 0]), [0, 0, 0]);
+  const end = tf.apply([1, 0, 0]), R = 2 / Math.PI;
+  assert.ok(Math.abs(end[0] - R) < 1e-9 && Math.abs(end[1] - R) < 1e-9, `end ${end}`);
+  const half = bendTransform(p.motion, 0).apply([0.5, 0, 0]); assert.deepEqual(half, [0.5, 0, 0], 'no bend at t = 0');
+  const locked = normalizePart({ id: 'd', locked: true, box: { min: [0, 0, 0], max: [1, 1, 1] }, motion: { type: 'hinge' } });
+  assert.equal(locked.locked, true);
+  assert.equal(normalizePart({ id: 's', sway: 2, box: { min: [0, 0, 0], max: [1, 1, 1] }, motion: { type: 'bend' } }).sway, 2);
+});
