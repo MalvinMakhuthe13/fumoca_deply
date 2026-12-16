@@ -843,6 +843,16 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
             <span class="ctrl-val" id="brushSpacVal">25%</span>
           </div>
           <input type="range" id="brushSpac" min="1" max="100" value="25">
+          <div id="sphereDepthBox" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border2)">
+            <div class="ctrl-row" title="Sphere brush: how deep the ball sits. 0 = centred on the surface; above 0 pushes it into the object, below 0 pulls it out in front (floaters, mist)">
+              <span class="ctrl-label">⚪ Sphere depth</span>
+              <span class="ctrl-val" id="sphereDepthVal">on the surface</span>
+            </div>
+            <input type="range" id="sphereDepth" min="-100" max="150" value="0" title="Shift + mouse wheel, or , and . — in the viewport">
+            <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" title="While you drag, the ball stays at the depth you started at: paint one layer (a front panel, a floater cloud) without jumping onto what's behind"><input type="checkbox" id="sphereLock" checked> Keep the starting depth while dragging</label>
+            <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" title="Only the near half of the ball selects: nothing behind the surface you aim at"><input type="checkbox" id="sphereFront"> Front only (never the back side)</label>
+            <div class="hint" style="margin-top:4px">Sphere brush: <b>[ ]</b> size · <b>Shift+wheel</b> or <b>, .</b> depth · <b>Alt</b> removes.</div>
+          </div>
         </div>
       </div>
 
@@ -4495,11 +4505,41 @@ function _sphereWorldRadius(anchor) {
   const depth = Math.max(1e-4, anchor.clone().applyMatrix4(camera.matrixWorldInverse).z * -1);
   return S.brushSize * (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / H);
 }
-function _sphereAnchorAt(sx, sy) {
+// depth: 0 = centred on the surface; +1 = pushed one radius into it; −1 = pulled one radius out
+let _sphereDepth = 0, _sphereLockZ = null;
+const _sphereRay = new THREE.Raycaster();
+function _sphereRayAt(sx, sy) {
   const r = viewport.getBoundingClientRect();
-  const hit = _measurementPointAt(r.left + sx, r.top + sy);
+  _sphereRay.setFromCamera(new THREE.Vector2((sx / r.width) * 2 - 1, -(sy / r.height) * 2 + 1), camera);
+  return _sphereRay.ray;
+}
+function _sphereSurfaceAt(sx, sy) {
+  const r = viewport.getBoundingClientRect();
+  const hit = _surfacePointAt(r.left + sx, r.top + sy);
   return hit ? hit.point.clone() : null;
 }
+function _sphereAnchorAt(sx, sy) {
+  const ray = _sphereRayAt(sx, sy), dir = ray.direction;
+  // dragging with the depth kept: the ball slides at the depth the stroke started at
+  if (_sphereLockZ != null) return ray.origin.clone().addScaledVector(dir, _sphereLockZ);
+  const surf = _sphereSurfaceAt(sx, sy);
+  if (!surf) return null;
+  if (!_sphereDepth) return surf;
+  const rad = _sphereWorldRadius(surf);
+  return surf.addScaledVector(dir, _sphereDepth * rad);   // along the view ray: in, or out in front
+}
+function _sphereDepthLabel() {
+  const v = Math.round(_sphereDepth * 100), el = document.getElementById('sphereDepthVal');
+  if (el) el.textContent = v === 0 ? 'on the surface' : v > 0 ? `${v}% into it` : `${-v}% in front`;
+}
+function _setSphereDepth(v) {
+  _sphereDepth = Math.max(-1, Math.min(1.5, v));
+  const sl = document.getElementById('sphereDepth'); if (sl) sl.value = Math.round(_sphereDepth * 100);
+  _sphereDepthLabel();
+  if (_sphereLastScreen) { const a = _sphereAnchorAt(_sphereLastScreen.x, _sphereLastScreen.y); if (a) _sphereShow(a, _sphereWorldRadius(a)); }
+}
+let _sphereLastScreen = null;
+document.getElementById('sphereDepth')?.addEventListener('input', (e) => _setSphereDepth(+e.target.value / 100));
 function _sphereShow(anchor, radius) {
   if (!_sphereGizmo) {
     const g = new THREE.Group(); g.name = 'fumoca-sphere-brush'; g.renderOrder = 999;
@@ -4529,10 +4569,13 @@ function selectSphereAtScreen(sx, sy, subtract = _sphereSubtract) {
   _sphereShow(anchor, radius); _sphereLast = { anchor, radius };
   let count = 0;
   const P = S.positions, ax = anchor.x, ay = anchor.y, az = anchor.z;
+  // front only: nothing further from the camera than the surface you aim at
+  const front = document.getElementById('sphereFront')?.checked, dir = _sphereRayAt(sx, sy).direction;
+  const surf = front ? (_sphereSurfaceAt(sx, sy) || anchor) : null, lim = surf ? (surf.x - ax) * dir.x + (surf.y - ay) * dir.y + (surf.z - az) * dir.z + radius * 0.15 : Infinity;
   for (let i = 0; i < S.alive.length; i++) {
     if (!S.alive[i]) continue;
     const dx = P[i*3] - ax, dy = P[i*3+1] - ay, dz = P[i*3+2] - az;
-    if (dx*dx + dy*dy + dz*dz <= r2) { S.selected[i] = subtract ? 0 : 1; count++; }
+    if (dx*dx + dy*dy + dz*dz <= r2 && (!front || dx * dir.x + dy * dir.y + dz * dir.z <= lim)) { S.selected[i] = subtract ? 0 : 1; count++; }
   }
   return count;
 }
@@ -4544,9 +4587,25 @@ window.addEventListener('pointermove', (e) => {
   const now = performance.now(); if (now - _sphereHoverT < 40) return; _sphereHoverT = now;
   const r = viewport.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { _sphereHide(); return; }
+  _sphereLastScreen = { x: e.clientX - r.left, y: e.clientY - r.top };
   const anchor = _sphereAnchorAt(e.clientX - r.left, e.clientY - r.top);
   if (anchor) _sphereShow(anchor, _sphereWorldRadius(anchor)); else _sphereHide();
 });
+// Shift + wheel: push the ball into the object or pull it out in front
+viewport.addEventListener('wheel', (e) => {
+  if (S.mode !== 'sphere' || !e.shiftKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  _setSphereDepth(_sphereDepth + (e.deltaY > 0 ? 0.1 : -0.1));
+  setStatus(`Sphere depth: ${document.getElementById('sphereDepthVal')?.textContent}`);
+}, { capture: true, passive: false });
+// the stroke keeps its starting depth (optional)
+viewport.addEventListener('pointerdown', (e) => {
+  if (S.mode !== 'sphere' || e.button !== 0 || !document.getElementById('sphereLock')?.checked) return;
+  const r = viewport.getBoundingClientRect(), a = _sphereAnchorAt(e.clientX - r.left, e.clientY - r.top);
+  if (a) _sphereLockZ = a.distanceTo(_sphereRayAt(e.clientX - r.left, e.clientY - r.top).origin);
+}, true);
+window.addEventListener('pointerup', () => { _sphereLockZ = null; }, true);
+window.addEventListener('blur', () => { _sphereLockZ = null; });
 window.addEventListener('keydown', (e) => {
   if (S.mode !== 'sphere' || /INPUT|TEXTAREA|SELECT/.test(e.target?.tagName || '')) return;
   if (e.key === '[' || e.key === ']') {
@@ -4554,6 +4613,11 @@ window.addEventListener('keydown', (e) => {
     const sl = document.getElementById('brushSize'); if (sl) { sl.value = S.brushSize; sl.dispatchEvent(new Event('input')); }
     if (_sphereLast) _sphereShow(_sphereLast.anchor, _sphereWorldRadius(_sphereLast.anchor));
     setStatus(`Sphere size ${S.brushSize}px`);
+    e.preventDefault();
+  }
+  if (e.key === ',' || e.key === '.') {
+    _setSphereDepth(_sphereDepth + (e.key === '.' ? 0.1 : -0.1));
+    setStatus(`Sphere depth: ${document.getElementById('sphereDepthVal')?.textContent}`);
     e.preventDefault();
   }
 });
@@ -5616,9 +5680,11 @@ function _surfacePointAt(clientX, clientY) {
   const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   const distance = camera.position.distanceTo(controls.target);
   const px = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, rect.height);
-  _measureRaycaster.params.Points.threshold = Math.max(1e-6, px * 6);
+  // the cursor's reach is a few pixels on screen: wide far away, narrow up close
+  const far = Math.max(distance * 4, camera.position.distanceTo(controls.target) + 10);
+  _measureRaycaster.params.Points.threshold = Math.max(1e-6, px * 6 * far / Math.max(1e-6, distance));
   _measureRaycaster.setFromCamera(ndc, camera);
-  const raw = _measureRaycaster.intersectObject(S.points, false);
+  const raw = _measureRaycaster.intersectObject(S.points, false).filter(h => (h.distanceToRay ?? 0) <= px * 6 * Math.max(h.distance, 1e-6) / Math.max(1e-6, distance));
   if (!raw.length) return null;
   const idxAttr = S.points.geometry.getAttribute('sourceIndex');
   const hits = [];
@@ -5632,11 +5698,12 @@ function _surfacePointAt(clientX, clientY) {
   hits.sort((a, b) => a.d - b.d);
   // the first depth where splats pile up is the surface; lone splats in front are floaters
   const win = Math.max(px * 4, distance * 0.006);
+  // a window's depth scales with how far it is (a thin skin far away, thinner up close)
+  const counts = [];
+  for (let a = 0, b = 0; a < hits.length; a++) { const w = win * Math.max(0.2, hits[a].d / Math.max(1e-6, distance)); while (b < hits.length && hits[b].d - hits[a].d <= w) b++; counts.push([a, b]); }
+  const most = Math.max(...counts.map(([a, b]) => b - a));
   let best = null;
-  for (let a = 0, b = 0; a < hits.length; a++) {
-    while (b < hits.length && hits[b].d - hits[a].d <= win) b++;
-    if (b - a >= Math.min(4, hits.length)) { best = hits.slice(a, b); break; }
-  }
+  for (const [a, b] of counts) if (b - a >= Math.max(Math.min(4, hits.length), most * 0.3)) { best = hits.slice(a, b); break; }
   best ||= hits.slice(0, 1);
   // the splat of that layer closest to the cursor's ray
   best.sort((a, b) => a.ray - b.ray);
