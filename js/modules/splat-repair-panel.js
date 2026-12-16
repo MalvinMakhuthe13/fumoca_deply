@@ -2,6 +2,8 @@
  * Studio "Repair" section: Fast Fill and Clone Stamp (see splat-repair.js).
  * Every change is one undo step; new splats are full copies of real ones.
  */
+import * as THREE from 'three';
+import { copyPiece, placePiece, pasteLook, pasteSplats, surfaceAt } from './splat-repair.js';
 import { fastFill, cloneStamp, cloneLook, buildGrid, surfaceFill, planSurfaceFill, patchFromSource, findPatchSource } from './splat-repair.js';
 
 export function mountRepairPanel(body) {
@@ -50,6 +52,25 @@ export function mountRepairPanel(body) {
     <div style="display:flex;gap:6px;margin-top:6px">
       <button type="button" class="ac-btn" id="rpStamp" style="flex:2">🖌 Clone Stamp: off</button>
       <button type="button" class="ac-btn" id="rpSource" style="flex:1" disabled>Set source</button>
+    </div>
+    <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">📋 Copy &amp; drop a fix</span><span class="ctrl-val">LIKE PHOTOSHOP</span></div>
+    <div class="hint">Select a clear, good area (brush, lasso or box) and press <b>Copy</b>. Then <b>Place</b>: the copy follows your mouse on the scan — <b>drag it onto the problem area</b>, turn it with <b>Q / E</b> (or the slider), and press <b>Drop it</b> (or Enter). Esc cancels.</div>
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <button type="button" class="ac-btn" id="rpCopy" style="flex:1">📋 Copy selection</button>
+      <button type="button" class="ac-btn" id="rpPlace" style="flex:1" disabled>📍 Place</button>
+    </div>
+    <select id="rpPasteMode" style="width:100%;margin-top:4px" title="How the copy goes in">
+      <option value="look">Paint its look onto the splats there (recommended)</option>
+      <option value="add">Put the copied splats there (replace what's under)</option>
+      <option value="addTop">Put the copied splats there (keep what's under)</option>
+    </select>
+    <div class="ctrl-row"><span class="ctrl-label">Turn</span><span class="ctrl-val" id="rpTurnVal">0°</span></div>
+    <input type="range" id="rpTurn" min="-180" max="180" value="0" style="width:100%">
+    <div class="ctrl-row" id="rpPStrRow"><span class="ctrl-label">Strength</span><span class="ctrl-val" id="rpPStrVal">100%</span></div>
+    <input type="range" id="rpPStr" min="10" max="100" value="100" style="width:100%">
+    <div style="display:flex;gap:6px;margin-top:6px">
+      <button type="button" class="ac-btn lime" id="rpDrop" style="flex:2" disabled>✓ Drop it here</button>
+      <button type="button" class="ac-btn" id="rpPCancel" style="flex:1" disabled>Cancel</button>
     </div>
     <div class="hint" id="rpStatus" role="status" style="margin-top:6px"></div>`;
   const q = (s) => body.querySelector(s);
@@ -308,6 +329,108 @@ export function mountRepairPanel(body) {
     }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && stamping) setStamping(false); });
   }
+
+  // ── 📋 Copy & drop a fix ──
+  let piece = null, placing = false, dragging = false, at = null, ghostPts = null, placed = null;
+  const tag = (e) => e.target?.closest?.('input,textarea,select,[contenteditable]');
+  const pasteBtns = () => {
+    q('#rpPlace').disabled = !piece; q('#rpDrop').disabled = !(placing && placed); q('#rpPCancel').disabled = !placing;
+    q('#rpPlace').textContent = placing ? '📍 Placing… (drag it)' : '📍 Place'; q('#rpPlace').classList.toggle('lime', placing);
+    q('#rpPStrRow').style.display = q('#rpPStr').style.display = q('#rpPasteMode').value === 'look' ? '' : 'none';
+  };
+  q('#rpPasteMode').addEventListener('change', pasteBtns);
+  q('#rpPStr').addEventListener('input', () => { q('#rpPStrVal').textContent = q('#rpPStr').value + '%'; });
+  function clearGhost() { if (ghostPts) { ghostPts.parent?.remove(ghostPts); ghostPts.geometry.dispose(); ghostPts.material.dispose(); ghostPts = null; } }
+  function drawGhost() {
+    if (!placed) return;
+    const s = S(), N = piece.idx.length;
+    if (!ghostPts) {
+      const g = new THREE.BufferGeometry(), col = new Float32Array(N * 3);
+      for (let k = 0; k < N; k++) for (let c = 0; c < 3; c++) col[k * 3 + c] = piece.colors ? piece.colors[k * 3 + c] : 0.8;
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      ghostPts = new THREE.Points(g, new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.85, depthTest: false }));
+      ghostPts.renderOrder = 998; ghostPts.name = 'fumoca-paste-ghost';
+      (s.points?.parent || window.scene)?.add(ghostPts);
+      if (s.points) { ghostPts.position.copy(s.points.position); ghostPts.quaternion.copy(s.points.quaternion); ghostPts.scale.copy(s.points.scale); }
+    }
+    ghostPts.geometry.attributes.position.array.set(placed.pos); ghostPts.geometry.attributes.position.needsUpdate = true; ghostPts.geometry.computeBoundingSphere();
+  }
+  let surfGrid = null, lastMove = 0;
+  function placeAt(p) {
+    if (!piece || !p) return;
+    const s = S(); surfGrid ||= buildGrid(s, Math.max(piece.radius / 3, piece.sp * 2));
+    const sf = surfaceAt(s, p, Math.max(piece.radius * 0.8, piece.sp * 6), surfGrid);
+    // sit on the splat under the mouse (the real surface), facing the way the surface faces
+    const cam = window.camera?.position, view = cam ? [p[0] - cam.x, p[1] - cam.y, p[2] - cam.z] : null;
+    at = p; placed = placePiece(piece, p, sf?.n || piece.n, +q('#rpTurn').value, view);
+    drawGhost(); pasteBtns();
+  }
+  function endPlacing(msg) {
+    placing = false; dragging = false; placed = null; at = null; surfGrid = null; clearGhost();
+    if (window.controls) window.controls.enabled = true;
+    if (vp) vp.style.cursor = '';
+    pasteBtns(); if (msg) status(msg);
+  }
+  q('#rpCopy').addEventListener('click', () => {
+    const s = S(); if (!s?.selected) return;
+    const idx = []; for (let i = 0; i < s.alive.length; i++) if (s.selected[i] && s.alive[i]) idx.push(i);
+    try {
+      piece = copyPiece(s, idx);
+      status(`Copied ${idx.length.toLocaleString()} splats. Press 📍 Place and drag it onto the problem area.`, 'ok');
+    } catch (e) { piece = null; status(e.message, 'warn'); }
+    pasteBtns();
+  });
+  q('#rpPlace').addEventListener('click', () => {
+    if (!piece) return;
+    if (placing) { endPlacing('Placing cancelled.'); return; }
+    if (stamping) setStamping(false);
+    placing = true; if (vp) vp.style.cursor = 'move';
+    status('Move the mouse over the scan: the copy follows. Drag it into place, Q / E to turn, then ✓ Drop it.');
+    pasteBtns();
+  });
+  q('#rpTurn').addEventListener('input', () => { q('#rpTurnVal').textContent = q('#rpTurn').value + '°'; if (at) placeAt(at); });
+  q('#rpPCancel').addEventListener('click', () => endPlacing('Placing cancelled.'));
+  function drop() {
+    if (!piece || !placed) return;
+    const s = S(), mode = q('#rpPasteMode').value;
+    window.beginStudioHistory?.('Drop a copied fix');
+    try {
+      if (mode === 'look') {
+        const r = pasteLook(s, piece, placed, { strength: +q('#rpPStr').value / 100, sharpen: true });
+        window.commitStudioHistory?.(); window.rebuildGeometry?.();
+        window.dispatchEvent(new CustomEvent('fumoca:splatsEdited'));
+        endPlacing(`Done: ${r.changed.toLocaleString()} splats there took the copy's look. Ctrl+Z to undo. Place again for another spot.`);
+      } else {
+        const r = pasteSplats(s, piece, placed, { replace: mode === 'add' });
+        finish();
+        window.dispatchEvent(new CustomEvent('fumoca:splatsAdded'));
+        endPlacing(`Done: ${r.added.toLocaleString()} splats put in${r.removed ? `, ${r.removed.toLocaleString()} under them removed` : ''}. Ctrl+Z to undo.`);
+      }
+    } catch (e) { window.cancelStudioHistory?.(); status(e.message || String(e), 'warn'); }
+  }
+  q('#rpDrop').addEventListener('click', drop);
+  if (vp) {
+    vp.addEventListener('pointerdown', (ev) => {
+      if (!placing || ev.button !== 0) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      dragging = true; if (window.controls) window.controls.enabled = false;
+      placeAt(pick(ev));
+    }, true);
+    vp.addEventListener('pointermove', (ev) => {
+      if (!placing) return;
+      // follows the mouse until you've dragged it somewhere; then it stays where you let go
+      if (dragging || !placed) { ev.stopImmediatePropagation(); const now = performance.now(); if (now - lastMove < 33) return; lastMove = now; const p = pick(ev); if (p) placeAt(p); }
+    }, true);
+    window.addEventListener('pointerup', () => { if (dragging) { dragging = false; if (window.controls) window.controls.enabled = true; if (placed) status('Placed. Drag again to move it, Q / E to turn, Enter or ✓ Drop it.'); } }, true);
+    window.addEventListener('keydown', (e) => {
+      if (!placing || tag(e)) return;
+      if (e.key === 'Escape') { endPlacing('Placing cancelled.'); return; }
+      if (e.key === 'Enter') { e.preventDefault(); drop(); return; }
+      const k = e.key.toLowerCase();
+      if (k === 'q' || k === 'e') { e.preventDefault(); e.stopImmediatePropagation(); const t = q('#rpTurn'); t.value = ((+t.value + (k === 'e' ? 15 : -15) + 540) % 360) - 180; t.dispatchEvent(new Event('input')); }
+    }, true);
+  }
+  pasteBtns();
   return { setStamping, get stamping() { return stamping; } };
 }
 

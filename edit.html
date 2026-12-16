@@ -887,7 +887,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         <div class="sec-head"><span class="sec-label">🩹 Repair · Fast Fill · Clone Stamp</span><span class="sec-badge">CPU</span></div>
         <div class="sec-body" id="repairBody"></div>
       </div>
-      <script type="module" src="js/modules/splat-repair-panel.js?v=20261216-list04"></script>
+      <script type="module" src="js/modules/splat-repair-panel.js?v=20261217-paste01"></script>
 
       <!-- GAP FILL / COLLECT FROM IMAGE -->
       <div class="section" id="sec-gapfill">
@@ -5608,8 +5608,43 @@ function _measurementPointAt(clientX, clientY) {
   if (!Number.isFinite(sourceIndex) || sourceIndex < 0 || sourceIndex * 3 + 2 >= S.positions.length) return { point: hit.point.clone(), index: null };
   return { point: new THREE.Vector3(S.positions[sourceIndex * 3], S.positions[sourceIndex * 3 + 1], S.positions[sourceIndex * 3 + 2]), index: sourceIndex };
 }
-// the splat under the cursor (Clone Stamp and other tools)
-window.FumocaPickSplat = (clientX, clientY) => _measurementPointAt(clientX, clientY);
+// the splat under the cursor (Clone Stamp and other tools): on the real surface,
+// not the first faint floater the ray happens to graze in front of it
+function _surfacePointAt(clientX, clientY) {
+  if (!S.points || !S.positions) return null;
+  const rect = viewport.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  const distance = camera.position.distanceTo(controls.target);
+  const px = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, rect.height);
+  _measureRaycaster.params.Points.threshold = Math.max(1e-6, px * 6);
+  _measureRaycaster.setFromCamera(ndc, camera);
+  const raw = _measureRaycaster.intersectObject(S.points, false);
+  if (!raw.length) return null;
+  const idxAttr = S.points.geometry.getAttribute('sourceIndex');
+  const hits = [];
+  for (const h of raw) {
+    const i = idxAttr ? Math.round(idxAttr.array[h.index]) : h.index;
+    if (!(i >= 0) || i * 3 + 2 >= S.positions.length || (S.alive && !S.alive[i])) continue;
+    if (S.opacity && S.opacity[i] < 0.25) continue;   // mist and haze are not the surface
+    hits.push({ i, d: h.distance, ray: h.distanceToRay ?? 0 });
+  }
+  if (!hits.length) return _measurementPointAt(clientX, clientY);
+  hits.sort((a, b) => a.d - b.d);
+  // the first depth where splats pile up is the surface; lone splats in front are floaters
+  const win = Math.max(px * 4, distance * 0.006);
+  let best = null;
+  for (let a = 0, b = 0; a < hits.length; a++) {
+    while (b < hits.length && hits[b].d - hits[a].d <= win) b++;
+    if (b - a >= Math.min(4, hits.length)) { best = hits.slice(a, b); break; }
+  }
+  best ||= hits.slice(0, 1);
+  // the splat of that layer closest to the cursor's ray
+  best.sort((a, b) => a.ray - b.ray);
+  const i = best[0].i;
+  return { point: new THREE.Vector3(S.positions[i * 3], S.positions[i * 3 + 1], S.positions[i * 3 + 2]), index: i };
+}
+window.FumocaPickSplat = (clientX, clientY) => _surfacePointAt(clientX, clientY);
+window.FumocaPickSurface = window.FumocaPickSplat;
 function _measurementPosition(endpoint) {
   if (endpoint?.index != null && S.positions && endpoint.index * 3 + 2 < S.positions.length) {
     return new THREE.Vector3(S.positions[endpoint.index * 3], S.positions[endpoint.index * 3 + 1], S.positions[endpoint.index * 3 + 2]);
