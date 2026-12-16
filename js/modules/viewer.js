@@ -5,6 +5,7 @@ const LEGACY_SPLATS_URL = 'https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-spla
 let Gaussiannif_files3D = null;
 const loadLegacySplats = async () => (Gaussiannif_files3D ||= await import(LEGACY_SPLATS_URL));
 import * as THREE from 'three';
+import { boxFitDistance } from './view-settings.js?v=20261216-list02';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
@@ -2412,8 +2413,9 @@ if (cam) {
   try { document.body.classList.add('product-free-orbit'); } catch (_) {}
 
   const fitSubjectInView = () => {
-    // A view saved in Studio ("how it's viewed") wins over auto-framing.
-    if (window._fumocaViewSettings?.startView) return;
+    // A view saved in Studio ("how it's viewed") wins over auto-framing
+    // (the subject's size is still measured, so that view fits every screen).
+    const savedView = !!window._fumocaViewSettings?.startView;
     try {
       const pos = activeGaussianPositions;
       if (!pos || pos.length < 24 || !cam?.position || !controls?.target) return;
@@ -2433,11 +2435,38 @@ if (cam) {
       if (n < 8) return;
 
       cx /= n; cy /= n; cz /= n;
+      // the subject's real extent: 1 % trimmed off each side so stray floaters don't shrink it
+      {
+        const ax = [[], [], []];
+        for (let i = 0; i < count; i += step) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) { ax[0].push(x); ax[1].push(y); ax[2].push(z); } }
+        const lo = [], hi = [];
+        for (const a of ax) { a.sort((p, q) => p - q); lo.push(a[Math.floor(a.length * 0.01)]); hi.push(a[Math.floor(a.length * 0.99)]); }
+        [minX, minY, minZ] = lo; [maxX, maxY, maxZ] = hi;
+        cx = (minX + maxX) / 2; cy = (minY + maxY) / 2; cz = (minZ + maxZ) / 2;
+        window._fumocaSubjectBox = { min: lo, max: hi, key: lo.concat(hi).map(v => v.toFixed(4)).join(',') };
+      }
+      if (savedView) return;
       const dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
       const radius = Math.max(0.15, 0.5 * Math.sqrt(dx * dx + dy * dy + dz * dz));
       const idealDist = Math.max(radius * 2.6, 1.0); // fallback for older viewer contexts
 
-      const adaptiveFit = window.FumocaPresentation?.fitSphere?.(
+      // fit the subject's real box to this screen's shape (a tall phone and a wide desktop both frame it fully)
+      let adaptiveFit = false;
+      try {
+        let back = [cam.position.x - cx, cam.position.y - cy, cam.position.z - cz];
+        let bl = Math.hypot(...back);
+        if (!(bl > 1e-4)) { back = [0, 0.2, 1]; bl = Math.hypot(...back); }
+        back = back.map(v => v / bl);
+        const box = window._fumocaSubjectBox;
+        const d = boxFitDistance(box, [cx, cy, cz], back, [cam.up.x, cam.up.y, cam.up.z], cam.fov || 50, cam.aspect || 1, 1.12);
+        if (d > 0 && Number.isFinite(d)) {
+          controls.target.set(cx, cy, cz);
+          cam.position.set(cx + back[0] * d, cy + back[1] * d, cz + back[2] * d);
+          cam.lookAt(cx, cy, cz); cam.updateMatrixWorld?.(true); cam.updateProjectionMatrix?.();
+          adaptiveFit = true;
+        }
+      } catch (_) {}
+      if (!adaptiveFit) adaptiveFit = window.FumocaPresentation?.fitSphere?.(
         { x: cx, y: cy, z: cz }, radius, { padding: 1.18 }
       );
       if (!adaptiveFit) {

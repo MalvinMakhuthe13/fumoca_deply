@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { SplatLighting, normalizeLighting, DEFAULT_LIGHTING, MOODS, moodSettings } from './splat-lighting.js';
-import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261203-devices02';
+import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261216-list02';
 import { LIGHT_MOTIONS, motionFromPreset, normalizeLightMotion, LightAnimator, directionToAngles, raySphere } from './light-motion.js';
 
 const row = (id, label, min, max, step, value, fmt = (v) => v) =>

@@ -110,7 +110,7 @@ export async function mountLocalGaussianPreview(host, sourceBytes, fileName = 'l
     if (mesh.initialized) await withTimeout(mesh.initialized, LOAD_TIMEOUT_MS, 'Spark timed out while decoding the local PLY.');
     if (disposed) throw new Error('Device preview was closed while the local PLY was loading.');
     fitCamera(THREE, mesh, camera, controls);
-    const { ViewController } = await import('./view-settings.js?v=20261203-devices02');
+    const { ViewController } = await import('./view-settings.js?v=20261216-list02');
     if (settings) {
       viewController = new ViewController(THREE, camera, controls, settings, { domElement: renderer.domElement });
       viewController.apply();

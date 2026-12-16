@@ -121,6 +121,10 @@ function payload() {
     collision: window.FumocaCollision?.get?.() || null,
     measure: window.FumocaMeasureStudio?.get?.() || null,
     videoMatch: window.FumocaVideoMatch?.get?.() || null,
+    cameraPath: window.FumocaCameraPath?.get?.() || null,
+    compare: window.FumocaCompare?.get?.() || null,
+    effects: window.FumocaFx?.get?.() || null,
+    embedCta: window._fumocaEmbedCta !== undefined ? window._fumocaEmbedCta : (window._fumocaCurrentRecord?.meta?.present?.embedCta || null),
     handoff: window.FumocaHandoffStudio?.getHandoff?.() || null,
     reveal: window.FumocaHandoffStudio?.getReveal?.() || null,
     fonts: getCustomFonts(),
@@ -142,6 +146,10 @@ window.addEventListener('fumoca:tourChange', () => { try { persist(); } catch (_
 window.addEventListener('fumoca:collisionChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:measureChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:videoMatchChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:cameraPathChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:compareChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:fxChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:embedCtaChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:handoffChange', () => { try { persist(); } catch (_) {} });
 // Splat order can change with edits; save the latest right before publishing.
 window.addEventListener('fumoca:beforePublish', () => { try { persist(); } catch (_) {} });

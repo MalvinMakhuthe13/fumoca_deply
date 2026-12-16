@@ -52,8 +52,11 @@ export class InteractiveScreens {
       if (!it) {
         const T = this.T, canvas = document.createElement('canvas');
         const tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace ?? tex.colorSpace;
-        const mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.DoubleSide, toneMapped: false, depthWrite: false }));
+        // the picture is on the front only; from behind you see the dark back of the device
+        const mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.FrontSide, toneMapped: false, depthWrite: false }));
         mesh.name = 'fumoca-interactive-screen'; mesh.renderOrder = 31;
+        const back = new T.Mesh(mesh.geometry, new T.MeshBasicMaterial({ color: 0x0b0c0e, side: T.BackSide, transparent: true, opacity: 0.92, depthWrite: false }));
+        back.renderOrder = 31; mesh.add(back);
         this.parent.add(mesh);
         it = { mesh, canvas, tex, index: 0, offset: 0, anim: null, media: new Map(), on: !s.startsOff, power: s.startsOff ? 0 : 1 };
         this.items.set(s.id, it);
@@ -261,7 +264,7 @@ export class InteractiveScreens {
     this._kick();
   }
 
-  _remove(id) { const it = this.items.get(id); if (!it) return; it.mesh.parent?.remove(it.mesh); it.mesh.geometry.dispose(); it.tex.dispose(); it.mesh.material.dispose(); for (const m of it.media.values()) if (m.video) m.el.pause(); this.items.delete(id); }
+  _remove(id) { const it = this.items.get(id); if (!it) return; it.mesh.parent?.remove(it.mesh); it.mesh.geometry.dispose(); it.tex.dispose(); it.mesh.material.dispose(); it.mesh.children.forEach(c => c.material?.dispose?.()); for (const m of it.media.values()) if (m.video) m.el.pause(); this.items.delete(id); }
   dispose() {
     for (const id of [...this.items.keys()]) this._remove(id);
     this.dom.removeEventListener('pointerdown', this._down, true); this.dom.removeEventListener('pointermove', this._move, true);

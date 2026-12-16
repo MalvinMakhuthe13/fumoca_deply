@@ -79,6 +79,8 @@ export function normalizePart(p) {
     group: typeof p.group === 'string' ? p.group.replace(/[<>]/g, '').trim().slice(0, 30) : '',
     order: Number.isFinite(+p.order) ? Math.max(0, Math.min(99, Math.round(+p.order))) : 0,
     springBack: !!p.springBack,
+    // keeps turning while it's on (drone / fan propellers, a turntable, wheels): revolutions per minute
+    ...(type === 'twist' && Number.isFinite(+p.spin) && +p.spin > 0 ? { spin: Math.min(3000, +p.spin) } : {}),
     startOpen: !!p.startOpen,
     // on the published page: only when clicked, open once, or keep opening and closing
     autoplay: ['none', 'once', 'loop'].includes(p.autoplay) ? p.autoplay : 'none',
@@ -785,7 +787,7 @@ export class PartAnimator {
     const e = this.parts.get(id);
     if (!e) return Promise.resolve(false);
     if (e.part.motion.type === 'grab') { this.setGrabOffset(id, null); return Promise.resolve(true); }   // a hotspot on it: put it back
-    const target = to === 'toggle' ? (e.t > 0.5 ? 0 : 1) : (to === 'open' || to === 1 || to === true ? 1 : 0);
+    const target = to === 'toggle' ? (e.part.spin ? (e.spinOn ? 0 : 1) : (e.t > 0.5 ? 0 : 1)) : (to === 'open' || to === 1 || to === true ? 1 : 0);
     // part of a sequence (suitcase: zip → clasps → lid): play the whole sequence
     if (e.part.group && !single) return this.runSequence(e.part.group, target ? 'open' : 'close', { by });
     // a press (perfume nozzle, button): goes down and springs back by itself
@@ -793,6 +795,8 @@ export class PartAnimator {
       (this._pressing ||= new Set()).add(id);
       return this.run(id, 'open', { by, single: true }).then(() => new Promise(r => setTimeout(r, 120))).then(() => this.run(id, 'close', { by, single: true })).finally(() => this._pressing.delete(id));
     }
+    // a propeller: on = spins up and keeps turning, off = spins down to rest
+    if (e.part.spin) return this._spin(e, target, by);
     cancelAnimationFrame(this.anims.get(id) || 0);
     const from = e.t, curve = e.part.motion.curve;
     // a recorded opening plays at its own pace (closing plays it backwards); from half-way, the ease takes over
@@ -814,6 +818,32 @@ export class PartAnimator {
           resolve(true);
         }
       };
+      this.anims.set(id, requestAnimationFrame(step));
+    });
+  }
+
+  _spin(e, on, by) {
+    const id = e.part.id;
+    cancelAnimationFrame(this.anims.get(id) || 0);
+    e.spinOn = !!on;
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partMove', { detail: { id, to: on ? 'open' : 'closed', by, part: e.part, mesh: this.mesh, THREE: this.THREE, from: e.t, duration: 1 } }));
+    // one turn of the part's angle is one revolution (angle 360°): t runs round 0 → 1
+    const revPerSec = e.part.spin / 60, perT = Math.abs(e.part.motion.angle) / 360 || 1;
+    e.spinSpeed ||= 0;
+    let last = performance.now();
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        const want = e.spinOn ? revPerSec : 0;
+        e.spinSpeed += (want - e.spinSpeed) * Math.min(1, dt * (e.spinOn ? 1.6 : 1.1));   // spins up, coasts down
+        e.t = (e.t + e.spinSpeed * dt / perT) % 1;
+        this._writePart(e);
+        globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+        if (!e.spinOn && e.spinSpeed < 0.02) { e.spinSpeed = 0; this.anims.delete(id); resolve(true); return; }
+        this.anims.set(id, requestAnimationFrame(step));
+        if (e.spinOn && e.spinSpeed > revPerSec * 0.9 && !e._spinUp) { e._spinUp = true; resolve(true); }
+      };
+      e._spinUp = false;
       this.anims.set(id, requestAnimationFrame(step));
     });
   }

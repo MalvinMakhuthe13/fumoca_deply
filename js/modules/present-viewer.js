@@ -104,6 +104,9 @@ export function initPresentViewer() {
   let collisionApplied = false;
   let measureApplied = false;
   let videoMatchApplied = false;
+  let cameraPathApplied = false;
+  let compareApplied = false;
+  let fxApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
   const tryApply = () => {
@@ -173,7 +176,7 @@ export function initPresentViewer() {
     // (needs the camera only — locks hold on every renderer, not just Spark)
     if (!viewApplied && !data.tour?.enabled && window._fumocaViewerCamera && window._fumocaViewerControls) {
       viewApplied = true;
-      Promise.all([import('three'), import('./view-settings.js?v=20261203-devices02')]).then(([THREE, m]) => {
+      Promise.all([import('three'), import('./view-settings.js?v=20261216-list02')]).then(([THREE, m]) => {
         const settings = m.viewSettingsFromUrl(location.search, m.normalizeViewSettings(data.view));
         if (!settings) return;
         window._fumocaViewController?.dispose?.();
@@ -273,6 +276,42 @@ export function initPresentViewer() {
         ctrl.setMode(m.normalizeTour(data.tour).start);
         window._fumocaTour = ctrl;
       }).catch(error => console.warn('[present-viewer] tour failed', error));
+    }
+
+    // Smoke, steam, mist, fizz, sparkles: always on, when a part opens, or when a hotspot is pressed.
+    if (!fxApplied && Array.isArray(data.effects) && data.effects.length && window._fumocaPublishedSparkMesh) {
+      fxApplied = true;
+      Promise.all([import('three'), import('./scene-fx.js')]).then(([THREE, m]) => {
+        const mesh = window._fumocaPublishedSparkMesh; mesh.updateMatrixWorld(true);
+        const up = new THREE.Vector3(0, 1, 0).transformDirection(mesh.matrixWorld.clone().invert());
+        window._fumocaFx = new m.SceneFx(THREE, mesh, data.effects, { up: [up.x, up.y, up.z] });
+      }).catch(error => console.warn('[present-viewer] effects failed', error));
+    }
+
+    // Before / after: slide or flip between two scans of the same place, and see what changed.
+    if (!compareApplied && data.compare?.show !== false && data.compare?.before && window._fumocaPublishedSparkMesh) {
+      compareApplied = true;
+      Promise.all([import('three'), import('./compare-scenes.js'), import('./splat-rig-driver.js')]).then(async ([THREE, m, rig]) => {
+        const mesh = window._fumocaPublishedSparkMesh; if (mesh.initialized) await mesh.initialized;
+        const rest = rig.readRest(mesh); if (!rest) return;
+        const view = new m.CompareView(THREE, mesh, rest, data.compare);
+        window._fumocaCompare = view; m.mountCompareBar(view);
+      }).catch(error => console.warn('[present-viewer] before / after failed', error));
+    }
+
+    // The camera's path: a line, little pyramid cameras, one travelling it; a button to show / fly it.
+    if (!cameraPathApplied && data.cameraPath?.show !== false && data.cameraPath?.poses?.length > 1 && window._fumocaPublishedSparkMesh) {
+      cameraPathApplied = true;
+      Promise.all([import('three'), import('./camera-path.js')]).then(([THREE, m]) => {
+        const view = new m.CameraPathView(THREE, window._fumocaPublishedSparkMesh, data.cameraPath);
+        if (!view.d) return;
+        window._fumocaCameraPath = view;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'fumoca-path-btn'; b.textContent = '🎥 Fly the path';
+        b.style.cssText = 'all:unset;position:fixed;right:max(12px, env(safe-area-inset-right));top:calc(144px + env(safe-area-inset-top));z-index:60;cursor:pointer;padding:8px 12px;border-radius:999px;font:600 12px/1 system-ui,sans-serif;color:#fff;background:rgba(10,12,14,.72);box-shadow:0 2px 10px rgba(0,0,0,.35);';
+        b.addEventListener('click', () => view.fly(window._fumocaViewerCamera, window._fumocaViewerControls));
+        document.body.appendChild(b);
+      }).catch(error => console.warn('[present-viewer] camera path failed', error));
     }
 
     // A video matched to the scene, laid onto the scan with depth.

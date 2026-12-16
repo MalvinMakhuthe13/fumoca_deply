@@ -312,7 +312,7 @@ async function resolveContent() {
     splatUrl: splat.splat_url,
     thumb: splat.thumbnail_url,
     nifUrl: splat.metadata?.nif_url || splat.metadata?.nifUrl || null,
-    cta: normalizeCta(embedConfig.cta),
+    cta: normalizeCta(embedConfig.cta || splat.metadata?.present?.embedCta || splat.metadata?.meta?.present?.embedCta),
     token,
   };
 }
