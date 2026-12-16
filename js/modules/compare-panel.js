@@ -89,7 +89,29 @@ export function mountComparePanel(host) {
       <div class="hint" id="cmpInfo" style="margin-top:4px"></div>
     </div>`;
   host.appendChild(sec);
-  const q = (s) => sec.querySelector(s);
+  // ── Replace an object with its own scan (a cup scanned on its own, dropped onto the room's cup) ──
+  const rep = document.createElement('div');
+  rep.className = 'section'; rep.id = 'repSec';
+  rep.innerHTML = `
+    <div class="sec-head"><span class="sec-label">🔁 Swap in an object's own scan</span><span class="sec-badge">NEW</span></div>
+    <div class="sec-body" style="padding:10px">
+      <div class="hint">The room has a cup in it, and you scanned the cup on its own. Add the cup's scan (＋ Add splat), move it roughly onto the room's cup, then: line it up, cut the room's old cup out (no leftover copy), and make it movable.</div>
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center;margin-top:8px;font-size:12px">
+        <span>Scene</span><select id="repA"></select>
+        <span>Object</span><select id="repB"></select>
+      </div>
+      <div class="btn-grid col2" style="margin-top:8px">
+        <button type="button" class="ac-btn full" id="repAlign">🧲 Line it up</button>
+        <button type="button" class="ac-btn full" id="repCut">✂ Cut the old one out</button>
+        <button type="button" class="ac-btn full" id="repMove">🎮 Make it movable</button>
+        <button type="button" class="ac-btn full" id="repDoor">🚪 Make it a part</button>
+      </div>
+      <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Cut margin</span><span class="ctrl-val" id="repMarVal">2</span></div>
+      <input type="range" id="repMar" min="0" max="6" value="2" style="width:100%" title="How far around the object the old copy is cleared">
+      <div class="hint" id="repInfo" style="margin-top:4px"></div>
+    </div>`;
+  host.appendChild(rep);
+  const q = (s) => sec.querySelector(s) || rep.querySelector(s);
   const info = (m) => { q('#cmpInfo').textContent = m; };
   let changed = null, view = null;
   const restCache = new WeakMap();
@@ -108,6 +130,8 @@ export function mountComparePanel(host) {
     const g = groups(), a = q('#cmpA').value, b = q('#cmpB').value;
     const opts = g.map(x => `<option value="${String(x.id).replace(/"/g, '')}">${x.name.replace(/</g, '')}</option>`).join('');
     q('#cmpA').innerHTML = opts; q('#cmpB').innerHTML = opts;
+    { const ra = q('#repA').value, rb = q('#repB').value; q('#repA').innerHTML = opts; q('#repB').innerHTML = opts;
+      q('#repA').value = g.some(x => x.id === ra) ? ra : g[0]?.id || ''; q('#repB').value = g.some(x => x.id === rb) ? rb : (g[g.length - 1]?.id || ''); }
     q('#cmpA').value = g.some(x => x.id === a) ? a : g[0]?.id || '';
     q('#cmpB').value = g.some(x => x.id === b) ? b : (g[1]?.id || g[0]?.id || '');
   }
@@ -192,10 +216,55 @@ export function mountComparePanel(host) {
     });
   }
 
+  // ── swap-in actions ──
+  const rinfo = (m) => { q('#repInfo').textContent = m; };
+  const rbusy = async (label, fn) => { rinfo(label + '…'); await new Promise(r => setTimeout(r, 30)); try { await fn(); } catch (e) { rinfo(e.message || String(e)); } };
+  const repIdx = () => {
+    const A = idxOf(q('#repA').value), B = idxOf(q('#repB').value);
+    if (!A.length || !B.length || q('#repA').value === q('#repB').value) throw new Error('Choose the scene and the object (two different scans).');
+    return { A, B };
+  };
+  q('#repMar').addEventListener('input', () => { q('#repMarVal').textContent = q('#repMar').value; });
+  q('#repAlign').addEventListener('click', () => rbusy('Lining up', async () => {
+    const S = window.S, { A, B } = repIdx();
+    // only the part of the scene around where you put the object counts
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const i of B) for (let k = 0; k < 3; k++) { const v = S.positions[i * 3 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+    const pad = lo.map((v, k) => (hi[k] - v) * 0.6);
+    const near = A.filter(i => [0, 1, 2].every(k => S.positions[i * 3 + k] >= lo[k] - pad[k] && S.positions[i * 3 + k] <= hi[k] + pad[k]));
+    if (near.length < 100) throw new Error('Move the object onto its place in the scene first (roughly), then line it up.');
+    const sp = estimateSpacing(S.positions, B);
+    const I = { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], s: 1, t: [0, 0, 0] };
+    const fit = refineAlignment(S.positions, near, B, I, { spacing: sp, scale: false, iterations: 60, samples: 6000, startRadius: Math.max(...hi.map((v, k) => v - lo[k])) * 0.25 });
+    if (!(fit.overlap > 0.1)) throw new Error('It didn’t find the match: place it closer, or link 3+ points by hand (② above).');
+    window.FumocaStudioHooks?.pushHistory?.('Line up the object');
+    transformSplats(S, B, fit.T);
+    await window.FumocaStudioHooks?.commit?.();
+    rinfo(`Lined up (${(fit.overlap * 100).toFixed(0)} % of its surface matches). Now cut the old one out.`);
+  }));
+  q('#repCut').addEventListener('click', () => rbusy('Cutting the old copy out', async () => {
+    const S = window.S, { A, B } = repIdx(), sp = estimateSpacing(S.positions, B), cell = sp * 2.5, m = +q('#repMar').value;
+    const key = (x, y, z) => `${x},${y},${z}`, occ = new Set();
+    for (const i of B) occ.add(key(Math.floor(S.positions[i * 3] / cell), Math.floor(S.positions[i * 3 + 1] / cell), Math.floor(S.positions[i * 3 + 2] / cell)));
+    // the object's space, filled solid (its inside too) and grown by the margin
+    const filled = new Set(occ);
+    for (const k of occ) { const [x, y, z] = k.split(',').map(Number); for (let dx = -m; dx <= m; dx++) for (let dy = -m; dy <= m; dy++) for (let dz = -m; dz <= m; dz++) filled.add(key(x + dx, y + dy, z + dz)); }
+    window.FumocaStudioHooks?.pushHistory?.('Cut the old copy out');
+    let n = 0;
+    for (const i of A) if (filled.has(key(Math.floor(S.positions[i * 3] / cell), Math.floor(S.positions[i * 3 + 1] / cell), Math.floor(S.positions[i * 3 + 2] / cell)))) { S.alive[i] = 0; n++; }
+    window.rebuildGeometry?.(); await window.FumocaStudioHooks?.commit?.();
+    rinfo(`${n.toLocaleString()} splats of the old copy removed. Under it may now be a gap: patch it with Repair → 🎨 Content-Aware Fill if it shows.`);
+  }));
+  const selectObject = () => { const S = window.S, { B } = repIdx(); S.selected.fill(0); for (const i of B) S.selected[i] = 1; window.rebuildGeometry?.(); };
+  const toParts = (kind) => { selectObject(); document.querySelector('#leftTabs .ptab[data-tab="parts"]')?.click(); setTimeout(() => { const k = document.getElementById('ptKind'); if (k && kind) { k.value = kind; k.dispatchEvent(new Event('change')); } if (kind) document.getElementById('ptMake')?.click(); else document.getElementById('ptMake')?.scrollIntoView({ block: 'center' }); }, 300); };
+  q('#repMove').addEventListener('click', () => rbusy('Making it movable', async () => { toParts('grabbable'); rinfo('It’s a part visitors can pick up and put down (Parts tab).'); }));
+  q('#repDoor').addEventListener('click', () => rbusy('Selecting it', async () => { toParts(null); rinfo('Selected: pick what it does in Parts (a lid, a door…) and Make part.'); }));
+
   const refresh = () => setTimeout(fill, 300);
   window.addEventListener('fumoca:fileLoaded', () => { changed = null; view = null; q('#cmpPub').checked = false; refresh(); });
-  for (const ev of ['fumoca:layersChanged', 'fumoca:splatsAdded', 'fumoca:splatsEdited']) window.addEventListener(ev, refresh);
-  sec.addEventListener('pointerenter', fill);
+  for (const ev of ['fumoca:layersChanged', 'fumoca:splatsAdded', 'fumoca:splatAdded', 'fumoca:splatsEdited']) window.addEventListener(ev, refresh);
+  sec.addEventListener('focusin', fill); rep.addEventListener('focusin', fill);
+  sec.addEventListener('pointerenter', fill); rep.addEventListener('pointerenter', fill);
   fill();
   const api = { get: () => get(false), preview };
   window.FumocaCompare = api;

@@ -119,6 +119,7 @@ function payload() {
     links: window.FumocaLinks?.getLinks?.() || [],
     tour: window.FumocaTour?.getTour?.() || null,
     collision: window.FumocaCollision?.get?.() || null,
+    cameraSolid: window.FumocaCameraSolid ? window.FumocaCameraSolid.get() : true,
     measure: window.FumocaMeasureStudio?.get?.() || null,
     videoMatch: window.FumocaVideoMatch?.get?.() || null,
     cameraPath: window.FumocaCameraPath?.get?.() || null,

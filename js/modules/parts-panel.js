@@ -10,6 +10,7 @@ import { regionFromPoints } from './food-pick.js';
 import { toPartCurve } from './motion-recorder.js';
 import { framesFromVideo, learnOpening, loadFeels, saveFeel, soundFromVideo } from './video-motion.js';
 import { KITS, kitHotspot } from './product-kits.js';
+import { mountSkeletonTeach } from './skeleton-teach.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -756,6 +757,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       vid = { ...r, img, file };
       const cv = q('#ptVidCanvas'); cv.width = r.width; cv.height = r.height;
       q('#ptVidStage').style.display = ''; drawVid();
+      window.FumocaParts?.skeleton?.refresh?.();
       status(`${r.frames.length} frames${r.truncated ? ' (first 8 s)' : ''}. Now drag a box around the part that moves.`);
     } catch (err) { status(err.message || String(err)); }
   });
@@ -1116,6 +1118,28 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     },
   };
   window.FumocaParts = api;
+  // 🎯 teach a part from a video, point by point (anchors on the video ↔ the scan)
+  try {
+    const vs = q('#ptVidSec');
+    const holder = document.createElement('div'); vs.after(holder);
+    const sk = mountSkeletonTeach(holder, {
+      THREE,
+      getPart: () => editing,
+      getVideo: () => vid,
+      status,
+      setPart: (patch) => { if (editing) { setPartFields(patch); if (patch.spin && q("#ptLoop")) q("#ptLoop").value = patch.spin; } },
+      setMotion: (patch) => {
+        if (!editing) return;
+        editing = { ...editing, motion: { ...editing.motion, ...patch } };
+        parts = normalizeParts(parts.map(p => (p.id === editing.id ? editing : p)));
+        editing = parts.find(p => p.id === editing.id) || editing;
+        changed(); showActInfo?.();
+      },
+    });
+    api.skeleton = sk;
+    // studio preview of a frame: put the part at that point of the video
+    api.setProgress = (id, t) => ensureAnimator()?.set?.(id, t);
+  } catch (e) { console.warn('[parts] skeleton teach', e); }
   // the hotspot editor lists locked parts (for 🔓 unlock buttons)
   window.FumocaPartsList = () => parts.map(p => ({ id: p.id, name: p.name, locked: !!p.locked }));
   return api;

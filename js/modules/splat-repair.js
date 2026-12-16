@@ -429,7 +429,61 @@ export function cloneStamp(S, from, to, radius, { replace = true, seed = 13 } = 
   return { copied, removed };
 }
 
-export default { fastFill, cloneStamp, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
+/**
+ * Clone the LOOK onto what's already there (Photoshop's clone stamp, on the
+ * splats themselves): the splats under the brush keep their place on the
+ * surface and take the colour — and, with `sharpen`, the crisp size and
+ * opacity — of the matching splats at the source. A misty, blurry patch
+ * becomes as clear as the good one, with nothing floating above the surface.
+ * Soft edge; `strength` 0..1. Returns { changed }.
+ */
+export function cloneLook(S, from, to, radius, { strength = 1, sharpen = true, colour = true, grid = null } = {}) {
+  if (!(radius > 0)) throw new Error('Set a brush size first.');
+  grid = grid || buildGrid(S, radius / 3);
+  const sp = spacingOf(S, nearIndices(S, grid, from, radius)) || radius / 30;
+  const A = surfacePatch(S, grid, from, radius * 1.3, sp);
+  if (!A || A.idx.length < 6) throw new Error('Nothing to copy at the source: Alt+click right on the clear surface.');
+  const B = surfacePatch(S, grid, to, radius * 1.1, sp);
+  if (!B || !B.idx.length) return { changed: 0 };
+  let nB = B.n; if (dot(nB, A.n) < 0) nB = nB.map(x => -x);
+  const back = turnBetween(nB, A.n);   // destination → source frame
+  const base = (() => { const [u, v] = B.surf.uv(to); return B.surf.at(u, v); })();
+  const srcBase = (() => { const [u, v] = A.surf.uv(from); return A.surf.at(u, v); })();
+  const near = (q) => { let best = -1, bd = Infinity; for (const j of nearIndices(S, grid, q, sp * 3)) { if (!S.alive[j]) continue; const d = Math.hypot(...sub(P(S, j), q)); if (d < bd) { bd = d; best = j; } } return best; };
+  const C0 = 0.28209479177387814, sh = S.shCoefficients, attrs = S.shAttributes;
+  const setDc = (i, c, v) => {
+    if (!sh) return; const dc = (v - 0.5) / C0, attr = `f_dc_${c}`;
+    if (sh[attr] && typeof sh[attr] === 'object') sh[attr][i] = dc;
+    else if (Array.isArray(attrs)) { const k = attrs.indexOf(attr); if (k >= 0 && sh.length) sh[i * attrs.length + k] = dc; }
+  };
+  let changed = 0;
+  for (const i of B.idx) {
+    if (!S.alive[i]) continue;
+    const d = Math.hypot(...sub(P(S, i), to)); if (d > radius) continue;
+    const w = strength * Math.min(1, 1.6 * (1 - (d / radius) ** 2));   // soft edge
+    if (w <= 0.01) continue;
+    const q = sub(P(S, i), base), src = rotVec(back, q).map((v, k) => v + srcBase[k]);
+    const j = near(src); if (j < 0 || j === i) continue;
+    if (colour) {
+      const painted = S.paintColors && S.paintColors[i * 3] >= 0, srcPainted = S.paintColors && S.paintColors[j * 3] >= 0;
+      for (let c = 0; c < 3; c++) {
+        const sv = srcPainted ? S.paintColors[j * 3 + c] : S.colors[j * 3 + c];
+        if (painted) S.paintColors[i * 3 + c] += (sv - S.paintColors[i * 3 + c]) * w;
+        else { const nv = S.colors[i * 3 + c] + (sv - S.colors[i * 3 + c]) * w; S.colors[i * 3 + c] = nv; setDc(i, c, nv); }
+      }
+    }
+    if (sharpen) {
+      // the source's crispness: its size (relative, so a big misty splat shrinks) and opacity
+      if (S.scaleXYZ) for (let c = 0; c < 3; c++) S.scaleXYZ[i * 3 + c] += (S.scaleXYZ[j * 3 + c] - S.scaleXYZ[i * 3 + c]) * w;
+      if (S.opacity) S.opacity[i] += (S.opacity[j] - S.opacity[i]) * w;
+      if (S.attrEdited) S.attrEdited[i] = 1;
+    }
+    changed++;
+  }
+  return { changed };
+}
+
+export default { fastFill, cloneStamp, cloneLook, appendCopies, fitSurface, buildGrid, nearIndices, spacingOf, turnBetween };
 
 // ── Content-Aware Fill on the surface itself (works from every side) ────────
 

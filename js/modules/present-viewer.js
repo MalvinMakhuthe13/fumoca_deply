@@ -122,6 +122,7 @@ export function initPresentViewer() {
   let cameraPathApplied = false;
   let compareApplied = false;
   let fxApplied = false;
+  let cameraSolidApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
   const tryApply = () => {
@@ -366,6 +367,19 @@ export function initPresentViewer() {
         b.addEventListener('click', () => { const on = !view.group.visible; view.setVisible(on); b.style.background = on ? '#c8ff00' : 'rgba(10,12,14,.72)'; b.style.color = on ? '#111' : '#fff'; });
         document.body.appendChild(b);
       }).catch(error => console.warn('[present-viewer] sizes failed', error));
+    }
+
+    // Every published scene: the camera can zoom right up to the scan but never through it
+    // (unless the creator allowed it, or a full collision shell takes over below).
+    if (!cameraSolidApplied && data.cameraSolid !== false && !data.collision?.enabled && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
+      cameraSolidApplied = true;
+      const start = () => Promise.all([import('three'), import('./collision-play.js')]).then(([THREE, m]) => {
+        const occ = window.FumocaHotspotOcclusion; if (!occ?.shell || window._fumocaSolid) return;
+        const play = new m.CollisionPlay(THREE, { mesh: window._fumocaPublishedSparkMesh, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom: viewerDom(),
+          settings: { mode: 'object', walk: false, balls: false, cameraStops: true }, shell: occ.shell, showKey: false, keys: false });
+        window._fumocaCameraSolid = play;
+      }).catch(error => console.warn('[present-viewer] camera stop failed', error));
+      if (window.FumocaHotspotOcclusion?.ready) start(); else window.addEventListener('fumoca:surfacesReady', start, { once: true });
     }
 
     // Solid scene: camera stops at walls, walk around, throw bouncing balls.

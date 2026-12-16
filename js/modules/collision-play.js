@@ -33,6 +33,9 @@ export function normalizeCollision(c) {
     ballSize: num(c.ballSize, 0.3, 4, 1),
     bounce: num(c.bounce, 0, 0.95, 0.6),
     flip: !!c.flip,
+    // walls painted by hand on top of the built shell: { op: 'add' | 'remove', p:[x,y,z] (scan space), r: voxels }
+    edits: (Array.isArray(c.edits) ? c.edits : []).filter(e => e && (e.op === 'add' || e.op === 'remove') && Array.isArray(e.p) && e.p.length === 3 && e.p.every(Number.isFinite))
+      .slice(-600).map(e => ({ op: e.op, p: e.p.map(v => +(+v).toFixed(5)), r: Math.max(1, Math.min(12, Math.round(+e.r || 2))) })),
   };
 }
 
@@ -131,6 +134,7 @@ export class CollisionPlay {
     mesh.add(this.group);
     this._inv = new THREE.Matrix4(); this._v = new THREE.Vector3();
     this._lastCam = null;
+    if (this.s.edits?.length) this.applyEdits();
     this._bind(keys);
     this._raf = requestAnimationFrame(this._tick);
   }
@@ -446,6 +450,22 @@ export class CollisionPlay {
       globalThis.dispatchEvent?.(new CustomEvent('fumoca:ballPressed', { detail: { id: h.id } }));
     }
   }
+
+  // ── hand-made walls: add or carve voxels (saved, replayed after every build) ──
+  /** Fill (add) or clear (remove) a ball of voxels at a point of the scan's space. */
+  editAt(p, op, r = 2) {
+    const sh = this.shell, [cx, cy, cz] = sh.cellOf(p), v = op === 'add' ? 1 : 0;
+    let n = 0;
+    for (let z = cz - r; z <= cz + r; z++) for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2 > r * r + 0.5) continue;
+      const k = sh._k(x, y, z); if (k < 0 || sh.solid[k] === v) continue;
+      sh.solid[k] = v; n++;
+    }
+    sh.solidCount += op === 'add' ? n : -n;
+    if (this.vox) { this.group.remove(this.vox); this.vox.geometry.dispose(); this.vox.material.dispose(); this.vox = null; if (this.showing) this.setShow(true); }
+    return n;
+  }
+  applyEdits(list = this.s.edits) { for (const e of list || []) this.editAt(e.p, e.op, e.r); }
 
   // ── show the voxels (V) ──
   setShow(on) {

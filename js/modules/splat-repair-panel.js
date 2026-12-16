@@ -2,7 +2,7 @@
  * Studio "Repair" section: Fast Fill and Clone Stamp (see splat-repair.js).
  * Every change is one undo step; new splats are full copies of real ones.
  */
-import { fastFill, cloneStamp, surfaceFill, planSurfaceFill, patchFromSource, findPatchSource } from './splat-repair.js';
+import { fastFill, cloneStamp, cloneLook, buildGrid, surfaceFill, planSurfaceFill, patchFromSource, findPatchSource } from './splat-repair.js';
 
 export function mountRepairPanel(body) {
   if (!body || body.dataset.mounted) return null;
@@ -39,7 +39,14 @@ export function mountRepairPanel(body) {
     <div class="hint">Turn it on, <b>Alt+click</b> (or press “Set source”, then click) on what to copy, then click or drag where it should go. Copies bend onto the surface there.</div>
     <div class="ctrl-row"><span class="ctrl-label">Stamp size</span><span class="ctrl-val" id="rpSizeVal">5%</span></div>
     <input type="range" id="rpSize" min="1" max="25" value="5" style="width:100%">
-    <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="rpReplace" checked> Replace what's there (off = add on top)</label>
+    <select id="rpMode" style="width:100%;margin-top:4px" title="How the stamp works">
+      <option value="look">Paint the look onto the splats there (recommended — nothing floats)</option>
+      <option value="shape">Copy the splats themselves (rebuilds a missing bit)</option>
+    </select>
+    <div class="ctrl-row" id="rpStrRow"><span class="ctrl-label">Strength</span><span class="ctrl-val" id="rpStrVal">70%</span></div>
+    <input type="range" id="rpStr" min="10" max="100" value="70" style="width:100%">
+    <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" id="rpSharpRow"><input type="checkbox" id="rpSharp" checked> Make it as crisp as the source (fixes misty, blurry splats)</label>
+    <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px;display:none" id="rpReplaceRow"><input type="checkbox" id="rpReplace" checked> Replace what's there (off = add on top)</label>
     <div style="display:flex;gap:6px;margin-top:6px">
       <button type="button" class="ac-btn" id="rpStamp" style="flex:2">🖌 Clone Stamp: off</button>
       <button type="button" class="ac-btn" id="rpSource" style="flex:1" disabled>Set source</button>
@@ -239,11 +246,35 @@ export function mountRepairPanel(body) {
     if (vp) vp.style.cursor = on ? 'crosshair' : '';
     status(on ? 'Alt+click on what to copy (or press Set source, then click).' : '');
   }
+  const lookMode = () => q('#rpMode').value === 'look';
+  const syncMode = () => { const look = lookMode(); q('#rpStrRow').style.display = q('#rpStr').style.display = look ? '' : 'none'; q('#rpSharpRow').style.display = look ? 'flex' : 'none'; q('#rpReplaceRow').style.display = look ? 'none' : 'flex'; };
+  q('#rpMode').addEventListener('change', syncMode); syncMode();
+  q('#rpStr').addEventListener('input', () => { q('#rpStrVal').textContent = q('#rpStr').value + '%'; });
+  // where the stamp copies from: a lime ball that follows the brush (aligned), like Photoshop's + cursor
+  let ghost = null;
+  const showGhost = (p) => {
+    if (!ghost) ghost = window.FumocaSphereBrush?.makeMarker?.(0xc8ff00) || null;
+    if (!ghost) return;
+    if (!p) { ghost.visible = false; return; }
+    ghost.position.set(p[0], p[1], p[2]); ghost.scale.setScalar(radius()); ghost.visible = true;
+  };
+  let strokeGrid = null;
   function stampAt(p) {
     const s = S();
     // aligned, like Photoshop: the source moves with you as you drag
     const from = offset ? p.map((v, k) => v - offset[k]) : source;
     if (!offset) offset = p.map((v, k) => v - source[k]);
+    if (lookMode()) {
+      // the look only: the splats stay where they are on the surface
+      if (!strokeGrid) { window.beginStudioHistory?.('Clone the look'); strokeGrid = buildGrid(s, radius() / 3); }
+      try {
+        const r = cloneLook(s, from, p, radius(), { strength: +q('#rpStr').value / 100, sharpen: q('#rpSharp').checked, grid: strokeGrid });
+        window.rebuildGeometry?.();
+        lastStamp = p; showGhost(from);
+        status(`Painted ${r.changed.toLocaleString()} splats from the source. Keep dragging; Alt+click for a new source.`, 'ok');
+      } catch (e) { status(e.message || String(e), 'warn'); }
+      return;
+    }
     window.beginStudioHistory?.('Clone Stamp');
     try {
       const r = cloneStamp(s, from, p, radius(), { replace: q('#rpReplace').checked });
@@ -265,12 +296,16 @@ export function mountRepairPanel(body) {
       down = true; offset = null; stampAt(p);
     }, true);
     vp.addEventListener('pointermove', (ev) => {
+      if (stamping && source && !down && lookMode()) { const p = pick(ev); if (p) showGhost(offset ? p.map((v, k) => v - offset[k]) : source); }
       if (!stamping || !down) return;
       ev.stopImmediatePropagation();
       const p = pick(ev); if (!p || !lastStamp) return;
       if (Math.hypot(p[0] - lastStamp[0], p[1] - lastStamp[1], p[2] - lastStamp[2]) > radius() * 0.8) stampAt(p);
     }, true);
-    window.addEventListener('pointerup', () => { down = false; }, true);
+    window.addEventListener('pointerup', () => {
+      if (down && strokeGrid) { strokeGrid = null; finish(); }
+      down = false; if (ghost) ghost.visible = false;
+    }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && stamping) setStamping(false); });
   }
   return { setStamping, get stamping() { return stamping; } };
