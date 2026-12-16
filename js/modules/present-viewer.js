@@ -101,6 +101,7 @@ export function initPresentViewer() {
   let tutorialApplied = false;
   let screensApplied = false;
   let tourApplied = false;
+  let collisionApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
   const tryApply = () => {
@@ -270,6 +271,25 @@ export function initPresentViewer() {
         ctrl.setMode(m.normalizeTour(data.tour).start);
         window._fumocaTour = ctrl;
       }).catch(error => console.warn('[present-viewer] tour failed', error));
+    }
+
+    // Solid scene: camera stops at walls, walk around, throw bouncing balls.
+    if (!collisionApplied && data.collision?.enabled && window._fumocaViewerCamera && window._fumocaPublishedSparkMesh) {
+      collisionApplied = true;
+      Promise.all([import('three'), import('./collision-play.js'), import('./splat-rig-driver.js')]).then(async ([THREE, m, rig]) => {
+        const c = m.normalizeCollision(data.collision); if (!c?.enabled) return;
+        const mesh = window._fumocaPublishedSparkMesh;
+        if (mesh.initialized) await mesh.initialized;
+        const src = m.splatSource(mesh, rig.readRest); if (!src) return;
+        mesh.updateMatrixWorld(true);
+        const upL = new THREE.Vector3(0, c.flip ? -1 : 1, 0).transformDirection(mesh.matrixWorld.clone().invert());
+        const shell = await m.buildShellAsync(src, { mode: c.mode, detail: c.detail, solidness: c.solidness, seed: c.seed, up: [upL.x, upL.y, upL.z] });
+        // a building tour has its own walk: keep the walls, skip the second walk button
+        const settings = data.tour?.enabled ? { ...c, walk: false } : c;
+        const play = new m.CollisionPlay(THREE, { mesh, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom: viewerDom(), settings, shell });
+        window._fumocaSolid = play;
+        m.mountSolidBar(play, document.body, { bottom: data.tour?.enabled ? 74 : 18 });
+      }).catch(error => console.warn('[present-viewer] solid scene failed', error));
     }
 
     // Product guide: "How it works" button and step-by-step player.
