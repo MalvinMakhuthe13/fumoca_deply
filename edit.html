@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261216-list01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261216-list02"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -7808,7 +7808,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/auto-fix.js"></script>
 <script type="module" src="js/modules/visual-fx.js"></script>
 <script type="module" src="js/modules/asset-parts.js"></script>
-<script type="module" src="js/modules/embed-manager.js"></script>
+<script type="module" src="js/modules/embed-manager.js?v=20261216-list02"></script>
 <script type="module" src="js/modules/mobile-asset.js"></script>
 <script type="module" src="js/modules/hybrid-tri-splat.js"></script>
 <script type="module" src="js/modules/ai-clean-v2.js"></script>
@@ -7824,7 +7824,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list01"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list02"></script>
 <script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8516,7 +8516,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261216-list01');
+      await import('/js/modules/hotspot-pro.js?v=20261216-list02');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8825,7 +8825,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261127-free01')
+    import('./js/modules/parts-panel.js?v=20261216-list02')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -8846,7 +8846,7 @@ if (!window._fumocaBooted) {
   // Link a second scan (inside / doors open) and reveal it with the doors.
   const linkRoot = document.getElementById('tab-link');
   if (linkRoot) {
-    import('./js/modules/link-panel.js?v=20261127-states02')
+    import('./js/modules/link-panel.js?v=20261216-list02')
       .then((m) => m.mountLinkPanel(linkRoot, { onStatus: status }))
       .then(() => import('./js/modules/compare-panel.js?v=20261216-list02'))
       .then((m) => m.mountComparePanel(linkRoot))
