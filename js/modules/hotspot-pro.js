@@ -1880,7 +1880,8 @@ async function commitHotspotEditor() {
     if (exp && !(/^(walk|balls):/.test(exp) && ![state.draft.wx, state.draft.wy, state.draft.wz].every(v => Number.isFinite(+v) && v !== null))) {
       const [kind, ...rest] = exp.split(':'); const ref = rest.join(':');
       const here = [state.draft.wx, state.draft.wy, state.draft.wz].map(Number);
-      const action = kind === 'effect' ? { type: 'effect', fxId: ref, to: 'toggle' }
+      const action = kind === 'lock' ? { type: 'lock', to: rest[0] || 'unlock', partId: rest.slice(1).join(':') }
+        : kind === 'effect' ? { type: 'effect', fxId: ref, to: 'toggle' }
         : kind === 'screen' ? { type: 'screen', op: rest[0] || 'power', screenId: rest.slice(1).join(':') || '*', sound: true }
         : kind === 'walk' ? { type: 'walk', point: here }
         : kind === 'balls' ? { type: 'balls', point: here, count: 5 }
@@ -1888,7 +1889,7 @@ async function commitHotspotEditor() {
         : kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
         : kind === 'lamp' ? { type: 'lighting', lampId: ref, to: 'toggle' }
         : { type: 'lighting', mood: ref };
-      const icon = kind === 'effect' ? '💨' : kind === 'screen' ? (rest[0] === 'power' ? '⏻' : rest[0] === 'next' ? '▶' : '◀') : kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
+      const icon = kind === 'lock' ? '🔓' : kind === 'effect' ? '💨' : kind === 'screen' ? (rest[0] === 'power' ? '⏻' : rest[0] === 'next' ? '▶' : rest[0] === 'home' ? '⌂' : '◀') : kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
       const opt = _experienceOptions().find(o => o.v === exp);
       kept.push({ id: 'exp_' + Date.now().toString(36), fromExperience: true, icon, label: expLabel || opt?.l || 'Interact', action });
     }
@@ -1967,12 +1968,15 @@ function _experienceOptions() {
   const partList = window.FumocaParts?.list?.() || [];
   for (const p of partList) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
   if (partList.length > 1) opts.push({ v: 'explode:all', l: '💥 Exploded view (all parts apart / together)' });
+  const lockable = (window.FumocaPartsList?.() || []).filter(p => p.locked);
+  for (const p of lockable) opts.push({ v: `lock:unlock:${p.id}`, l: `🔓 Unlock: ${p.name}` }, { v: `lock:toggle:${p.id}`, l: `🔐 Lock / unlock: ${p.name}` });
   for (const f of (window.FumocaFx?.list?.() || [])) opts.push({ v: `effect:${f.id}`, l: `💨 Start / stop: ${f.name}` });
   const tvs = (window.FumocaTutorial?.getTutorial?.()?.screens || window.__FUMOCA_PRESENT__?.tutorial?.screens || []).filter(sc => sc?.pages?.length);
   for (const sc of tvs) opts.push(
     { v: `screen:power:${sc.id}`, l: `📺 ${sc.name}: power on / off` },
     { v: `screen:next:${sc.id}`, l: `▶ ${sc.name}: next (channel / page)` },
-    { v: `screen:prev:${sc.id}`, l: `◀ ${sc.name}: previous` });
+    { v: `screen:prev:${sc.id}`, l: `◀ ${sc.name}: previous` },
+    ...(sc.menu ? [{ v: `screen:home:${sc.id}`, l: `⌂ ${sc.name}: home menu` }] : []));
   opts.push({ v: 'walk:here', l: '🚶 Walk visitors to this spot (Solid · Play)' }, { v: 'balls:here', l: '⚽ Drop bouncing balls here (Solid · Play)' });
   const lamps = window.FumocaLook?.lamps?.() || window._fumocaLighting?.settings?.lamps || [];
   for (const l of lamps) opts.push({ v: 'lamp:' + l.id, l: `Light switch: ${l.name}` });
@@ -1982,7 +1986,7 @@ function _experienceOptions() {
 }
 function _experienceFieldsHtml(h) {
   const current = (h.actions || []).find(a => a?.fromExperience)?.action;
-  const sel = current?.type === 'effect' ? `effect:${current.fxId}` : current?.type === 'screen' ? `screen:${current.op}:${current.screenId}` : current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
+  const sel = current?.type === 'lock' ? `lock:${current.to}:${current.partId}` : current?.type === 'effect' ? `effect:${current.fxId}` : current?.type === 'screen' ? `screen:${current.op}:${current.screenId}` : current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
   const input = 'width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.35);color:#fff;font-size:13px;';
   return `
     <div style="display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid rgba(200,255,0,.18);background:rgba(200,255,0,.03)">

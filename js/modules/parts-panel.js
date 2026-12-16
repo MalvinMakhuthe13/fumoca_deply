@@ -41,6 +41,8 @@ const KINDS = {
   snackTear: { label: '🥨 Snack bag top (tears open)', name: 'Bag top', type: 'hinge', side: 'left', axisKey: 'z', angle: -150, ease: 'ease-out', duration: 0.9, sound: 'zip' },
   snackPiece: { label: '🥨 Chip / sweet (taken out)', name: 'Chip', type: 'pick', food: { utensil: 'none', hold: 'top', lift: 1.5, dist: 0.25, angle: 18, droop: 0.02, stretch: 0, zone: 0 }, ease: 'ease-in-out', duration: 1.6 },
   canRing:  { label: '🥤 Can ring pull (crack + fizz)', name: 'Ring pull', type: 'hinge', side: 'back', axisKey: 'x', angle: -75, ease: 'spring', duration: 0.6, sound: 'click', mist: { dir: 'up', color: '#ffffff', amount: 0.45, spread: 12 } },
+  lace: { label: '🧵 Lace / cable / strap (bends, swings)', name: 'Lace', type: 'bend', angle: 70, ease: 'ease-in-out', duration: 1.2, sway: 0.9 },
+  tail: { label: '🐾 Tail / hose / hair (curls up)', name: 'Curl', type: 'bend', angle: 120, ease: 'ease-in-out', duration: 1.4 },
   propeller: { label: '🚁 Propeller / fan (spins while on)', name: 'Propeller', type: 'twist', side: 'center', axisKey: 'y', angle: 360, liftFrac: 0, ease: 'linear', duration: 1, sound: 'whoosh', spin: 420 },
   bottleCap: { label: '🍾 Fizzy bottle cap (twist + fizz)', name: 'Bottle cap', type: 'twist', side: 'center', axisKey: 'y', angle: -720, liftFrac: 1.3, ease: 'ease-in-out', duration: 1.4, sound: 'whoosh', mist: { dir: 'up', color: '#ffffff', amount: 0.4, spread: 14 } },
   // beauty: lipstick cap off, bullet twists up; compact flips open; pump squirts
@@ -128,7 +130,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
       <div class="sec-body" style="padding:10px">
         <input id="ptName" class="ac-input" style="width:100%;padding:6px 8px" maxlength="60">
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Motion</span></div>
-        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option><option value="poses">Through scanned states (Inside tab ⑤)</option></select>
+        <select id="ptType" class="ac-select" style="width:100%"><option value="hinge">Swing on a hinge</option><option value="slide">Slide</option><option value="twist">Twist off (caps, lids)</option><option value="lift">Lift off (pot lids)</option><option value="pick">Pick up (food)</option><option value="path">Follow a path (zip pull)</option><option value="grab">Can be picked up (games)</option><option value="poses">Through scanned states (Inside tab ⑤)</option><option value="bend">Bend / curl (laces, cables, straps, tails)</option></select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Hinge / pivot on</span></div>
         <select id="ptSide" class="ac-select" style="width:100%"><option value="fitted">Fitted to the panel (automatic)</option>${['left', 'right', 'front', 'back', 'top', 'bottom', 'center'].map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)} edge</option>`).join('').replace('Center edge', 'Centre')}</select>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Axis</span></div>
@@ -176,6 +178,10 @@ export function mountPartsPanel(container, { onStatus } = {}) {
           </div>
         </div>
         <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="ptSpring"> Springs back by itself (a press: nozzle, button)</label>
+        <div id="ptLoopRow" style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px" title="0 = opens and closes once. Above 0: keeps going while it's on (propellers spin, laces swing)">
+          <span id="ptLoopLbl">Keeps moving while on</span><input type="number" id="ptLoop" min="0" max="3000" step="0.1" value="0" style="width:70px;padding:3px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text)"><span id="ptLoopUnit">per second</span>
+        </div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px" title="Visitors can't open it until a hotspot unlocks it (car locked, safe, child lock)"><input type="checkbox" id="ptLocked"> Locked — visitors can't open it until a hotspot unlocks it</label>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Effect</span></div>
         <select id="ptEffect" class="ac-select" style="width:100%"><option value="none">None</option><option value="mist">Mist / spray (perfume, aerosol)</option></select>
         <div id="ptMistRows">
@@ -301,6 +307,15 @@ export function mountPartsPanel(container, { onStatus } = {}) {
 
   function motionFromKind(kindKey, box) {
     const k = KINDS[kindKey] || KINDS.carDoor;
+    if (k.type === 'bend') {
+      // along its longest side, fixed at the top end (hanging) or the near end; curls sideways
+      const ext = box.max.map((v, i) => v - box.min[i]), li = ext.indexOf(Math.max(...ext));
+      const axis = [0, 0, 0]; axis[li] = li === 1 ? -1 : 1;
+      const pivot = box.min.map((v, i) => (v + box.max[i]) / 2); pivot[li] = li === 1 ? box.max[1] : box.min[li];
+      let bendDir = li === 1 ? [1, 0, 0] : [0, 1, 0];
+      if (li === 1 && window.camera) { const c = window.camera.position; const d = [c.x - pivot[0], 0, c.z - pivot[2]], l = Math.hypot(...d) || 1; bendDir = [-d[2] / l, 0, d[0] / l]; }
+      return { type: 'bend', pivot, axis, bendDir, length: ext[li], angle: k.angle, duration: k.duration, ease: k.ease, side: 'center', axisKey: 'auto' };
+    }
     const h = suggestHinge(box, k.side || 'center');
     const span = Math.max(...box.max.map((v, i) => v - box.min[i]));
     return {
@@ -421,6 +436,10 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptEditTitle').textContent = editing.name;
     q('#ptName').value = editing.name;
     q('#ptType').value = m.type; q('#ptSide').value = m.side || 'center'; q('#ptAxis').value = m.axisKey || 'auto';
+    q("#ptLocked").checked = !!editing.locked;
+    { const loop = m.type === 'twist' || m.type === 'bend'; q('#ptLoopRow').style.display = loop ? 'flex' : 'none';
+      q('#ptLoopLbl').textContent = m.type === 'twist' ? 'Spins while on (0 = no):' : 'Swings while on (0 = no):'; q('#ptLoopUnit').textContent = m.type === 'twist' ? 'turns a minute' : 'swings a second';
+      q("#ptLoop").value = m.type === "twist" ? (editing.spin || 0) : (editing.sway || 0); }
     q('#ptAngle').value = m.angle; q('#ptDur').value = m.duration; q('#ptEase').value = m.ease;
     q('#ptDist').min = -2 * span; q('#ptDist').max = 2 * span; q('#ptDist').step = span / 500; q('#ptDist').value = m.distance;
     q('#ptLift').max = 2 * span; q('#ptLift').step = span / 500; q('#ptLift').value = m.lift;
@@ -494,6 +513,9 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     const h = hingeChanged && side !== 'fitted' ? suggestHinge(editing.box, side) : { pivot: editing.motion.pivot, axis: editing.motion.axis };
     editing._shown = { side, axisKey };
     editing.sound = q('#ptSound').value; editing.springBack = q('#ptSpring').checked;
+    editing.locked = q('#ptLocked').checked || undefined;
+    { const v = +q('#ptLoop').value || 0, t0 = q('#ptType').value; delete editing.spin; delete editing.sway;
+      if (v > 0 && t0 === 'twist') editing.spin = v; if (v > 0 && t0 === 'bend') editing.sway = v; }
     if (editing.soundFile) { editing.soundFile = { ...editing.soundFile, on: q('#ptSoundOn').value, volume: +q('#ptSoundVol').value }; q('#ptSoundVolVal').textContent = Math.round(+q('#ptSoundVol').value * 100) + '%'; }
     editing.group = q('#ptGroup').value.trim().slice(0, 30); editing.order = Math.max(0, Math.min(99, Math.round(+q('#ptOrder').value || 0)));
     editing.effect = q('#ptEffect').value === 'mist' ? mistFor(editing, q('#ptMistDir').value) : undefined;
@@ -533,7 +555,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <span style="flex:1;font-size:12px">${esc(p.name)} <span style="opacity:.5">· ${esc(p.motion.type)} · ${(info.get(p.id)?.members ?? 0).toLocaleString()} splats</span></span>
         <button type="button" class="ac-btn" data-edit="${esc(p.id)}" style="padding:4px 8px">Edit</button>
       </div>`).join('');
-    q('#ptList').querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => ensureAnimator()?.run(b.dataset.run)));
+    q('#ptList').querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => ensureAnimator()?.run(b.dataset.run, 'toggle', { by: 'studio' })));
     q('#ptList').querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => edit(b.dataset.edit)));
   }
 
@@ -578,6 +600,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     if (base.sound) part.sound = base.sound;
     if (base.springBack) part.springBack = true;
     if (base.spin) { part.spin = base.spin; part.motion.lift = 0; }
+    if (base.sway) part.sway = base.sway;
     if (base.mist) part.effect = mistFrom(sel.box, base.mist === true ? {} : base.mist);
     if (base.autoPath) part.motion.points = seamPath(part);
     parts = normalizeParts([...parts, part]).map(p => (p.id === part.id ? { ...p, motion: { ...p.motion, side: part.motion.side, axisKey: part.motion.axisKey } } : p));
@@ -589,7 +612,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     return parts.find(p => p.id === part.id);
   }
   const EDIT_IDS = ['ptName', 'ptType', 'ptSide', 'ptAxis', 'ptAngle', 'ptDist', 'ptLift', 'ptDur', 'ptEase', 'ptAuto', 'ptHold', 'ptUtensil', 'ptReach', 'ptStretch', 'ptDroop',
-    'ptSound', 'ptSoundOn', 'ptSoundVol', 'ptSpring', 'ptEffect', 'ptMistDir', 'ptMistColor', 'ptMistAmt', 'ptMistSpread', 'ptGroup', 'ptOrder'];
+    'ptSound', 'ptSoundOn', 'ptSoundVol', 'ptSpring', 'ptLoop', 'ptLocked', 'ptEffect', 'ptMistDir', 'ptMistColor', 'ptMistAmt', 'ptMistSpread', 'ptGroup', 'ptOrder'];
   // zip path
   q('#ptPathDots').addEventListener('click', () => {
     if (!editing) return;
@@ -1069,6 +1092,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     runStep: (id) => ensureAnimator()?.runStep?.(id, { by: 'studio' }),
     explode: (to = 'toggle') => ensureAnimator()?.explode?.(to),
     paint: (id, hex) => ensureAnimator()?.setPaint?.(String(id), hex ? { hex, amount: 1 } : null),
+    setLocked: (id, to) => ensureAnimator()?.setLocked?.(String(id), to),
     get animator() { return ensureAnimator(); },
     /** Change a part (used when a second scan's door panel is attached). */
     updatePart(id, patch) {
@@ -1092,5 +1116,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     },
   };
   window.FumocaParts = api;
+  // the hotspot editor lists locked parts (for 🔓 unlock buttons)
+  window.FumocaPartsList = () => parts.map(p => ({ id: p.id, name: p.name, locked: !!p.locked }));
   return api;
 }

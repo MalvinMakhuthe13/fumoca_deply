@@ -47,6 +47,19 @@ function viewerDom() {
 }
 
 /** Hotspots play moving parts, free moves and laces through one api. */
+// a locked part tells the visitor so (a short note under the top)
+globalThis.addEventListener?.('fumoca:partLocked', (e) => {
+  if (!document?.body) return;
+  let t = document.getElementById('fumocaLockedNote');
+  if (!t) {
+    t = document.createElement('div'); t.id = 'fumocaLockedNote';
+    t.style.cssText = 'position:fixed;left:50%;top:calc(60px + env(safe-area-inset-top));transform:translateX(-50%);z-index:70;padding:8px 14px;border-radius:999px;background:rgba(10,12,14,.85);color:#fff;font:600 12px/1.2 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);transition:opacity .25s;pointer-events:none';
+    document.body.appendChild(t);
+  }
+  t.textContent = `🔒 ${e.detail?.name || 'It'} is locked`;
+  t.style.opacity = '1'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.opacity = '0'; }, 1600);
+});
+
 function installPartsApi() {
   const by = { by: 'visitor' };
   window.FumocaParts = {
@@ -55,6 +68,8 @@ function installPartsApi() {
       if (x?.has?.(String(id))) return x.run(String(id), to, by);
       return window._fumocaPartAnimator?.run(id, to, by);
     },
+    /** Unlock / lock a part (central locking, a safe): 'lock' | 'unlock' | 'toggle'. */
+    setLocked(id, to = 'toggle') { return window._fumocaPartAnimator?.setLocked?.(String(id), to); },
     /** Exploded view: every part flies out, or they come back together. */
     explode(to = 'toggle') { return window._fumocaPartAnimator?.explode?.(to); },
     /** A visitor picks a colour for a part (a swatch); null = the scanned colour. */

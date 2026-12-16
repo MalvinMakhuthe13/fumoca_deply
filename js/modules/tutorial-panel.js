@@ -94,6 +94,7 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
         </div>
         ${(s.pages || []).length > 1 ? `<label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" data-sc-loop="${i}" ${s.loop ? 'checked' : ''}> Swipe round in a loop</label>` : ''}
         ${(s.pages || []).length ? `<label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" title="Make a hotspot with Press button → 📺 power, to switch it on"><input type="checkbox" data-sc-off="${i}" ${s.startsOff ? 'checked' : ''}> Starts switched off (a button turns it on)</label>` : ''}
+        ${(s.pages || []).length > 1 ? `<label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px" title="A home screen with a tile for each page (use the page names): tap a tile to open it, ⌂ to come back — a car or TV infotainment"><input type="checkbox" data-sc-menu="${i}" ${s.menu ? 'checked' : ''}> Home menu (tiles, like a car / TV system)</label>` : ''}
       </div>`).join('') || '<div class="hint">No screens yet.</div>';
     const on = (sel, ev, fn) => q('#tgScreens').querySelectorAll(sel).forEach(el => el.addEventListener(ev, () => fn(el)));
     const ik = (v) => v.split(':').map(Number);
@@ -102,8 +103,9 @@ export function mountTutorialPanel(container, { onStatus } = {}) {
     on('[data-sc-rot]', 'click', el => { const s = screens[+el.dataset.scRot]; s.rotate = (((Number.isFinite(s.rotate) ? s.rotate : 0) + 90) % 360); changed(); tryScreens(); status(`Pictures turned to ${s.rotate}°.`); });
     on('[data-sc-del]', 'click', el => { const id = screens[+el.dataset.scDel].id; screens.splice(+el.dataset.scDel, 1); steps.forEach(s => { if (s.screenId === id) s.screenId = ''; }); renderScreens(); renderSteps(); changed(); tryScreens(); });
     on('[data-sc-loop]', 'change', el => { screens[+el.dataset.scLoop].loop = el.checked; changed(); tryScreens(); });
+    on('[data-sc-menu]', 'change', el => { screens[+el.dataset.scMenu].menu = el.checked; changed(); if (window.FumocaScreensStudio) { window.FumocaScreensStudio.dispose(); window.FumocaScreensStudio = null; live = null; } tryScreens(); });
     on('[data-sc-off]', 'change', el => { screens[+el.dataset.scOff].startsOff = el.checked; changed(); if (window.FumocaScreensStudio) { window.FumocaScreensStudio.dispose(); window.FumocaScreensStudio = null; live = null; } tryScreens(); });
-    on('[data-pg-name]', 'change', el => { const [i, k] = ik(el.dataset.pgName); screens[i].pages[k].name = el.value.slice(0, 40); changed(); renderScreens(); });
+    on('[data-pg-name]', 'change', el => { const [i, k] = ik(el.dataset.pgName); screens[i].pages[k].name = el.value.slice(0, 40); changed(); renderScreens(); tryScreens(); });
     on('[data-pg-tap]', 'change', el => { const [i, k] = ik(el.dataset.pgTap); screens[i].pages[k].tap = el.value; changed(); tryScreens(); });
     on('[data-pg-up]', 'click', el => { const [i, k] = ik(el.dataset.pgUp); const P = screens[i].pages; [P[k - 1], P[k]] = [P[k], P[k - 1]]; changed(); renderScreens(); tryScreens(); });
     on('[data-pg-del]', 'click', el => { const [i, k] = ik(el.dataset.pgDel); const P = screens[i].pages, gone = P[k].id; P.splice(k, 1); for (const p of P) if (p.tap === gone) p.tap = 'next'; changed(); renderScreens(); tryScreens(); });

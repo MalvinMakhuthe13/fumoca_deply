@@ -25,13 +25,15 @@ const EASE = {
   spring: t => 1 - Math.cos(t * Math.PI * 2.5) * Math.exp(-5 * t),   // a little overshoot, like a sprung door
 };
 
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
 export function normalizePart(p) {
   if (!p || typeof p !== 'object') return null;
   const box = p.box;
   if (!box || !finite3(box.min) || !finite3(box.max)) return null;
   const min = box.min.map((v, i) => Math.min(v, box.max[i])), max = box.max.map((v, i) => Math.max(v, box.min[i]));
   const m = p.motion || {};
-  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path', 'grab', 'poses'].includes(m.type) ? m.type : 'hinge';
+  const type = ['hinge', 'slide', 'twist', 'lift', 'pick', 'path', 'grab', 'poses', 'bend'].includes(m.type) ? m.type : 'hinge';
   const axis = finite3(m.axis) && Math.hypot(...m.axis) > 1e-9 ? m.axis.map(v => v / Math.hypot(...m.axis)) : [0, 1, 0];
   const pivot = finite3(m.pivot) ? m.pivot.slice() : min.map((v, i) => (v + max[i]) / 2);
   return {
@@ -51,6 +53,12 @@ export function normalizePart(p) {
       ...(type === 'path' ? { points: (Array.isArray(m.points) ? m.points.filter(finite3).slice(0, 64).map(v => v.map(Number)) : []) } : {}),
       // states from real scans (closed → half → open): the part passes through every pose
       ...(type === 'poses' ? { poses: normalizePoses(m.poses) } : {}),
+      // a lace, cable, strap or tail: a chain that curls from its fixed end (root = pivot, along axis, towards bendDir)
+      ...(type === 'bend' ? (() => {
+        const ax = axis, raw = finite3(m.bendDir) ? m.bendDir : (Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+        const d = dot3(raw, ax), b = [raw[0] - ax[0] * d, raw[1] - ax[1] * d, raw[2] - ax[2] * d], bl = Math.hypot(...b) || 1;
+        return { bendDir: b.map(v => v / bl), length: num(m.length, 1e-6, 1e4, Math.max(...max.map((v, i) => v - min[i]))) };
+      })() : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
         droop: num(m.droop, 0, 2, 0.3), stretch: num(m.stretch, 0, 1, 0.5), zone: num(m.zone, 0, 100, 0),
@@ -79,8 +87,12 @@ export function normalizePart(p) {
     group: typeof p.group === 'string' ? p.group.replace(/[<>]/g, '').trim().slice(0, 30) : '',
     order: Number.isFinite(+p.order) ? Math.max(0, Math.min(99, Math.round(+p.order))) : 0,
     springBack: !!p.springBack,
+    // locked: visitors can't open it until a hotspot unlocks it (car locked, safe, child lock)
+    ...(p.locked ? { locked: true } : {}),
     // keeps turning while it's on (drone / fan propellers, a turntable, wheels): revolutions per minute
     ...(type === 'twist' && Number.isFinite(+p.spin) && +p.spin > 0 ? { spin: Math.min(3000, +p.spin) } : {}),
+    // swings back and forth while it's on (laces, cables, a pendulum): swings per second
+    ...(type === 'bend' && Number.isFinite(+p.sway) && +p.sway > 0 ? { sway: Math.min(8, +p.sway) } : {}),
     startOpen: !!p.startOpen,
     // on the published page: only when clicked, open once, or keep opening and closing
     autoplay: ['none', 'once', 'loop'].includes(p.autoplay) ? p.autoplay : 'none',
@@ -340,6 +352,33 @@ export function posesAt(poses, t) {
 }
 
 /** Rigid transform of a part at openness t (0 closed … 1 open). */
+/**
+ * Bend a chain from its root: every point curls round a circle whose tightness
+ * grows with t (−1 … 1 bends both ways), the further along the more it turns —
+ * a lace swinging, a cable curling, a strap flexing. Per point: apply(p), qAt(p).
+ */
+export function bendTransform(m, t) {
+  const a = m.axis, b = m.bendDir, c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const L = m.length || 1, theta = (m.angle * Math.PI / 180) * t, k = theta / L;
+  const at = (p) => {
+    const d = [p[0] - m.pivot[0], p[1] - m.pivot[1], p[2] - m.pivot[2]];
+    const u = dot3(d, a), w = dot3(d, b);
+    if (Math.abs(k) < 1e-9 || u <= 0) return { p, phi: 0 };
+    const uu = Math.min(u, L), phi = k * uu, R = 1 / k;
+    let u2 = (R - w) * Math.sin(phi), w2 = R - (R - w) * Math.cos(phi);
+    // past the end of the chain it carries on straight
+    if (u > L) { const ex = u - L; u2 += Math.cos(phi) * ex; w2 += Math.sin(phi) * ex; }
+    const cc = d.map((v, i) => v - a[i] * u - b[i] * w);
+    return { p: [0, 1, 2].map(i => m.pivot[i] + a[i] * u2 + b[i] * w2 + cc[i]), phi };
+  };
+  return {
+    q: [0, 0, 0, 1],
+    apply: (p) => at(p).p,
+    // each splat turns with the chain where it sits
+    qAt: (p) => axisAngleQuat(c, at(p).phi),
+  };
+}
+
 export function partTransform(part, t) {
   const m = part.motion;
   if (m.type === 'grab') return { q: [0, 0, 0, 1], apply: (p) => p };   // moved by the visitor (setGrabOffset), not by opening
@@ -348,6 +387,7 @@ export function partTransform(part, t) {
     const P = t >= 0 ? posesAt(m.poses, t) : (() => { const f = posesAt(m.poses, -t); const qi = qConj(f.q), ti = rotate(qi, f.t); return { q: qi, t: [-ti[0], -ti[1], -ti[2]] }; })();
     return { q: P.q, apply: (p) => { const r = rotate(P.q, p); return [r[0] + P.t[0], r[1] + P.t[1], r[2] + P.t[2]]; } };
   }
+  if (m.type === 'bend') return bendTransform(m, t);
   if (m.type === 'pick') { const tf = pickTransform(m, pickPhases(t).lift); return { q: tf.q, apply: tf.apply }; }
   if (m.type === 'path') {
     // carried along the path (from where it starts) — a zip pull round a case
@@ -642,7 +682,7 @@ export class PartAnimator {
       let np = tf ? tf.apply(p) : p;
       if (off) np = [np[0] + off[0], np[1] + off[1], np[2] + off[2]];
       let rq = [r.rotations[i * 4 + 1], r.rotations[i * 4 + 2], r.rotations[i * 4 + 3], r.rotations[i * 4]];
-      if (tf) rq = qMul(tf.q, rq);
+      if (tf) rq = qMul(tf.qAt ? tf.qAt(p) : tf.q, rq);
       c.set(np[0], np[1], np[2]);
       this.posed[i * 3] = np[0]; this.posed[i * 3 + 1] = np[1]; this.posed[i * 3 + 2] = np[2];
       s.set(r.scales[i * 3], r.scales[i * 3 + 1], r.scales[i * 3 + 2]);
@@ -787,7 +827,9 @@ export class PartAnimator {
     const e = this.parts.get(id);
     if (!e) return Promise.resolve(false);
     if (e.part.motion.type === 'grab') { this.setGrabOffset(id, null); return Promise.resolve(true); }   // a hotspot on it: put it back
-    const target = to === 'toggle' ? (e.part.spin ? (e.spinOn ? 0 : 1) : (e.t > 0.5 ? 0 : 1)) : (to === 'open' || to === 1 || to === true ? 1 : 0);
+    const target = to === 'toggle' ? (e.part.spin || e.part.sway ? (e.spinOn ? 0 : 1) : (e.t > 0.5 ? 0 : 1)) : (to === 'open' || to === 1 || to === true ? 1 : 0);
+    // locked: a little rattle instead (Studio still plays it)
+    if (e.part.locked && !e.unlocked && target === 1 && by !== 'studio') return this._rattle(e, by);
     // part of a sequence (suitcase: zip → clasps → lid): play the whole sequence
     if (e.part.group && !single) return this.runSequence(e.part.group, target ? 'open' : 'close', { by });
     // a press (perfume nozzle, button): goes down and springs back by itself
@@ -797,6 +839,7 @@ export class PartAnimator {
     }
     // a propeller: on = spins up and keeps turning, off = spins down to rest
     if (e.part.spin) return this._spin(e, target, by);
+    if (e.part.sway) return this._sway(e, target, by);
     cancelAnimationFrame(this.anims.get(id) || 0);
     const from = e.t, curve = e.part.motion.curve;
     // a recorded opening plays at its own pace (closing plays it backwards); from half-way, the ease takes over
@@ -819,6 +862,55 @@ export class PartAnimator {
         }
       };
       this.anims.set(id, requestAnimationFrame(step));
+    });
+  }
+
+  /** Lock or unlock a part for visitors ('toggle' flips it). */
+  setLocked(id, to = 'toggle') {
+    const e = this.parts.get(id); if (!e) return false;
+    const locked = to === 'toggle' ? !(e.part.locked && !e.unlocked) : (to === 'lock' || to === true);
+    e.unlocked = !locked;
+    if (locked && !e.part.locked) e.part = { ...e.part, locked: true };
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partLock', { detail: { id, locked } }));
+    return true;
+  }
+  _rattle(e, by) {
+    const id = e.part.id, t0 = performance.now(), base = e.t;
+    cancelAnimationFrame(this.anims.get(id) || 0);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partLocked', { detail: { id, by, name: e.part.name } }));
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const k = (now - t0) / 420;
+        e.t = k >= 1 ? base : base + Math.sin(k * Math.PI * 6) * 0.025 * (1 - k);
+        this._writePart(e);
+        if (k < 1) this.anims.set(id, requestAnimationFrame(step)); else { this.anims.delete(id); resolve(false); }
+      };
+      this.anims.set(id, requestAnimationFrame(step));
+    });
+  }
+
+  /** Swing back and forth while on (a dangling lace, a cable, a pendulum); settles when off. */
+  _sway(e, on, by) {
+    const id = e.part.id;
+    cancelAnimationFrame(this.anims.get(id) || 0);
+    e.spinOn = !!on;
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partMove', { detail: { id, to: on ? 'open' : 'closed', by, part: e.part, mesh: this.mesh, THREE: this.THREE, from: e.t, duration: 1 } }));
+    e.amp ||= 0; e.phase ||= 0;
+    let last = performance.now();
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        e.amp += ((e.spinOn ? 1 : 0) - e.amp) * Math.min(1, dt * (e.spinOn ? 2 : 0.9));
+        e.phase += dt * 2 * Math.PI * e.part.sway;
+        // a little second wave on top, so it moves like a lace, not a stiff rod
+        e.t = e.amp * (Math.sin(e.phase) * 0.85 + Math.sin(e.phase * 2.3 + 1) * 0.15);
+        this._writePart(e);
+        globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+        if (!e.spinOn && e.amp < 0.01) { e.amp = 0; e.t = 0; this._writePart(e); this.anims.delete(id); resolve(true); return; }
+        this.anims.set(id, requestAnimationFrame(step));
+      };
+      this.anims.set(id, requestAnimationFrame(step));
+      if (on) setTimeout(() => resolve(true), 50);
     });
   }
 

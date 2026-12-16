@@ -413,6 +413,14 @@ export async function runAction(action, context = {}) {
       return parts.paint(String(action.partId), hex);
     }
 
+    case 'lock': {
+      // the car's central locking, a safe: lets visitors open a locked part (or locks it again)
+      const parts = window.FumocaParts; const to = ['lock', 'unlock', 'toggle'].includes(action.to) ? action.to : 'toggle';
+      const ok = parts?.setLocked?.(action.partId, to);
+      if (!ok) console.warn('[FumocaHotspotActions] lock action: no such part', action.partId);
+      return ok;
+    }
+
     case 'effect': {
       // smoke / steam / fizz placed in the scene: start or stop it
       const fx = window._fumocaFx || window.FumocaFx?.live;
@@ -424,7 +432,8 @@ export async function runAction(action, context = {}) {
       // TV / phone / car display: power, next and previous page
       const sc = window._fumocaScreens || window.FumocaScreensStudio;
       if (!sc) { console.warn('[FumocaHotspotActions] screen action: no interactive screen in this scene (Guide → screens with pages)'); return; }
-      const id = action.screenId || '*', op = ['power', 'on', 'off', 'next', 'prev'].includes(action.op) ? action.op : 'power';
+      const id = action.screenId || '*', op = ['power', 'on', 'off', 'next', 'prev', 'home'].includes(action.op) ? action.op : 'power';
+      if (op === 'home') return sc.home?.(id);
       if (op === 'next' || op === 'prev') return sc.step(id, op === 'next' ? 1 : -1);
       return sc.setPower(id, op === 'power' ? 'toggle' : op, { sound: !!action.sound });
     }
@@ -569,7 +578,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'screen', 'effect', 'paint', 'flash']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'screen', 'effect', 'lock', 'paint', 'flash']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);
