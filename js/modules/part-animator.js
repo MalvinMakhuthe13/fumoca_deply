@@ -57,7 +57,10 @@ export function normalizePart(p) {
       ...(type === 'bend' ? (() => {
         const ax = axis, raw = finite3(m.bendDir) ? m.bendDir : (Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
         const d = dot3(raw, ax), b = [raw[0] - ax[0] * d, raw[1] - ax[1] * d, raw[2] - ax[2] * d], bl = Math.hypot(...b) || 1;
-        return { bendDir: b.map(v => v / bl), length: num(m.length, 1e-6, 1e4, Math.max(...max.map((v, i) => v - min[i]))) };
+        // taught from a video, point by point: per frame, how much each joint bends (radians)
+        const ch = m.chain, frames = Array.isArray(ch?.frames) ? ch.frames.filter(r => Array.isArray(r) && r.length >= 1 && r.length <= 16 && r.every(Number.isFinite)).slice(0, 300) : [];
+        const chain = frames.length >= 2 && frames.every(r => r.length === frames[0].length) ? { n: frames[0].length + 1, frames: frames.map(r => r.map(v => Math.max(-Math.PI, Math.min(Math.PI, +v)))) } : null;
+        return { bendDir: b.map(v => v / bl), length: num(m.length, 1e-6, 1e4, Math.max(...max.map((v, i) => v - min[i]))), ...(chain ? { chain } : {}) };
       })() : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
@@ -358,6 +361,7 @@ export function posesAt(poses, t) {
  * a lace swinging, a cable curling, a strap flexing. Per point: apply(p), qAt(p).
  */
 export function bendTransform(m, t) {
+  if (m.chain?.frames?.length >= 2) return chainTransform(m, t);
   const a = m.axis, b = m.bendDir, c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const L = m.length || 1, theta = (m.angle * Math.PI / 180) * t, k = theta / L;
   const at = (p) => {
@@ -377,6 +381,41 @@ export function bendTransform(m, t) {
     // each splat turns with the chain where it sits
     qAt: (p) => axisAngleQuat(c, at(p).phi),
   };
+}
+
+/**
+ * A chain taught from a video: at openness t, the frame of the video that far
+ * through; every joint bends by what was seen there (a falling lace), the
+ * bend easing smoothly along each piece. Per point: apply(p), qAt(p).
+ */
+export function chainTransform(m, t) {
+  const a = m.axis, b = m.bendDir, c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const F = m.chain.frames, x = Math.max(0, Math.min(1, Math.abs(t))) * (F.length - 1), f0 = Math.floor(x), f1 = Math.min(F.length - 1, f0 + 1), fr = x - f0;
+  const sgn = t < 0 ? -1 : 1, rel = F[f0].map((v, j) => sgn * (v + (F[f1][j] - v) * fr));
+  // heading of each piece (cumulative), then a table along the chain: heading and where it has got to
+  const segs = rel.length, L = m.length || 1, N = 64, head = [], pos = [[0, 0]];
+  let acc = 0; const segHead = rel.map(r => (acc += r));
+  for (let k = 0; k <= N; k++) {
+    const s = k / N * segs, j = Math.min(segs - 1, Math.floor(s)), fj = s - j;
+    // ease from the previous piece's heading into this one's over the first half of the piece
+    const prev = j ? segHead[j - 1] : 0, h = prev + (segHead[j] - prev) * Math.min(1, fj * 2 + (j ? 0 : 1));
+    head.push(h);
+    if (k) { const hh = (head[k - 1] + h) / 2, ds = L / N; pos.push([pos[k - 1][0] + Math.cos(hh) * ds, pos[k - 1][1] + Math.sin(hh) * ds]); }
+  }
+  const at = (p) => {
+    const d = [p[0] - m.pivot[0], p[1] - m.pivot[1], p[2] - m.pivot[2]];
+    const u = dot3(d, a), w = dot3(d, b);
+    if (u <= 0) return { p, phi: 0 };
+    const kk = Math.min(N, u / L * N), k0 = Math.floor(kk), k1 = Math.min(N, k0 + 1), g = kk - k0;
+    const h = head[k0] + (head[k1] - head[k0]) * g;
+    let pu = pos[k0][0] + (pos[k1][0] - pos[k0][0]) * g, pw = pos[k0][1] + (pos[k1][1] - pos[k0][1]) * g;
+    if (u > L) { pu += Math.cos(h) * (u - L); pw += Math.sin(h) * (u - L); }
+    // the splat's own offset across the chain turns with it
+    const u2 = pu - Math.sin(h) * w, w2 = pw + Math.cos(h) * w;
+    const cc = d.map((v, i) => v - a[i] * u - b[i] * w);
+    return { p: [0, 1, 2].map(i => m.pivot[i] + a[i] * u2 + b[i] * w2 + cc[i]), phi: h };
+  };
+  return { q: [0, 0, 0, 1], apply: (p) => at(p).p, qAt: (p) => axisAngleQuat(c, at(p).phi) };
 }
 
 export function partTransform(part, t) {

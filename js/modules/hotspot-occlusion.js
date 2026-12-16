@@ -66,9 +66,12 @@ const soon = (ms = 1200) => { clearTimeout(timer); timer = setTimeout(build, ms)
 window.addEventListener('fumoca:fileLoaded', () => { state.shell = null; state.key = ''; soon(1500); });
 window.addEventListener('fumoca:viewerReady', () => soon(800));
 window.addEventListener('fumoca:collisionBuilt', () => soon(200));
-for (const ev of ['fumoca:splatsEdited', 'fumoca:splatsAdded']) window.addEventListener(ev, () => soon(1500));
+for (const ev of ['fumoca:splatsEdited', 'fumoca:splatsAdded', 'fumoca:splatAdded']) window.addEventListener(ev, () => soon(1500));
 // published page: the scene may already be up when this loads
 const poll = setInterval(() => { if (sceneMesh() || window.S?.alive?.length) { clearInterval(poll); soon(400); } }, 1000);
 setTimeout(() => clearInterval(poll), 120000);
 
-window.FumocaHotspotOcclusion = { isOccluded, setOcclusion, rebuild: rebuildOcclusion, get ready() { return !!state.shell; } };
+window.FumocaHotspotOcclusion = { isOccluded, setOcclusion, rebuild: rebuildOcclusion, get ready() { return !!state.shell; }, get shell() { return state.shell; }, get mesh() { return state.mesh; } };
+// tell whoever waits (the published page's camera) that the scan's surfaces are known
+const _readyPoll = setInterval(() => { if (state.shell) { clearInterval(_readyPoll); window.dispatchEvent(new CustomEvent('fumoca:surfacesReady')); } }, 500);
+setTimeout(() => clearInterval(_readyPoll), 180000);

@@ -34,6 +34,16 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
         <button type="button" class="ac-btn lime full" id="clBuild" style="margin-top:8px">🧱 Build collision</button>
         <div class="hint" id="clInfo" style="margin-top:6px"></div>
         <button type="button" class="ac-btn full" id="clShow" style="margin-top:6px" disabled>👁 Show collision (V)</button>
+        <div style="margin-top:8px;border-top:1px solid #2b313a;padding-top:8px">
+          <div class="hint">Fix the walls by hand: add an invisible wall where visitors shouldn't go (a glass door, an open window, a railing), or carve a way through (a doorway the scan closed up).</div>
+          <div class="btn-grid col2" style="margin-top:6px">
+            <button type="button" class="ac-btn full" id="clPaintAdd" disabled>🧱 Add walls</button>
+            <button type="button" class="ac-btn full" id="clPaintCut" disabled>⛏ Carve a way</button>
+          </div>
+          <div class="ctrl-row"><span class="ctrl-label">Brush</span><span class="ctrl-val" id="clBrushVal">3</span></div>
+          <input type="range" id="clBrush" min="1" max="12" value="3" style="width:100%">
+          <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn" id="clEditUndo" style="flex:1" disabled>↶ Undo last</button><button type="button" class="ac-btn" id="clEditClear" style="flex:1" disabled>Clear hand-made</button></div>
+        </div>
       </div>
     </div>
     <div class="section">
@@ -55,6 +65,7 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn full" id="clClear" disabled>✕ Clear balls</button>
         </div>
         <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="clOn"> Use it on the published page</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:6px" title="Even without building collision, visitors zoom right up to the scan but never through it"><input type="checkbox" id="clCamSolid" checked> Visitors' camera never goes through the scan (any scene)</label>
       </div>
     </div>`;
   const q = (s) => container.querySelector(s);
@@ -75,7 +86,7 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
     return normalizeCollision({
       enabled: q('#clOn').checked, mode: q('#clMode').value, detail: +q('#clDetail').value, solidness: +q('#clSolid').value, seed,
       cameraStops: q('#clCam').checked, walk: q('#clWalkOn').checked, balls: q('#clBallsOn').checked,
-      eye: +q('#clEye').value, ballSize: +q('#clBall').value, bounce: +q('#clBounce').value,
+      eye: +q('#clEye').value, ballSize: +q('#clBall').value, bounce: +q('#clBounce').value, edits,
     });
   }
   function labels() {
@@ -88,13 +99,52 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
     q('#clSeed').style.display = q('#clMode').value === 'object' ? 'none' : '';
   }
   function changed() { labels(); if (play) { const s = settings(); Object.assign(play.s, s); play.cameraStops = s.cameraStops; } window.dispatchEvent(new CustomEvent('fumoca:collisionChange')); }
-  function enable(on) { ['#clShow', '#clWalk', '#clBallMode', '#clThrow', '#clClear'].forEach(id => { q(id).disabled = !on; }); q('#clWalk').disabled = !on || q('#clMode').value === 'object'; }
+  function enable(on) { ['#clShow', '#clWalk', '#clBallMode', '#clThrow', '#clClear', '#clPaintAdd', '#clPaintCut'].forEach(id => { q(id).disabled = !on; }); q('#clWalk').disabled = !on || q('#clMode').value === 'object'; }
   function syncButtons() {
     q('#clShow').textContent = play?.showing ? '🙈 Hide collision (V)' : '👁 Show collision (V)';
     q('#clWalk').textContent = play?.walking ? '■ Stop walking' : '🚶 Try walking';
     q('#clBallMode').textContent = play?.ballMode ? '■ Stop throwing' : '⚽ Click to throw';
     q('#clBallMode').classList.toggle('lime', !!play?.ballMode); q('#clWalk').classList.toggle('lime', !!play?.walking);
   }
+  // hand-made walls
+  let edits = [], painting = null;
+  const paintBtns = () => {
+    q('#clPaintAdd').classList.toggle('lime', painting === 'add'); q('#clPaintCut').classList.toggle('lime', painting === 'remove');
+    q('#clPaintAdd').textContent = painting === 'add' ? '■ Stop adding' : '🧱 Add walls';
+    q('#clPaintCut').textContent = painting === 'remove' ? '■ Stop carving' : '⛏ Carve a way';
+    q('#clEditUndo').disabled = q('#clEditClear').disabled = !edits.length;
+  };
+  const setPaint = (m) => {
+    painting = painting === m ? null : m;
+    if (painting && play) { play.setShow(true); play._flash = false; syncButtons(); window.FumocaStudioHooks?.setMode?.('orbit'); status(painting === 'add' ? 'Click on the walls / floor to build up invisible walls (drag to paint).' : 'Click on the voxels to carve them away (drag to paint).'); }
+    paintBtns();
+  };
+  q('#clPaintAdd').addEventListener('click', () => setPaint('add'));
+  q('#clPaintCut').addEventListener('click', () => setPaint('remove'));
+  q('#clBrush').addEventListener('input', () => { q('#clBrushVal').textContent = q('#clBrush').value; });
+  let painterDown = false, lastPaint = 0;
+  const paintAt = (e) => {
+    if (!painting || !play) return;
+    const now = performance.now(); if (now - lastPaint < 45) return; lastPaint = now;
+    const hit = play.surfaceAt(e.clientX, e.clientY); if (!hit) return;
+    const r = +q('#clBrush').value, c = play.shell.cell;
+    // add on the surface's near side; carve into it
+    const p = hit.point.map((v, i) => v + hit.normal[i] * c * (painting === 'add' ? r * 0.6 : -r * 0.6));
+    const n = play.editAt(p, painting, r);
+    if (n) { edits.push({ op: painting, p, r }); changed(); paintBtns(); }
+  };
+  window.addEventListener('pointerdown', (e) => {
+    if (!painting || e.button !== 0) return;
+    const c = dom(), r = c?.getBoundingClientRect(); if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom || e.target !== c) return;
+    e.preventDefault(); e.stopPropagation(); painterDown = true; window.controls && (window.controls.enabled = false); paintAt(e);
+  }, true);
+  window.addEventListener('pointermove', (e) => { if (painterDown) paintAt(e); }, true);
+  const upPaint = () => { if (painterDown) { painterDown = false; if (window.controls) window.controls.enabled = true; } };
+  window.addEventListener('pointerup', upPaint, true); window.addEventListener('blur', upPaint);
+  q('#clEditUndo').addEventListener('click', () => { if (!edits.length || !play) return; edits.pop(); rebuildFromEdits(); });
+  q('#clEditClear').addEventListener('click', () => { edits = []; rebuildFromEdits(); });
+  async function rebuildFromEdits() { await build(); paintBtns(); changed(); }
+
   function stop() { play?.dispose(); play = null; window.FumocaCollision.play = null; enable(false); syncButtons(); }
 
   async function build() {
@@ -147,16 +197,20 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
   const api = { get: () => (q('#clOn').checked ? settings() : (seed || play ? { ...settings(), enabled: false } : null)), build, stop, play: null };
   window.FumocaCollision = api;
 
+  q('#clCamSolid').addEventListener('change', () => window.dispatchEvent(new CustomEvent('fumoca:collisionChange')));
+  window.FumocaCameraSolid = { get: () => q('#clCamSolid').checked };
   function load() {
     stop();
     const c = normalizeCollision(window._fumocaCurrentRecord?.meta?.present?.collision || window.__FUMOCA_PRESENT__?.collision);
     q('#clOn').checked = !!c?.enabled;
+    q('#clCamSolid').checked = (window._fumocaCurrentRecord?.meta?.present?.cameraSolid) !== false;
     if (c) {
       q('#clMode').value = c.mode; q('#clDetail').value = c.detail; q('#clSolid').value = c.solidness; seed = c.seed;
       q('#clCam').checked = c.cameraStops; q('#clWalkOn').checked = c.walk || c.mode === 'object'; q('#clBallsOn').checked = c.balls;
+      edits = c.edits || [];
       q('#clEye').value = c.eye; q('#clBall').value = c.ballSize; q('#clBounce').value = c.bounce;
-    } else seed = null;
-    labels();
+    } else { seed = null; edits = []; }
+    labels(); paintBtns?.();
   }
   window.addEventListener('fumoca:fileLoaded', load);
   load();

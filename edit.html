@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261216-list02"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261216-list04"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -887,7 +887,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         <div class="sec-head"><span class="sec-label">🩹 Repair · Fast Fill · Clone Stamp</span><span class="sec-badge">CPU</span></div>
         <div class="sec-body" id="repairBody"></div>
       </div>
-      <script type="module" src="js/modules/splat-repair-panel.js"></script>
+      <script type="module" src="js/modules/splat-repair-panel.js?v=20261216-list04"></script>
 
       <!-- GAP FILL / COLLECT FROM IMAGE -->
       <div class="section" id="sec-gapfill">
@@ -4513,7 +4513,14 @@ function _sphereShow(anchor, radius) {
   _sphereGizmo.position.copy(anchor); _sphereGizmo.scale.setScalar(radius); _sphereGizmo.visible = true;
 }
 function _sphereHide() { if (_sphereGizmo) _sphereGizmo.visible = false; }
-window.FumocaSphereBrush = { hide: _sphereHide, get gizmo() { return _sphereGizmo; } };
+window.FumocaSphereBrush = {
+  hide: _sphereHide, get gizmo() { return _sphereGizmo; },
+  /** A see-through wire ball (unit radius) in the scene: tools use it to show where they act. */
+  makeMarker(color = 0xc8ff00) {
+    const g = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1, 2)), new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.7, depthTest: false }));
+    g.renderOrder = 999; g.visible = false; scene.add(g); return g;
+  },
+};
 function selectSphereAtScreen(sx, sy, subtract = _sphereSubtract) {
   if (!S.positions || !S.alive) return 0;
   const anchor = _sphereAnchorAt(sx, sy);
@@ -5828,16 +5835,12 @@ renderer.domElement.addEventListener('pointerdown', e => {
   if (S.mode === 'magic') { window._smartSelectPending = true; _brushActive = false; S.dragging = false; return; }
   if (['move','scale-tool','rotate'].includes(S.mode)) {
     if (!selectedPointCount()) {
-      // Auto-select whole live cloud so Move is never a no-op
-      for (let i = 0; i < (S.alive?.length || 0); i++) {
-        if (S.alive[i] && !S.layerHidden?.[i]) S.selected[i] = 1;
-      }
-      if (!selectedPointCount()) {
-        showToast('Nothing to move', 'Load a splat first.', 'warn');
-        S.dragging = false; return;
-      }
-      setStatus(`Auto-selected ${selectedPointCount()} points for ${S.mode}`, 'ok');
+      // Never grab the whole scan by surprise: moving needs a selection (or the gizmo / Transform tab)
+      setStatus(`Select what to ${S.mode === 'move' ? 'move' : S.mode === 'rotate' ? 'turn' : 'scale'} first — nothing was changed`, 'warn');
+      S.dragging = false; _brushActive = false; return;
     }
+    // nothing moves until the pointer really travels (a long, still hold never drags)
+    S._moveArmed = false; S._movePressAt = { x, y };
     pushHistory(`${S.mode} selection`);
   }
   if (S.mode === 'brush-erase' || S.mode === 'brush-select' || S.mode === 'paint' || S.mode === 'smear' || S.mode === 'fill' || S.mode === 'sphere') {
@@ -5856,7 +5859,22 @@ renderer.domElement.addEventListener('pointerdown', e => {
   }
   renderLasso();
 });
+function _endStuckDrag(reason) {
+  if (!S.dragging && !_brushActive && !_gizmoGesture) return;
+  _brushActive = false; clearTimeout(_brushTimer);
+  if (_gizmoGesture) { try { endGizmoGesture(); } catch (_) { _gizmoGesture = false; } }
+  if (['move','scale-tool','rotate'].includes(S.mode) && S.dragging) { window.FumocaGaussianRenderer?.invalidateSort(); rebuildGeometry(); syncTransformGizmo(); captureGizmoTransform?.(); }
+  _xformPivot = null; _xformIndices = null;
+  S.dragging = false; S.dragStart = null; S.dragCurrent = null; S.lassoPoints = []; S._moveArmed = false;
+  renderLasso();
+  if (reason) console.info('[Studio] drag ended:', reason);
+}
+window.addEventListener('pointercancel', () => _endStuckDrag('cancelled'));
+window.addEventListener('blur', () => _endStuckDrag('window lost focus'));
+document.addEventListener('visibilitychange', () => { if (document.hidden) _endStuckDrag('tab hidden'); });
 window.addEventListener('pointermove', e => {
+  // the button was let go somewhere we didn't hear about (outside the window, over a popup): stop
+  if ((S.dragging || _brushActive) && e.pointerType === 'mouse' && e.buttons === 0) { _endStuckDrag('button released outside'); return; }
   const ring = $('brushRing');
   if (S.mode.includes('brush') || S.mode === 'paint' || S.mode === 'smear' || S.mode === 'fill') {
     ring.style.left = e.clientX + 'px'; ring.style.top = e.clientY + 'px';
@@ -5875,6 +5893,11 @@ window.addEventListener('pointermove', e => {
   if (S.mode === 'lasso') {
     const last = S.lassoPoints[S.lassoPoints.length - 1];
     if (!last || Math.hypot(last.x - x, last.y - y) > 4) S.lassoPoints.push({ x, y });
+  }
+  if (['move','scale-tool','rotate'].includes(S.mode) && S.dragStart && !S._moveArmed) {
+    const p0 = S._movePressAt || S.dragStart;
+    if (Math.hypot(x - p0.x, y - p0.y) < 6) return;   // still holding: nothing moves
+    S._moveArmed = true; S.dragStart = { x, y };
   }
   if (['move','scale-tool','rotate'].includes(S.mode) && S.dragStart) {
     const dx=x-S.dragStart.x, dy=y-S.dragStart.y;
@@ -7824,7 +7847,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list03"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list04"></script>
 <script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8516,7 +8539,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261216-list03');
+      await import('/js/modules/hotspot-pro.js?v=20261216-list04');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8825,7 +8848,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261216-list03')
+    import('./js/modules/parts-panel.js?v=20261216-list04')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -8848,7 +8871,7 @@ if (!window._fumocaBooted) {
   if (linkRoot) {
     import('./js/modules/link-panel.js?v=20261216-list02')
       .then((m) => m.mountLinkPanel(linkRoot, { onStatus: status }))
-      .then(() => import('./js/modules/compare-panel.js?v=20261216-list02'))
+      .then(() => import('./js/modules/compare-panel.js?v=20261216-list04'))
       .then((m) => m.mountComparePanel(linkRoot))
       .catch((e) => console.warn('[Studio] inside panel', e));
   }
@@ -8874,7 +8897,7 @@ if (!window._fumocaBooted) {
   // Solid scenes: collision shell, walk, bouncing balls.
   const solidRoot = document.getElementById('tab-solid');
   if (solidRoot) {
-    import('./js/modules/collision-panel.js?v=20261211-solid01')
+    import('./js/modules/collision-panel.js?v=20261216-list04')
       .then((m) => m.mountCollisionPanel(solidRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] solid panel', e));
   }
