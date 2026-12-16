@@ -59,10 +59,16 @@ const FumocaEmbedManager = (() => {
   }
 
   // ── Generate iframe snippet ───────────────────────────────────────
+  /** The embed link: by token when there is an embed row, else straight from the scene's id. */
+  function embedUrl(embed, splatRecord, base = location.origin) {
+    if (embed?.token) return `${base}/embed/player.html?token=${embed.token}`;
+    if (splatRecord?.id) return `${base}/embed/player.html?splatId=${encodeURIComponent(splatRecord.id)}`;
+    return '';
+  }
   function generateIframeSnippet(embed, splatRecord, options = {}) {
-    if (!embed?.token) return '';
     const base  = options.baseUrl || location.origin;
-    const url   = `${base}/embed/viewer.html?token=${embed.token}`;
+    const url   = embedUrl(embed, splatRecord, base);
+    if (!url) return '';
     const w     = options.width  || '100%';
     const h     = options.height || '520px';
     const title = escAttr(splatRecord?.title || 'Fumoca 3D Experience').replace(/--/g, '—');
@@ -81,8 +87,8 @@ const FumocaEmbedManager = (() => {
   }
 
   // ── Generate QR code data URL for the embed URL ───────────────────
-  async function generateQRDataUrl(embed, baseUrl) {
-    const url = `${baseUrl || location.origin}/embed/viewer.html?token=${embed?.token}`;
+  async function generateQRDataUrl(embed, baseUrl, splatRecord = null) {
+    const url = embedUrl(embed, splatRecord, baseUrl || location.origin);
     // made here: no outside QR service (Google's chart QR is switched off) and the link isn't sent anywhere
     return { qrUrl: qrDataUrl(url, { px: 6 }), qrSvg: qrSvg(url), targetUrl: url };
   }
@@ -106,10 +112,15 @@ const FumocaEmbedManager = (() => {
     if (!container || !splatRecord?.id) return;
 
     const sb     = window._fumocaSupabase;
-    const embed  = await getOrCreateEmbed(splatRecord);
+    // Studio scenes live in `splats`; the embeds table only takes the older NIF files, so making a
+    // token can fail. The embed then works straight from the scene's id (same player, same viewer).
+    const embed  = await getOrCreateEmbed(splatRecord).catch(() => null);
     const snippet = generateIframeSnippet(embed, splatRecord);
-    const { qrUrl, qrSvg: svg, targetUrl } = await generateQRDataUrl(embed);
-    const cta = normalizeCta(embed?.embed_config?.cta) || null;
+    const { qrUrl, qrSvg: svg, targetUrl } = await generateQRDataUrl(embed, null, splatRecord);
+    const metaCta = splatRecord?.meta?.present?.embedCta || splatRecord?.metadata?.present?.embedCta || window._fumocaEmbedCta;
+    const cta = normalizeCta(embed?.embed_config?.cta || metaCta) || null;
+    const visibility = splatRecord?.visibility || splatRecord?.meta?.visibility;
+    const isPrivate = visibility && visibility !== 'public';
 
     container.innerHTML = `
       <div class="embed-section">
@@ -118,6 +129,7 @@ const FumocaEmbedManager = (() => {
           style="width:100%;height:100px;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.1);
                  border-radius:10px;padding:10px;color:#c8ff00;font:12px monospace;resize:vertical;"></textarea>
         <button type="button" id="emCopy" class="ac-btn lime full" style="margin-top:6px;">📋 Copy embed code</button>
+        <div style="font-size:11px;margin-top:6px;color:${isPrivate ? '#ffb347' : 'rgba(255,255,255,.55)'}">${isPrivate ? '⚠ This scene is private: publish it as public so it shows on other websites.' : 'Works on any website (WordPress, Wix, Shopify, Squarespace: paste it into an HTML / embed block).'}</div>
       </div>
       <div class="embed-section" style="margin-top:12px;">
         <div class="sec-label">🛒 Button on the embed (what visitors do next)</div>
@@ -187,11 +199,16 @@ const FumocaEmbedManager = (() => {
     $('emCtaSave').addEventListener('click', async () => {
       const raw = read(), c = raw.kind ? normalizeCta(raw) : null;
       if (raw.kind && !c) { sync(); return; }
-      const next = { ...(embed.embed_config || {}), cta: c };
-      if (!c) delete next.cta;
-      const { error } = await sb.from('embeds').update({ embed_config: next, updated_at: new Date().toISOString() }).eq('id', embed.id);
-      if (error) { $('emCtaMsgOut').textContent = 'Could not save: ' + (error.message || error); return; }
-      embed.embed_config = next;
+      if (embed?.id) {
+        const next = { ...(embed.embed_config || {}), cta: c };
+        if (!c) delete next.cta;
+        const { error } = await sb.from('embeds').update({ embed_config: next, updated_at: new Date().toISOString() }).eq('id', embed.id);
+        if (error) { $('emCtaMsgOut').textContent = 'Could not save: ' + (error.message || error); return; }
+        embed.embed_config = next;
+      }
+      // also kept with the scene itself (the embed reads it from there when it has no token)
+      window._fumocaEmbedCta = c;
+      window.dispatchEvent(new CustomEvent('fumoca:embedCtaChange'));
       $('emCtaMsgOut').textContent = c ? '✓ Saved. The button shows on the embed now.' : '✓ Button removed.';
       _toast(c ? '🛒 Button saved' : 'Button removed');
     });
@@ -200,6 +217,7 @@ const FumocaEmbedManager = (() => {
     const stats = $('emStats');
     const row = (k, v) => { const d = document.createElement('div'); d.textContent = `${k}: `; const b = document.createElement('strong'); b.textContent = Number(v || 0).toLocaleString(); d.appendChild(b); return d; };
     try {
+      if (!embed?.token) throw new Error('no token');
       const { data, error } = await sb.rpc('embed_stats', { p_token: embed.token });
       if (error || !data?.[0]) throw error || new Error('no stats');
       const s0 = data[0];
@@ -208,7 +226,7 @@ const FumocaEmbedManager = (() => {
       if (s0.views) { const r = document.createElement('div'); r.style.color = '#c8ff00'; r.textContent = `${Math.round((s0.cta_clicks / s0.views) * 1000) / 10}% of viewers tapped the button`; stats.appendChild(r); }
     } catch (_) {
       stats.replaceChildren(row('Views', embed?.view_count));
-      const n = document.createElement('div'); n.style.cssText = 'font-size:11px;color:rgba(255,255,255,.45)'; n.textContent = 'Interaction and button counts appear once the embed-events database update is applied.'; stats.appendChild(n);
+      const n = document.createElement('div'); n.style.cssText = 'font-size:11px;color:rgba(255,255,255,.45)'; n.textContent = embed?.token ? 'Interaction and button counts appear once the embed-events database update is applied.' : 'Visitor counts for embeds need the embeds-table update (it only accepts older files today).'; stats.appendChild(n);
     }
   }
 
@@ -235,6 +253,7 @@ const FumocaEmbedManager = (() => {
   return {
     getOrCreateEmbed,
     generateIframeSnippet,
+    embedUrl,
     generateQRDataUrl,
     trackEmbedView,
     buildEmbedUI,

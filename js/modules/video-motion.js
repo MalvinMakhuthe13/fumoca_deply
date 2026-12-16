@@ -303,9 +303,50 @@ export function learnOpening(frames, box, { fps = 30, minPoints = 8, moveEps = 0
   const curve = toPartCurve(samples, { tol: 0.012 });
   return {
     samples, curve, path,
+    // when the motion happens in the video (seconds): the sound of that moment goes with it
+    start: +(a / fps).toFixed(3), end: +(b / fps).toFixed(3),
     quality: { cutAt: cutAt != null ? +(cutAt / fps).toFixed(2) : null, measure, turnedDeg: +turned.toFixed(1), points: firstPart, lostFrames: lost, frames: frames.length, shake: +(shakeSum / frames.length).toFixed(2), travel: +travel.toFixed(1),
       ok: lost < frames.length * 0.2 },
   };
+}
+
+// ── the sound of the moment: the video's own audio, cut to the motion ─────
+/** Mono 16-bit WAV from float samples. */
+export function encodeWav(samples, rate) {
+  const n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Uint8Array(buf);
+}
+/**
+ * Cut the video's sound from `start` to `end` seconds (a little before, a
+ * little after, faded), as a small WAV data URL. null when the video is silent.
+ */
+export async function soundFromVideo(file, start, end, { before = 0.15, after = 0.7, rate = 22050, maxBytes = 1_400_000 } = {}) {
+  const AC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const ACtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AC || !ACtx) return null;
+  const ctx = new ACtx();
+  let audio;
+  try { audio = await ctx.decodeAudioData(await file.arrayBuffer()); } catch (_) { ctx.close?.(); return null; }
+  ctx.close?.();
+  const t0 = Math.max(0, start - before), t1 = Math.min(audio.duration, Math.max(end, start + 0.2) + after);
+  const secs = Math.min(t1 - t0, (maxBytes - 44) / 2 / rate);
+  if (!(secs > 0.05)) return null;
+  // mix down to mono and resample with an offline render
+  const off = new AC(1, Math.ceil(secs * rate), rate), src = off.createBufferSource();
+  src.buffer = audio; src.connect(off.destination); src.start(0, t0, secs);
+  const out = (await off.startRendering()).getChannelData(0);
+  let peak = 0; for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+  if (peak < 0.01) return null;   // silent
+  // short fades so it starts and stops cleanly
+  const f = Math.floor(rate * 0.03);
+  for (let i = 0; i < f; i++) { out[i] *= i / f; out[out.length - 1 - i] *= i / f; }
+  const wav = encodeWav(out, rate);
+  let bin = ''; for (let i = 0; i < wav.length; i += 0x8000) bin += String.fromCharCode.apply(null, wav.subarray(i, i + 0x8000));
+  return { dataUrl: 'data:audio/wav;base64,' + btoa(bin), seconds: secs, peak };
 }
 
 // ── browser: a video file → small grey frames ─────────────────────────────

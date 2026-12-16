@@ -5,7 +5,7 @@ self.onmessage = (e) => {
   const { frames, box, fps } = e.data || {};
   try {
     const res = learnOpening(frames, box, { fps, onProgress: (p) => self.postMessage({ progress: p }) });
-    self.postMessage({ done: true, curve: res.curve, quality: res.quality, samples: res.samples });
+    self.postMessage({ done: true, curve: res.curve, quality: res.quality, samples: res.samples, start: res.start, end: res.end });
   } catch (err) {
     self.postMessage({ error: String(err?.message || err) });
   }

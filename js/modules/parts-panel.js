@@ -8,7 +8,7 @@ import { PartAnimator, normalizeParts, suggestHinge, cellsFromIndices, MAX_SOUND
 import './part-effects.js';   // sounds and mist for parts
 import { regionFromPoints } from './food-pick.js';
 import { toPartCurve } from './motion-recorder.js';
-import { framesFromVideo, learnOpening, loadFeels, saveFeel } from './video-motion.js';
+import { framesFromVideo, learnOpening, loadFeels, saveFeel, soundFromVideo } from './video-motion.js';
 import { KITS, kitHotspot } from './product-kits.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,6 +41,7 @@ const KINDS = {
   snackTear: { label: '🥨 Snack bag top (tears open)', name: 'Bag top', type: 'hinge', side: 'left', axisKey: 'z', angle: -150, ease: 'ease-out', duration: 0.9, sound: 'zip' },
   snackPiece: { label: '🥨 Chip / sweet (taken out)', name: 'Chip', type: 'pick', food: { utensil: 'none', hold: 'top', lift: 1.5, dist: 0.25, angle: 18, droop: 0.02, stretch: 0, zone: 0 }, ease: 'ease-in-out', duration: 1.6 },
   canRing:  { label: '🥤 Can ring pull (crack + fizz)', name: 'Ring pull', type: 'hinge', side: 'back', axisKey: 'x', angle: -75, ease: 'spring', duration: 0.6, sound: 'click', mist: { dir: 'up', color: '#ffffff', amount: 0.45, spread: 12 } },
+  propeller: { label: '🚁 Propeller / fan (spins while on)', name: 'Propeller', type: 'twist', side: 'center', axisKey: 'y', angle: 360, liftFrac: 0, ease: 'linear', duration: 1, sound: 'whoosh', spin: 420 },
   bottleCap: { label: '🍾 Fizzy bottle cap (twist + fizz)', name: 'Bottle cap', type: 'twist', side: 'center', axisKey: 'y', angle: -720, liftFrac: 1.3, ease: 'ease-in-out', duration: 1.4, sound: 'whoosh', mist: { dir: 'up', color: '#ffffff', amount: 0.4, spread: 14 } },
   // beauty: lipstick cap off, bullet twists up; compact flips open; pump squirts
   lipstickCap: { label: '💄 Lipstick cap (pulls off)', name: 'Lipstick cap', type: 'lift', side: 'center', axisKey: 'y', angle: 0, liftSpanFrac: 1.1, ease: 'ease-out', duration: 0.8, sound: 'click' },
@@ -101,6 +102,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
           <div id="ptVidResult" style="display:none;margin-top:6px">
             <canvas id="ptVidGraph" width="300" height="80" style="width:100%;background:#11151a;border-radius:8px"></canvas>
             <div class="hint" id="ptVidInfo"></div>
+            <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:4px 0"><input type="checkbox" id="ptVidSound" checked> Take the sound of that moment from the video too</label>
             <button type="button" class="ac-btn lime full" id="ptVidUse">Use on this part</button>
             <div class="hint" id="ptVidUseHint" style="display:none">Pick or make a part below to use it on, or save it as a feel.</div>
             <div style="display:flex;gap:6px;margin-top:4px"><input id="ptVidName" class="ac-input" placeholder="Name this feel (e.g. Car door)" maxlength="40" style="flex:1;padding:6px 8px"><button type="button" class="ac-btn" id="ptVidSave">Save feel</button></div>
@@ -575,6 +577,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     if (group !== null) { part.group = group; part.order = order ?? 0; }
     if (base.sound) part.sound = base.sound;
     if (base.springBack) part.springBack = true;
+    if (base.spin) { part.spin = base.spin; part.motion.lift = 0; }
     if (base.mist) part.effect = mistFrom(sel.box, base.mist === true ? {} : base.mist);
     if (base.autoPath) part.motion.points = seamPath(part);
     parts = normalizeParts([...parts, part]).map(p => (p.id === part.id ? { ...p, motion: { ...p.motion, side: part.motion.side, axisKey: part.motion.axisKey } } : p));
@@ -682,7 +685,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     status(`Acted opening saved: ${curve.duration.toFixed(1)} s. Press ▶ Open / close to watch it.`);
   });
   // ── Learn it from a video ──
-  let vid = null, vidBox = null, learned = null;
+  let vid = null, vidBox = null, learned = null, learnedAt = null;
   function applyCurve(curve, label) {
     if (!editing || !curve) return;
     editing.motion = { ...editing.motion, curve };
@@ -727,7 +730,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     try {
       const r = await framesFromVideo(file, { fps: 30, size: 288, maxSeconds: 8, onProgress: p => status(`Reading the video… ${Math.round(p * 100)}%`) });
       const img = new Image(); img.src = r.firstImage; await img.decode();
-      vid = { ...r, img };
+      vid = { ...r, img, file };
       const cv = q('#ptVidCanvas'); cv.width = r.width; cv.height = r.height;
       q('#ptVidStage').style.display = ''; drawVid();
       status(`${r.frames.length} frames${r.truncated ? ' (first 8 s)' : ''}. Now drag a box around the part that moves.`);
@@ -769,7 +772,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     try {
       const res = await learnInWorker(vid.frames, vidBox, vid.fps);
       if (!res.curve) throw new Error('No clear opening found: film it from closed to fully open.');
-      learned = res.curve;
+      learned = res.curve; learnedAt = { start: res.start, end: res.end };
       q('#ptVidResult').style.display = ''; drawGraph(learned);
       const qa = res.quality;
       q('#ptVidInfo').textContent = `${learned.duration.toFixed(1)} s · ${qa.measure === 'turn' ? `turns ${Math.round(qa.turnedDeg)}°` : `moves ${Math.round(qa.travel)} px`} in the video · ${qa.points} points followed${qa.cutAt != null ? ` · the video cuts to another shot at ${qa.cutAt.toFixed(1)} s, so it used up to there` : ''}${qa.ok ? '' : ' · the part was hard to follow for a while: check the curve looks right'}`;
@@ -848,7 +851,18 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     const sec = q('#ptVidSec'); sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     sec.classList.remove('fumoca-flash'); void sec.offsetWidth; sec.classList.add('fumoca-flash');
   });
-  q('#ptVidUse').addEventListener('click', () => applyCurve(learned, 'Learned'));
+  q('#ptVidUse').addEventListener('click', async () => {
+    applyCurve(learned, 'Learned');
+    // the video's own sound at that moment (a door's clunk, a cap's pop) plays with the motion
+    if (!q('#ptVidSound').checked || !vid?.file || !learnedAt || !editing) return;
+    status('Taking the sound of that moment from the video…');
+    try {
+      const snd = await soundFromVideo(vid.file, learnedAt.start, learnedAt.end);
+      if (!snd) { status('Learned. (The video has no sound at that moment, so the part keeps its own.)'); return; }
+      setPartFields({ soundFile: { name: `From the video (${snd.seconds.toFixed(1)} s)`, dataUrl: snd.dataUrl, on: 'open', volume: 0.9 } });
+      status(`Learned the motion and its sound (${snd.seconds.toFixed(1)} s from the video). They play together.`);
+    } catch (e) { status('Learned the motion; the sound could not be read: ' + (e.message || e)); }
+  });
   q('#ptVidSave').addEventListener('click', () => {
     if (!learned) return;
     const name = q('#ptVidName').value.trim() || editing?.name || 'Learned';

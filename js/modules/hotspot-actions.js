@@ -413,6 +413,13 @@ export async function runAction(action, context = {}) {
       return parts.paint(String(action.partId), hex);
     }
 
+    case 'effect': {
+      // smoke / steam / fizz placed in the scene: start or stop it
+      const fx = window._fumocaFx || window.FumocaFx?.live;
+      if (!fx) { console.warn('[FumocaHotspotActions] effect action: no effects in this scene (Parts → Smoke, steam, fizz)'); return; }
+      return fx.trigger(action.fxId, ['on', 'off'].includes(action.to) ? action.to === 'on' : 'toggle');
+    }
+
     case 'screen': {
       // TV / phone / car display: power, next and previous page
       const sc = window._fumocaScreens || window.FumocaScreensStudio;
@@ -562,7 +569,7 @@ export function validateActions(actions) {
     return { valid: false, errors: ['actions must be an array'] };
   }
   const KNOWN = new Set(['audio', 'audio_stop', 'video', 'link',
-    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'screen', 'paint', 'flash']);
+    'nested_splat', 'info', 'state', 'fly', 'multi', 'animate', 'part', 'lighting', 'explode', 'walk', 'balls', 'screen', 'effect', 'paint', 'flash']);
   actions.forEach((a, idx) => {
     if (!a || typeof a !== 'object') {
       errors.push(`[${idx}] action entry is not an object`);

@@ -598,7 +598,7 @@ class DevicePreviewController {
           fov: camera.fov,
         };
       }
-      const { ViewController } = await import('./view-settings.js?v=20261203-devices02');
+      const { ViewController } = await import('./view-settings.js?v=20261216-list02');
       this._viewPreview?.dispose?.();
       this._viewPreview = new ViewController(THREE, camera, controls, settings, {
         domElement: window.renderer?.domElement || controls.domElement,

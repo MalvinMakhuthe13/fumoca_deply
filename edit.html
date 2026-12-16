@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261216-list01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261216-list02"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -1101,6 +1101,19 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
                 <input id="measureKnownLength" type="number" min="0.000001" step="any" placeholder="Known length" aria-label="Known real-world length" style="min-width:0;flex:1;padding:6px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
                 <button type="button" class="ac-btn" id="calibrateMeasureBtn">Calibrate</button>
               </div>
+              <div style="display:flex;gap:6px;align-items:center;margin:4px 0">
+                <select id="measurePreset" title="Measure one of these in the scan, pick it, and every size becomes real" style="flex:1;min-width:0;padding:5px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text)">
+                  <option value="">I measured a known thing…</option>
+                  <option value="2.03|m">Door height — 2.03 m</option>
+                  <option value="0.82|m">Door width — 0.82 m</option>
+                  <option value="0.65|m">Car wheel with tyre — 65 cm</option>
+                  <option value="0.297|m">A4 page, long side — 29.7 cm</option>
+                  <option value="8.56|cm">Bank card, long side — 8.56 cm</option>
+                  <option value="12.2|cm">Cool-drink can height — 12.2 cm</option>
+                  <option value="22|cm">Brick length — 22 cm</option>
+                </select>
+              </div>
+              <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:4px 0" title="Phone LiDAR / AR scanners (Polycam, Scaniverse, Luma on iPhone Pro, KIRI LiDAR) save real metres"><input type="checkbox" id="measureMetric"> This scan is already in real metres (LiDAR / AR phone scan)</label>
               <div class="hint" id="measureCalibrationStatus">Uncalibrated — distances display in source units.</div>
               <div id="measurementsList" class="hint">No measurements yet.</div>
               <div class="btn-grid col2" style="margin-top:6px">
@@ -3141,6 +3154,12 @@ function parseSplat(buffer) {
   return { positions, colors, opacity, scale, scaleXYZ, rotation, hasSourceColor: true, count };
 }
 function parsePLY(buffer) {
+  // which app made it: LiDAR / AR phone scanners write real metres
+  try {
+    const head = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(4096, buffer.byteLength)));
+    const m = head.slice(0, head.indexOf('end_header') + 1 || 4096).match(/\b(Polycam|Scaniverse|KIRI|Luma ?AI|3d ?Scanner ?App|Record3D|SiteScape|Niantic)\b/i);
+    S.metricApp = m ? m[1] : null;
+  } catch (_) { S.metricApp = null; }
   let geo;
   let sourceRgbTypes = null; // must be outside try — used after parse
   try {
@@ -5656,6 +5675,23 @@ $('calibrateMeasureBtn')?.addEventListener('click',()=>{
   $('measureCalibrationStatus').textContent=`Calibrated from the latest measurement: ${sourceDistance.toPrecision(4)} source units = ${known} ${unit}.`;
   renderMeasurementList();renderMeasurementOverlay();showToast('Scale calibrated',`Measurements now use ${unit}.`,'ok');
 });
+$('measurePreset')?.addEventListener('change',()=>{
+  const v=$('measurePreset').value; if(!v) return;
+  const [len,unit]=v.split('|'); $('measureKnownLength').value=len; $('measureUnit').value=unit;
+  $('measurePreset').value='';
+  $('calibrateMeasureBtn').click();
+});
+$('measureMetric')?.addEventListener('change',()=>{
+  if($('measureMetric').checked){ $('measureMultiplier').value='1'; $('measureUnit').value='m'; $('measureCalibrationStatus').textContent='Real size: this scan is in metres, so every measurement is true at any zoom.'; }
+  else $('measureCalibrationStatus').textContent='Uncalibrated — distances display in source units.';
+  $('measureMultiplier').dispatchEvent(new Event('input')); renderMeasurementList(); renderMeasurementOverlay();
+});
+// a scan from a LiDAR / AR app says so in its file: then it is already in metres
+window.addEventListener('fumoca:fileLoaded',()=>{
+  const app=S.metricApp; S.metricApp=null; if(!app||!$('measureMetric')) return;
+  $('measureMetric').checked=true; $('measureMetric').dispatchEvent(new Event('change'));
+  $('measureCalibrationStatus').textContent=`Real size: made with ${app}, which saves real metres.`;
+});
 $('clearMeasurementsBtn')?.addEventListener('click',()=>{S.measurements=[];S.measurementStart=null;renderMeasurementList();renderMeasurementOverlay();showToast('Measurements cleared');});
 
 // ─── POINTER EVENTS ──────────────────────────────────────────────────────────
@@ -7772,7 +7808,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/auto-fix.js"></script>
 <script type="module" src="js/modules/visual-fx.js"></script>
 <script type="module" src="js/modules/asset-parts.js"></script>
-<script type="module" src="js/modules/embed-manager.js"></script>
+<script type="module" src="js/modules/embed-manager.js?v=20261216-list02"></script>
 <script type="module" src="js/modules/mobile-asset.js"></script>
 <script type="module" src="js/modules/hybrid-tri-splat.js"></script>
 <script type="module" src="js/modules/ai-clean-v2.js"></script>
@@ -7788,7 +7824,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list01"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list02"></script>
 <script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8480,7 +8516,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261216-list01');
+      await import('/js/modules/hotspot-pro.js?v=20261216-list02');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8789,11 +8825,13 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261127-free01')
+    import('./js/modules/parts-panel.js?v=20261216-list02')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
       .then((m) => m.mountMotionExtras(partsRoot, { onStatus: status }))
+      .then(() => import('./js/modules/fx-panel.js?v=20261216-list02'))
+      .then((m) => m.mountFxPanel(partsRoot))
       .catch((e) => console.warn('[Studio] parts panel', e));
   }
 
@@ -8808,8 +8846,10 @@ if (!window._fumocaBooted) {
   // Link a second scan (inside / doors open) and reveal it with the doors.
   const linkRoot = document.getElementById('tab-link');
   if (linkRoot) {
-    import('./js/modules/link-panel.js?v=20261127-states02')
+    import('./js/modules/link-panel.js?v=20261216-list02')
       .then((m) => m.mountLinkPanel(linkRoot, { onStatus: status }))
+      .then(() => import('./js/modules/compare-panel.js?v=20261216-list02'))
+      .then((m) => m.mountComparePanel(linkRoot))
       .catch((e) => console.warn('[Studio] inside panel', e));
   }
 
@@ -8825,7 +8865,9 @@ if (!window._fumocaBooted) {
   import('./js/modules/measure-studio.js?v=20261216-list01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
-  import('./js/modules/selection-colour.js?v=20261216-list01')
+  import('./js/modules/piece-grow.js?v=20261216-list02')
+    .then((m) => m.mountPieceGrow(document.getElementById('tab-select')))
+    .then(() => import('./js/modules/selection-colour.js?v=20261216-list01'))
     .then((m) => m.mountSelectionColour(document.getElementById('tab-select')))
     .catch((e) => console.warn('[Studio] selection colour', e));
 
@@ -8846,7 +8888,10 @@ if (!window._fumocaBooted) {
       // a clip of the same place, laid onto the scan with depth (after the handoff panel fills the tab)
       .then(() => import('./js/modules/video-match-panel.js?v=20261216-list01'))
       .then((m) => m.mountVideoMatch(handoffRoot))
-      .catch((e) => console.warn('[Studio] video match', e));
+      .catch((e) => console.warn('[Studio] video match', e))
+      .then(() => import('./js/modules/camera-path-panel.js?v=20261216-list02'))
+      .then((m) => m.mountCameraPath(handoffRoot))
+      .catch((e) => console.warn('[Studio] camera path', e));
   }
 
   // Single photo → living photo (no AI). Replaces the old AI-first panel.

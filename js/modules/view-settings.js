@@ -48,6 +48,29 @@ export function fitFactor(framedAspect, screenAspect) {
   return Math.max(1, framedAspect / screenAspect);
 }
 
+/**
+ * The distance at which a box (the subject) just fits the screen, looking at
+ * `target` from direction `back` (unit, target → camera), for a vertical lens
+ * `fovDeg` and screen shape `aspect`. Works on any screen: tall phones, wide
+ * desktops, square embeds.
+ */
+export function boxFitDistance(box, target, back, up, fovDeg, aspect, pad = 1.08) {
+  const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const f = norm(back.map(v => -v));                       // looking direction
+  let r = norm(cross(f, up)); if (!Number.isFinite(r[0]) || Math.hypot(...cross(f, up)) < 1e-6) r = norm(cross(f, [0, 0, 1]));
+  const u = cross(r, f);
+  const tv = Math.tan((fovDeg * Math.PI / 180) / 2), th = tv * aspect;
+  let need = 0;
+  for (const x of [box.min[0], box.max[0]]) for (const y of [box.min[1], box.max[1]]) for (const z of [box.min[2], box.max[2]]) {
+    const p = [x - target[0], y - target[1], z - target[2]];
+    const toward = dot(p, back);                            // how far this corner sticks out toward the camera
+    need = Math.max(need, toward + Math.abs(dot(p, r)) * pad / th, toward + Math.abs(dot(p, u)) * pad / tv);
+  }
+  return need;
+}
+
 /** Embed / website overrides from the page URL. */
 export function viewSettingsFromUrl(search, base = null) {
   const q = new URLSearchParams(search || '');
@@ -113,7 +136,7 @@ export class ViewController {
       camera.lookAt(new THREE.Vector3(...s.startView.target));
     }
     const target = controls.target || new THREE.Vector3();
-    this._fit = s.fitScreens && s.startView?.aspect ? fitFactor(s.startView.aspect, camera.aspect) : 1;
+    this._fit = this._fitFor(camera.aspect);
     if (this._fit !== 1) camera.position.sub(target).multiplyScalar(this._fit).add(target);
     this._aspect = camera.aspect;
     const dist = camera.position.distanceTo(target) || 1;
@@ -145,8 +168,8 @@ export class ViewController {
     if (!c || !this.startDistance) return false;
     let changed = false;
     // the screen changed shape (phone turned, window resized): keep it fitting
-    if (s.fitScreens && s.startView?.aspect && this.camera?.aspect && this.camera.aspect !== this._aspect) {
-      const f = fitFactor(s.startView.aspect, this.camera.aspect), k = f / (this._fit || 1);
+    if (s.fitScreens && s.startView?.aspect && this.camera?.aspect && (this.camera.aspect !== this._aspect || this._boxKey !== globalThis._fumocaSubjectBox?.key)) {
+      const f = this._fitFor(this.camera.aspect), k = f / (this._fit || 1);
       this._aspect = this.camera.aspect;
       if (Math.abs(k - 1) > 1e-6 && c.target) {
         this.startDistance *= k; this._fit = f;
@@ -170,6 +193,27 @@ export class ViewController {
     if ('maxDistance' in c && c.maxDistance !== hi) { c.maxDistance = hi; changed = true; }
     if (changed) c.update?.();
     return changed;
+  }
+
+  /**
+   * How much to move back (>1) or in (<1) so the subject fills this screen the
+   * way it filled the screen it was framed on. Uses the subject's real size
+   * when known (so a wide cap on a tall phone isn't lost, and a phone framing
+   * isn't tiny on a desktop); otherwise the plain width rule.
+   */
+  _fitFor(aspect) {
+    const s = this.s, sv = s.startView;
+    if (!s.fitScreens || !sv?.aspect || !(aspect > 0)) return 1;
+    const box = globalThis._fumocaSubjectBox;
+    this._boxKey = box?.key;
+    if (!box) return fitFactor(sv.aspect, aspect);
+    const back = [sv.position[0] - sv.target[0], sv.position[1] - sv.target[1], sv.position[2] - sv.target[2]];
+    const dist = Math.hypot(...back); if (!(dist > 0)) return 1;
+    const b = back.map(v => v / dist), fov = sv.fov || this.camera?.fov || 50;
+    const was = boxFitDistance(box, sv.target, b, sv.up, fov, sv.aspect), now = boxFitDistance(box, sv.target, b, sv.up, fov, aspect);
+    if (!(was > 0) || !(now > 0)) return fitFactor(sv.aspect, aspect);
+    // the creator's own closeness (tight, loose) carried over, measured against a perfect fit
+    return Math.min(4, Math.max(0.5, now / was));
   }
 
   /** Know when a visitor is touching the controls (vs. a scripted camera move). */

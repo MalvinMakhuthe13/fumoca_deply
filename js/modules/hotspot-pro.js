@@ -674,9 +674,50 @@ function projectWorldToScreen(wx, wy, wz) {
   } catch (_) { return null; }
 }
 
+// ── Points pinned to moving parts ──
+// A hotspot on a door goes with the door: it follows the nearest splat of a
+// moving part (open, explode, picked up), so it never floats where the door was.
+const _pins = new Map();   // id → { key, idx | -1 }
+function _sceneMeshAndAnimator() {
+  const sg = window.FumocaSparkGaussian;
+  const mesh = window._fumocaPublishedSparkMesh || (sg?.isEnabled?.() ? sg.getMesh?.() : null);
+  const a = mesh ? globalThis._fumocaPartAnimatorByMesh?.get?.(mesh) : null;
+  return { mesh, a };
+}
+function _pinnedWorld(h) {
+  const { mesh, a } = _sceneMeshAndAnimator();
+  if (!mesh || !a?.parts?.size || !a.posed || !a.rest) return null;
+  const key = `${h.wx},${h.wy},${h.wz}:${a.parts.size}:${a.rest.count}`;
+  let pin = _pins.get(h.id);
+  if (!pin || pin.key !== key) {
+    mesh.updateMatrixWorld(true);
+    const l = new THREE.Vector3(+h.wx, +h.wy, +h.wz).applyMatrix4(mesh.matrixWorld.clone().invert());
+    const P = a.rest.positions;
+    // how close counts as "on the part": a small share of the scan's size
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < a.rest.count; i += 97) for (let k = 0; k < 3; k++) { const v = P[i * 3 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+    const reach = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.03;
+    let best = -1, bd = reach * reach;
+    for (const e of a.parts.values()) for (const i of e.members) {
+      const dx = P[i * 3] - l.x, dy = P[i * 3 + 1] - l.y, dz = P[i * 3 + 2] - l.z, d = dx * dx + dy * dy + dz * dz;
+      if (d < bd) { bd = d; best = i; }
+    }
+    pin = { key, idx: best }; _pins.set(h.id, pin);
+  }
+  if (pin.idx < 0) return null;
+  const i = pin.idx, R = a.rest.positions, Q = a.posed;
+  const dx = Q[i * 3] - R[i * 3], dy = Q[i * 3 + 1] - R[i * 3 + 1], dz = Q[i * 3 + 2] - R[i * 3 + 2];
+  if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < 1e-7) return null;
+  mesh.updateMatrixWorld(true);
+  const d = new THREE.Vector3(dx, dy, dz).transformDirection(mesh.matrixWorld).multiplyScalar(new THREE.Vector3().setFromMatrixScale(mesh.matrixWorld).x || 1);
+  return [+h.wx + d.x, +h.wy + d.y, +h.wz + d.z];
+}
+
 function getRenderPosition(h) {
   const hasWorldAnchor = [h.wx, h.wy, h.wz].every(v => v != null && Number.isFinite(Number(v)));
-  const projected = projectWorldToScreen(h.wx, h.wy, h.wz);
+  const moved = hasWorldAnchor ? _pinnedWorld(h) : null;
+  const projected = moved ? projectWorldToScreen(...moved) : projectWorldToScreen(h.wx, h.wy, h.wz);
+  if (projected && moved) projected.moved = true;
   if (projected && !projected.behind) {
     state.worldProjectionEnabled = true;
     return projected;
@@ -1355,7 +1396,7 @@ function renderHotspots() {
     }
     const pos = getRenderPosition(h), el = m.el;
     // a point hidden behind the object, off camera, or whose scene is gone fades away
-    const away = pos.behind || !_sceneShown() || (state.occlude && !(state.placeMode || state.draft?.id === h.id) && isOccluded(h, _hsCamera(), THREE));
+    const away = pos.behind || !_sceneShown() || (state.occlude && !pos.moved && !(state.placeMode || state.draft?.id === h.id) && isOccluded(h, _hsCamera(), THREE));
     const left = `${pos.x}%`, top = `${pos.y}%`;
     if (el.style.left !== left) el.style.left = left;
     if (el.style.top !== top) el.style.top = top;
@@ -1839,14 +1880,15 @@ async function commitHotspotEditor() {
     if (exp && !(/^(walk|balls):/.test(exp) && ![state.draft.wx, state.draft.wy, state.draft.wz].every(v => Number.isFinite(+v) && v !== null))) {
       const [kind, ...rest] = exp.split(':'); const ref = rest.join(':');
       const here = [state.draft.wx, state.draft.wy, state.draft.wz].map(Number);
-      const action = kind === 'screen' ? { type: 'screen', op: rest[0] || 'power', screenId: rest.slice(1).join(':') || '*', sound: true }
+      const action = kind === 'effect' ? { type: 'effect', fxId: ref, to: 'toggle' }
+        : kind === 'screen' ? { type: 'screen', op: rest[0] || 'power', screenId: rest.slice(1).join(':') || '*', sound: true }
         : kind === 'walk' ? { type: 'walk', point: here }
         : kind === 'balls' ? { type: 'balls', point: here, count: 5 }
         : kind === 'explode' ? { type: 'explode', to: 'toggle' }
         : kind === 'part' ? { type: 'part', partId: ref, to: 'toggle' }
         : kind === 'lamp' ? { type: 'lighting', lampId: ref, to: 'toggle' }
         : { type: 'lighting', mood: ref };
-      const icon = kind === 'screen' ? (rest[0] === 'power' ? '⏻' : rest[0] === 'next' ? '▶' : '◀') : kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
+      const icon = kind === 'effect' ? '💨' : kind === 'screen' ? (rest[0] === 'power' ? '⏻' : rest[0] === 'next' ? '▶' : '◀') : kind === 'walk' ? '🚶' : kind === 'balls' ? '⚽' : kind === 'explode' ? '💥' : kind === 'part' ? '🚪' : kind === 'lamp' ? '💡' : '🎨';
       const opt = _experienceOptions().find(o => o.v === exp);
       kept.push({ id: 'exp_' + Date.now().toString(36), fromExperience: true, icon, label: expLabel || opt?.l || 'Interact', action });
     }
@@ -1925,6 +1967,7 @@ function _experienceOptions() {
   const partList = window.FumocaParts?.list?.() || [];
   for (const p of partList) opts.push({ v: 'part:' + p.id, l: `Open / close: ${p.name}` });
   if (partList.length > 1) opts.push({ v: 'explode:all', l: '💥 Exploded view (all parts apart / together)' });
+  for (const f of (window.FumocaFx?.list?.() || [])) opts.push({ v: `effect:${f.id}`, l: `💨 Start / stop: ${f.name}` });
   const tvs = (window.FumocaTutorial?.getTutorial?.()?.screens || window.__FUMOCA_PRESENT__?.tutorial?.screens || []).filter(sc => sc?.pages?.length);
   for (const sc of tvs) opts.push(
     { v: `screen:power:${sc.id}`, l: `📺 ${sc.name}: power on / off` },
@@ -1939,7 +1982,7 @@ function _experienceOptions() {
 }
 function _experienceFieldsHtml(h) {
   const current = (h.actions || []).find(a => a?.fromExperience)?.action;
-  const sel = current?.type === 'screen' ? `screen:${current.op}:${current.screenId}` : current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
+  const sel = current?.type === 'effect' ? `effect:${current.fxId}` : current?.type === 'screen' ? `screen:${current.op}:${current.screenId}` : current?.type === 'walk' ? 'walk:here' : current?.type === 'balls' ? 'balls:here' : current?.type === 'explode' ? 'explode:all' : current?.type === 'part' ? 'part:' + current.partId : current?.type === 'lighting' ? (current.lampId ? 'lamp:' + current.lampId : 'mood:' + current.mood) : '';
   const input = 'width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.35);color:#fff;font-size:13px;';
   return `
     <div style="display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid rgba(200,255,0,.18);background:rgba(200,255,0,.03)">
