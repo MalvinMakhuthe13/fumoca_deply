@@ -8025,7 +8025,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 </script>
 <script type="module" src="js/modules/anim-light.js"></script>
 <script type="module" src="js/modules/anim-physics.js"></script>
-<script type="module" src="js/modules/4d-engine.js?v=20261203-devices02"></script>
+<script type="module" src="js/modules/4d-engine.js?v=20261217-r360a"></script>
 <script type="module" src="js/modules/auto-fix.js"></script>
 <script type="module" src="js/modules/visual-fx.js"></script>
 <script type="module" src="js/modules/asset-parts.js"></script>
@@ -9085,6 +9085,8 @@ if (!window._fumocaBooted) {
   }
 
   // Measurements drawn in 3D (Studio + published page + recordings).
+  // 360° video for YouTube / VR, along the camera keyframes, with a song
+  import('./js/modules/recorder-360.js?v=20261217-r360b').then((m) => m.mountRecorder360(document.getElementById('tab-present'))).catch((e) => console.warn('[Studio] 360 recorder', e));
   import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).

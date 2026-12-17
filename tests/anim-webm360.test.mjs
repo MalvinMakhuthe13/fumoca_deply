@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { writeWebm, readProjectionType, opusHead } from '../js/modules/webm-360.js';
+const chunks = Array.from({ length: 12 }, (_, i) => ({ data: new Uint8Array([i, 1, 2, 3]), timestampUs: i * 33333, key: i % 6 === 0 }));
+const blob = writeWebm({ video: { codec: 'V_VP9', width: 3840, height: 1920, chunks }, audio: { channels: 2, rate: 48000, chunks: [{ data: new Uint8Array([9, 9]), timestampUs: 0 }] } });
+const u = new Uint8Array(await blob.arrayBuffer());
+assert.deepEqual([...u.subarray(0, 4)], [0x1A, 0x45, 0xDF, 0xA3], 'EBML header');
+assert.equal(readProjectionType(u), 1, 'marked as an equirectangular 360° video');
+assert.ok(new TextDecoder().decode(u).includes('V_VP9') && new TextDecoder().decode(u).includes('A_OPUS'));
+assert.equal(new TextDecoder().decode(opusHead().subarray(0, 8)), 'OpusHead');
+const flat = new Uint8Array(await writeWebm({ video: { codec: 'V_VP9', width: 640, height: 360, chunks }, spherical: false }).arrayBuffer());
+assert.equal(readProjectionType(flat), null, 'a normal video has no 360° tag');
+console.log('anim-webm360 ok');

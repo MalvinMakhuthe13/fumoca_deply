@@ -373,6 +373,27 @@ const Fumoca4D = (() => {
     ));
   }
 
+  /** The camera at a time on the keyframe timeline (same easing and curve as playback), not applied. */
+  function cameraAt(time) {
+    const states = S.states.filter(s => s?.camera_state?.position?.length === 3).sort((a, b) => (Number(a.time_offset) || 0) - (Number(b.time_offset) || 0));
+    if (states.length < 2) return null;
+    let segment = states.length - 2;
+    for (let i = 0; i < states.length - 1; i++) if (time <= Number(states[i + 1].time_offset || 0)) { segment = i; break; }
+    const a = states[segment], b = states[segment + 1];
+    const ta = Number(a.time_offset) || 0, tb = Math.max(ta + 0.01, Number(b.time_offset) || ta + 2);
+    const raw = Math.max(0, Math.min(1, (time - ta) / (tb - ta)));
+    const easing = a.easing || b.easing || 'ease-in-out';
+    const t = easing === 'linear' ? raw : easing === 'ease-in' ? raw * raw * raw : easing === 'ease-out' ? 1 - Math.pow(1 - raw, 3) : (raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2);
+    const mixed = interpolateCameraState(a, b, t);
+    mixed.position = catmullRom(states, segment, t, 'position');
+    if (a.camera_state.target && b.camera_state.target) mixed.target = catmullRom(states, segment, t, 'target');
+    return mixed;
+  }
+  function timelineSpan() {
+    const st = S.states.filter(s => s?.camera_state?.position?.length === 3).map(s => Number(s.time_offset) || 0).sort((x, y) => x - y);
+    return st.length >= 2 ? { start: st[0], end: Math.max(st[0] + 0.01, st[st.length - 1]) } : null;
+  }
+
   function toggle4D(options = {}) {
     if (S.active) { stopPlayback(); return false; }
     const states = S.states.filter(s => s?.camera_state?.position?.length === 3)
@@ -735,6 +756,8 @@ const Fumoca4D = (() => {
   return {
     init,captureKeyframe,autoGenerateFromVideo,toggle4D,flyToKeyframe,removeKeyframe,
     getStates:()=>S.states.slice(),
+    cameraAt,
+    timelineSpan,
     getSelectedIndex:()=>S.selectedIndex,
     selectKeyframe,
     renameKeyframe,
