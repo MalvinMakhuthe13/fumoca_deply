@@ -554,6 +554,21 @@ class DevicePreviewController {
     window.__FUMOCA_DEVICE_PREVIEW_CHECKS__ = { preset: this.presetId, landscape: this._device?.landscape, splats, fps, advice, clipped };
   }
 
+  restoreStudioRenderer() {
+    try {
+      const renderer = window._fumocaGlRenderer || window.renderer;
+      const canvas = renderer?.domElement;
+      const host = (canvas && canvas.parentElement && canvas.parentElement !== this.studioHost) ? canvas.parentElement : (document.getElementById('viewport') || document.getElementById('canvasHost'));
+      if (!renderer || !host) return;
+      const w = Math.max(2, host.clientWidth || 2), h = Math.max(2, host.clientHeight || 2);
+      renderer.setSize(w, h, false);
+      const cam = window.camera || window._fumocaCamera;
+      if (cam) { cam.aspect = w / h; cam.updateProjectionMatrix?.(); }
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new CustomEvent('fumoca:presentationResize', { detail: { width: w, height: h, aspect: w / h, mode: 'studio' } }));
+    } catch (_) {}
+  }
+
   resizeStudioRenderer(fit) {
     const width = Math.max(2, fit?.width || this.frame?.clientWidth || 2);
     const height = Math.max(2, fit?.height || this.frame?.clientHeight || 2);
@@ -789,6 +804,11 @@ class DevicePreviewController {
       } catch (_) {}
     }
     this._canvasHome = null;
+    // Always give Studio's own view back its full size. The local preview
+    // draws with its own renderer (Studio's canvas never moves), but Studio's
+    // renderer and camera were still sized to the phone frame — leaving the
+    // scene stretched sideways after closing.
+    this.restoreStudioRenderer();
     if (this.studioHost) {
       this.studioHost.style.display = 'none';
       this.studioHost.innerHTML = '';

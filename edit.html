@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261217-ctl01"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261218-devices04"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -897,7 +897,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         <div class="sec-head"><span class="sec-label">🩹 Repair · Fast Fill · Clone Stamp</span><span class="sec-badge">CPU</span></div>
         <div class="sec-body" id="repairBody"></div>
       </div>
-      <script type="module" src="js/modules/splat-repair-panel.js?v=20261217-paste01"></script>
+      <script type="module" src="js/modules/splat-repair-panel.js?v=20261218-guide4"></script>
 
       <!-- GAP FILL / COLLECT FROM IMAGE -->
       <div class="section" id="sec-gapfill">
@@ -2011,7 +2011,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
 
 <script type="module">
 import * as THREE from 'three';
-import { selectVisibleScreenPoints } from './js/modules/screen-space-selection.js';
+import { selectVisibleScreenPoints } from './js/modules/screen-space-selection.js?v=20261218-front2';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
@@ -4203,7 +4203,7 @@ function selectSubjectAtScreen(x, y, radius = 28) {
 
 // Selection is depth-aware: only the front visible layer in each small
 // screen cell is selected. Shift adds another camera view; Alt subtracts.
-function selectVisibleRegion(contains) {
+function selectVisibleRegion(contains, bounds = null, surfaceCache = null) {
   const vp = document.getElementById('viewport');
   const W = vp.clientWidth, H = vp.clientHeight;
   camera.updateMatrixWorld(true);
@@ -4229,6 +4229,10 @@ function selectVisibleRegion(contains) {
     // a splat surface has thickness: 2.5 % of the distance keeps the whole skin
     depthTolerance: 0.025,
     isOccluder: i => (S.opacity?.[i] ?? 1) >= 0.35,
+    // the visible surface: where the splats stacked front to back become half solid
+    alpha: i => S.opacity?.[i] ?? 1,
+    bounds,
+    surfaceCache,
     // each solid splat blocks what's behind its whole footprint, so the far
     // side of an object can't leak through gaps between front splat centres
     width: W, height: H,
@@ -4376,6 +4380,16 @@ function applyBrush(cx, cy) {
       const worldPerPixel = 2 * paintFrontDepth * Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) / Math.max(1,H);
       paintDepthTolerance = Math.max(worldPerPixel * S.brushSize * 0.28, 1e-4);
     }
+  }
+  if (S.mode === 'brush-select' || S.mode === 'brush-erase') {
+    // Only what you can see under the brush — not the back of the object behind it.
+    // One surface per stroke (reset when the stroke starts), so repeated dabs don't dig in.
+    if (!S._strokeSurface) S._strokeSurface = new Map();
+    const hits = selectVisibleRegion((x, y) => { const dx = x - cx, dy = y - cy; return dx * dx + dy * dy <= r2; }, { x0: cx - S.brushSize, y0: cy - S.brushSize, x1: cx + S.brushSize, y1: cy + S.brushSize }, S._strokeSurface);
+    if (S.mode === 'brush-erase') for (const i of hits) { S.alive[i] = 0; S.selected[i] = 0; }
+    else for (const i of hits) S.selected[i] = 1;
+    rebuildGeometry();
+    return;
   }
   const proj = new THREE.Vector3();
   const viewDepthPoint = new THREE.Vector3();
@@ -6066,6 +6080,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
     pushHistory(`${S.mode} selection`);
   }
   if (S.mode === 'brush-erase' || S.mode === 'brush-select' || S.mode === 'paint' || S.mode === 'smear' || S.mode === 'fill' || S.mode === 'sphere') {
+    S._strokeSurface = null;
     pushHistory(S.mode);
     const depthOn = document.getElementById('depthBrushToggle')?.checked;
     if (S.mode === 'sphere') {
@@ -6294,7 +6309,7 @@ function onResize() {
       ring.className = 'fill';
       ring.style.display = 'block';
     }
-    setStatus('Fill brush active — drag ON the car. Tip: raise Point scale if gaps are hard to see', 'ok');
+    setStatus('Fill brush active — drag over the gap on the scan. Tip: raise Point scale if gaps are hard to see', 'ok');
   });
   syncFillState();
 })();
@@ -8135,11 +8150,11 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/mobile-asset.js"></script>
 <script type="module" src="js/modules/hybrid-tri-splat.js"></script>
 <script type="module" src="js/modules/ai-clean-v2.js"></script>
-<script type="module" src="js/modules/studio-live-bridge.js"></script>
+<script type="module" src="js/modules/studio-live-bridge.js?v=20261218-devices04"></script>
 <script type="module" src="js/modules/teaser-video.js"></script>
 <script type="module" src="js/modules/studio-timeline.js?v=20261203-director03"></script>
 <script type="module" src="js/modules/ply-validator.js"></script>
-<script type="module" src="js/modules/camera-view.js?v=20261203-devices02"></script>
+<script type="module" src="js/modules/camera-view.js?v=20261218-devices04"></script>
 <script type="module" src="js/modules/publish-to-fumoca.js?v=20261203-off01"></script>
 <script type="module" src="js/modules/spark-gaussian-view.js?v=20261217-ascii01"></script>
 <script type="module" src="js/modules/gaussian-renderer.js?v=20261126-clean01"></script>
@@ -9142,7 +9157,7 @@ if (!window._fumocaBooted) {
   // Lighting, shadow and viewer settings.
   const lookRoot = document.getElementById('tab-look');
   if (lookRoot) {
-    import('./js/modules/look-panel.js?v=20261217-grade1')
+    import('./js/modules/look-panel.js?v=20261218-devices04')
       .then((m) => m.mountLookPanel(lookRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] look panel', e));
   }
@@ -9191,9 +9206,9 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/recorder-360.js?v=20261217-r360c').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
+import('./js/modules/recorder-360.js?v=20261218-p360d').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
-    .then(() => import('./js/modules/cinematic-recorder.js?v=20261217-cine4')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
+    .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-cine6')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     .catch((e) => console.warn('[Studio] 360 / cinematic recorder', e));
   import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
