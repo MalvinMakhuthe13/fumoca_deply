@@ -1098,7 +1098,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     changed(); showActInfo(); status('Back to Speed / Feel timing.');
   });
   q('#ptPlay').addEventListener('click', async () => {
-    if (!editing) return;
+    if (!editing) { status('Choose a part first: click its name in the list, then ▶ plays it.'); return; }
     const a = ensureAnimator(); if (!a) return;
     await a.run(editing.id);
     q('#ptOpen').value = a.parts.get(editing.id)?.t ?? 0; syncEditLabels();

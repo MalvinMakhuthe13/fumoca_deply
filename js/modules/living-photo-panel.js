@@ -104,6 +104,9 @@ export function mountLivingPhotoPanel(container, { onStatus } = {}) {
 
   q('#lpBuild').addEventListener('click', async () => {
     if (!image) return;
+    // This opens the photo as a new scene. Don't drop someone's edits without asking.
+    const hasEdits = window.S?.alive?.length && document.getElementById('undoBtn') && !document.getElementById('undoBtn').disabled;
+    if (hasEdits && !confirm('This opens the photo as a new scene and closes the scan you are editing. Unsaved edits to it will be lost. Continue?')) { status('Cancelled — your scan is still open.'); return; }
     q('#lpBuild').disabled = true;
     status('Finding the subject and building depth…');
     await new Promise(r => setTimeout(r, 30));

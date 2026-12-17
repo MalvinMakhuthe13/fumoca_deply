@@ -116,6 +116,7 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
       showPreview(d.mesh);
       q('#solidMeshToggle').disabled = false; q('#solidMeshDownload').disabled = false; q('#solidMeshRemove').disabled = false;
       status(`Solid mesh ready · ${(d.mesh.indices.length / 3).toLocaleString()} triangles · ${(glb.byteLength / 1048576).toFixed(1)} MB .glb`, 1);
+      window.dispatchEvent(new CustomEvent('fumoca:solidMeshBuilt', { detail: { mesh: d.mesh } }));
     };
     worker.onerror = (e) => { worker?.terminate(); worker = null; q('#solidMeshBuild').disabled = false; status('Mesh worker failed: ' + (e.message || 'unknown error'), 0); };
     worker.postMessage({ gaussians: g, options: opts }, [g.positions.buffer, g.colors.buffer, g.opacities.buffer, g.scales.buffer, g.rotations.buffer]);
@@ -137,6 +138,12 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
     window.dispatchEvent(new CustomEvent('fumoca:solidMeshRemoved'));
   }
   q('#solidMeshRemove').addEventListener('click', removeMesh);
+  // Cleaned in the section below: that version (vertex colours) replaces this textured preview.
+  window.addEventListener('fumoca:solidMeshEdited', () => {
+    if (!meshObj) return;
+    meshObj.visible = false; glb = null; q('#solidMeshDownload').disabled = true;
+    status('Edited with the clean-up tools below — download it there (.glb / STL).', 1);
+  });
   q('#solidMeshDownload').addEventListener('click', () => {
     if (!glb) return;
     const name = (window.S?.fileName || 'fumoca').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') + '-solid.glb';

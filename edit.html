@@ -4725,6 +4725,10 @@ async function _floaterMask() {
   const aggr = Math.max(0, Math.min(1, Number($('cleanAggr')?.value ?? 50) / 100));
   return floaterMask(S.positions, S.alive, { aggression: aggr, opacity: S.opacity || null });
 }
+window.FumocaStudioClean = {
+  // The Isolation panel's slider is 0–100 like Clean › Aggressiveness.
+  isolate: async (agg = 50) => { const el = $('cleanAggr'); const prev = el?.value; if (el) el.value = String(Math.max(10, Math.min(100, Math.round(agg)))); try { await autoClean(); } finally { if (el && prev != null) el.value = prev; } },
+};
 async function autoClean() {
   const core = estimateCore(); if (!core) return;
   pushHistory('auto clean');
@@ -6874,6 +6878,7 @@ window.saveLiveEdit = async function saveLiveEdit(extra = {}) {
 };
 
 // ── Teaser preview modal ──────────────────────────────────────────────────────
+window._showTeaserModal = (...a) => _showTeaserModal(...a);
 function _showTeaserModal(blobUrl, uploadedUrl) {
   document.getElementById('fumoca-teaser-modal')?.remove();
   const modal = document.createElement('div');
@@ -8491,13 +8496,10 @@ function _wireButtons() {
     const btn = document.getElementById('v60IsolateBtn');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Isolating…'; }
     try {
-      window._fumocaUserTriggeredClean = true;
-      const ok = await window.FumocaAICleanV2?.runUniversalIsolate(agg, { useHybrid: false });
-      if (!ok && window._fumocaIsolateMainSubject) {
-        // Bridge fallback if AI clean could not drive the studio cloud
-        window._fumocaUserTriggeredClean = true;
-        await window._fumocaIsolateMainSubject({ strength: agg });
-      }
+      // Studio's own clean-up: loose floaters + weak points far from the
+      // subject. Undoable, and it never removes the object itself.
+      if (!window.S?.alive) { showToast?.('Isolate', 'Load a scan first', 'warn'); }
+      else await window.FumocaStudioClean?.isolate?.(agg);
     } catch (err) {
       console.error(err);
       showToast?.('Isolate failed', String(err.message || err), 'warn');
@@ -8510,8 +8512,13 @@ function _wireButtons() {
     const agg = parseInt(document.getElementById('v60IsolateAgg')?.value || 78);
     const btn = document.getElementById('v60HybridBtn');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ Building hybrid mesh…'; }
-    window._fumocaUserTriggeredClean = true;
-    await window.FumocaAICleanV2?.runUniversalIsolate(agg, { useHybrid: true });
+    try {
+      if (!window.S?.alive) showToast?.('Isolate', 'Load a scan first', 'warn');
+      else {
+        await window.FumocaStudioClean?.isolate?.(agg);
+        if (window.FumocaHybridTriSplat?.enableHybridMode) await window.FumocaHybridTriSplat.enableHybridMode(window._fumocaCurrentRecord || null, window._fumocaRenderer || null);
+      }
+    } catch (err) { console.error(err); showToast?.('Isolate failed', String(err.message || err), 'warn'); }
     if (btn) { btn.disabled = false; btn.textContent = '🔗 Isolate + Hybrid Tri-Splat (Cleanest)'; }
   });
 
@@ -8625,7 +8632,7 @@ function _wireButtons() {
     }
 
     // ── Show preview modal — always visible, upload or not ────────────
-    _showTeaserModal(blobUrl, videoUrl);
+    window._showTeaserModal?.(blobUrl, videoUrl);
 
     setStatus(videoUrl ? '✅ Teaser saved to feed' : '✅ Teaser ready — download from preview', 'ok');
     if (btn) { btn.disabled = false; btn.textContent = '🎥 Generate Social Teaser Video'; }
@@ -9112,14 +9119,14 @@ if (!window._fumocaBooted) {
   // loaded on its own: it pulls the Supabase library from a CDN, and if that is slow or
   // blocked it must not stop Rig, Parts, Look and the other panels below from starting
   if (meshRoot) {
-    import('./js/modules/studio-mesh-print.js?v=20261203-even01')
+    import('./js/modules/studio-mesh-print.js?v=20261217-qa3')
       .then((m) => m.mountMeshPrintPanel(meshRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] mesh & print panel', e));
   }
   if (meshRoot) {
     const solidRoot = document.createElement('div');
     meshRoot.insertAdjacentElement('beforebegin', solidRoot);
-    import('./js/modules/solid-mesh-panel.js')
+    import('./js/modules/solid-mesh-panel.js?v=20261217-qa3')
       .then((m) => m.mountSolidMeshPanel(solidRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] solid mesh panel', e));
   }
@@ -9143,7 +9150,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261217-list5')
+    import('./js/modules/parts-panel.js?v=20261217-qa3')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -9202,7 +9209,7 @@ import('./js/modules/recorder-360.js?v=20261217-r360c').then((m) => m.mountRecor
   // Solid scenes: collision shell, walk, bouncing balls.
   const solidRoot = document.getElementById('tab-solid');
   if (solidRoot) {
-    import('./js/modules/collision-panel.js?v=20261216-list04')
+    import('./js/modules/collision-panel.js?v=20261217-qa3')
       .then((m) => m.mountCollisionPanel(solidRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] solid panel', e));
   }
@@ -9225,7 +9232,7 @@ import('./js/modules/recorder-360.js?v=20261217-r360c').then((m) => m.mountRecor
   // Single photo → living photo (no AI). Replaces the old AI-first panel.
   const imageAngleRoot = document.getElementById('imageAngleImportRoot');
   if (imageAngleRoot) {
-    import('./js/modules/living-photo-panel.js?v=20261125-living')
+    import('./js/modules/living-photo-panel.js?v=20261217-qa3')
       .then((m) => m.mountLivingPhotoPanel(imageAngleRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] living photo panel', e));
   }
