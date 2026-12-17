@@ -9126,7 +9126,7 @@ if (!window._fumocaBooted) {
   if (meshRoot) {
     const solidRoot = document.createElement('div');
     meshRoot.insertAdjacentElement('beforebegin', solidRoot);
-    import('./js/modules/solid-mesh-panel.js?v=20261217-qa3')
+    import('./js/modules/solid-mesh-panel.js?v=20261217-mesh2')
       .then((m) => m.mountSolidMeshPanel(solidRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] solid mesh panel', e));
   }

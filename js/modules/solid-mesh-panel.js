@@ -44,6 +44,11 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
           <button type="button" class="ac-btn" data-preset="standard" style="flex:1;border-color:var(--neon,#c8ff00)">Standard</button>
           <button type="button" class="ac-btn" data-preset="high" style="flex:1">High</button>
         </div>
+        <select id="solidMeshScene" style="width:100%;margin:0 0 6px;padding:6px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:#fff" title="Rooms are meshed from inside, so furniture and walls come out; an object is meshed from all round it">
+          <option value="object">An object (mesh it from all round)</option>
+          <option value="room">A room or inside (mesh it from within)</option>
+        </select>
+        <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin:0 0 6px"><input type="checkbox" id="solidMeshClean" checked> Clear loose fuzz first (fewer holes, less crust)</label>
         <button type="button" class="ac-btn lime full" id="solidMeshBuild">Build solid mesh</button>
         <div style="display:flex;gap:6px;margin-top:6px">
           <button type="button" class="ac-btn" id="solidMeshToggle" disabled style="flex:1">Show splat</button>
@@ -103,10 +108,11 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
     if (worker) return;
     const g = liveGaussians();
     if (!g) { status('Load a splat first.'); return; }
-    const opts = PRESETS[preset];
-    status(`Building from ${g.count.toLocaleString()} Gaussians (${opts.label})…`, 0.02);
+    const scene = q('#solidMeshScene').value;
+    const opts = { ...PRESETS[preset], scene, clean: q('#solidMeshClean').checked };
+    status(`Building from ${g.count.toLocaleString()} Gaussians (${opts.label}${scene === 'room' ? ', from inside the room' : ''})…`, 0.02);
     q('#solidMeshBuild').disabled = true;
-    worker = new Worker(new URL('./solid-mesh-worker.js', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./solid-mesh-worker.js?v=20261217-mesh2', import.meta.url), { type: 'module' });
     worker.onmessage = (e) => {
       const d = e.data;
       if (d.type === 'progress') { status(d.message, d.fraction); return; }
@@ -122,6 +128,9 @@ export function mountSolidMeshPanel(container, { onStatus } = {}) {
     worker.postMessage({ gaussians: g, options: opts }, [g.positions.buffer, g.colors.buffer, g.opacities.buffer, g.scales.buffer, g.rotations.buffer]);
   });
   q('#solidMeshToggle').addEventListener('click', () => setView(!showingMesh));
+  // Already told the Solid panel this is a room? Start from that.
+  const syncScene = () => { const m = document.getElementById('clMode')?.value; if (m === 'room' || m === 'outdoor') q('#solidMeshScene').value = 'room'; };
+  syncScene(); document.getElementById('clMode')?.addEventListener('change', syncScene);
   // Remove the mesh entirely: dispose it, bring the splat back, reset the buttons.
   function removeMesh() {
     if (worker) { worker.terminate(); worker = null; q('#solidMeshBuild').disabled = false; }
