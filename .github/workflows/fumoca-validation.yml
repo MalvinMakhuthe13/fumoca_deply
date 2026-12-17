@@ -422,6 +422,8 @@ jobs:
         run: node --experimental-default-type=module tests/studio-qa.test.mjs
       - name: Solid mesh quality (no haze crust, depth clean-up, rooms from inside)
         run: node --experimental-default-type=module tests/solid-mesh-quality.test.mjs
+      - name: Front-surface selection (faint scans, brush strokes)
+        run: node --experimental-default-type=module tests/front-surface-selection.test.mjs
       - name: Shadow depth (creases, baked shadows, contact)
         run: node --experimental-default-type=module tests/shadow-depth.test.mjs
       - name: Collision between splat objects (voxels)

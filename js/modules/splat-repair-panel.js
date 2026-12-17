@@ -11,6 +11,19 @@ export function mountRepairPanel(body) {
   body.dataset.mounted = '1';
   body.innerHTML = `
     <div class="hint">Like Photoshop, for splats. No AI: everything added is a copy of real splats from your scan.</div>
+    <div id="rpGuide" style="margin:8px 0;padding:10px;border-radius:10px;border:1px solid rgba(200,255,0,.35);background:rgba(200,255,0,.05)">
+      <div style="font-weight:700;margin-bottom:6px">Remove a logo, sticker, stain or hole in 3 steps</div>
+      <div class="hint" style="margin:0 0 4px"><b>1. Select it</b> — only the surface you can see is picked, never the back of the object.</div>
+      <div style="display:flex;gap:4px;margin-bottom:6px">
+        <button type="button" class="ac-btn" data-rpsel="brush-select" style="flex:1" title="Paint over it (S)">🖌 Brush</button>
+        <button type="button" class="ac-btn" data-rpsel="lasso" style="flex:1" title="Draw round it (L)">➰ Lasso</button>
+        <button type="button" class="ac-btn" data-rpsel="box" style="flex:1" title="Drag a box over it (X)">⬚ Box</button>
+      </div>
+      <div class="hint" style="margin:0 0 4px" id="rpSelCount">Nothing selected yet.</div>
+      <div class="hint" style="margin:0 0 4px"><b>2. Repair it</b> — <b>Content-Aware Fill</b> gives the cleanest result for logos and print; <b>Patch</b> copies a clean area of the same fabric; <b>Fast Fill</b> is quickest for holes and ragged edges.</div>
+      <div class="hint" style="margin:0"><b>3. Not right?</b> Ctrl+Z undoes it — try another tool, or “Try another spot” for Patch. The view takes a moment to update after each repair.</div>
+    </div>
+    <div id="rpUpdating" style="display:none;margin:6px 0;padding:6px 10px;border-radius:8px;background:rgba(0,200,255,.12);border:1px solid rgba(0,200,255,.4);font-size:12px">⏳ Updating the view with your repair…</div>
     <div class="ctrl-row" style="margin-top:8px"><span class="ctrl-label">🩹 Fast Fill</span></div>
     <div class="hint">Select what should go (a sticker, a reflection, a stand, the ragged edge of a hole), then press Fast Fill. It is removed and the surface around it is rebuilt across.</div>
     <div class="ctrl-row"><span class="ctrl-label">Look around it</span><span class="ctrl-val" id="rpRingVal">60%</span></div>
@@ -81,6 +94,24 @@ export function mountRepairPanel(body) {
   q('#rpDens').addEventListener('input', (e) => { q('#rpDensVal').textContent = (e.target.value / 100).toFixed(1) + '×'; });
   q('#rpSize').addEventListener('input', (e) => { q('#rpSizeVal').textContent = e.target.value + '%'; });
 
+  // Step 1 buttons, the live selection count, and repair buttons that wait for a selection.
+  body.querySelectorAll('[data-rpsel]').forEach(b => b.addEventListener('click', () => {
+    window.FumocaStudioHooks?.setMode?.(b.dataset.rpsel);
+    status(b.dataset.rpsel === 'brush-select' ? 'Brush: paint over what should go (Alt paints it back out). Then press a repair.' : b.dataset.rpsel === 'lasso' ? 'Lasso: draw round what should go. Then press a repair.' : 'Box: drag a box over what should go. Then press a repair.', 'ok');
+  }));
+  const needsSel = ['#rpFill', '#rpPatchAuto', '#rpPatch', '#rpDeep'];
+  function refreshSelCount() {
+    const s = S(); let n = 0;
+    if (s?.selected && s.alive) for (let i = 0; i < s.alive.length; i++) if (s.alive[i] && s.selected[i]) n++;
+    q('#rpSelCount').innerHTML = n ? `<b style="color:#c8ff00">${n.toLocaleString()} splats selected</b> — now pick a repair below.` : 'Nothing selected yet.';
+    // Dimmed, not disabled: a press still says what to do, and never gets swallowed while the count catches up.
+    for (const id of needsSel) { const b = q(id); if (b) { b.style.opacity = n ? '' : '0.55'; b.title = n ? '' : 'Select what should go first (step 1)'; } }
+  }
+  window.addEventListener('fumoca:selectionChanged', refreshSelCount);
+  body.addEventListener('pointerenter', refreshSelCount);
+  setInterval(() => { if (body.offsetParent) refreshSelCount(); }, 1500);
+  refreshSelCount();
+
   /** After splats were added: Studio + Spark redraw from the arrays (one undo step). */
   let reloadTimer = 0;
   function finish() {
@@ -93,10 +124,18 @@ export function mountRepairPanel(body) {
     // arrays, or the removed object keeps showing and the copied splats stay invisible.
     // Clone Stamp calls this on every dab: reload once the strokes pause.
     clearTimeout(reloadTimer);
+    const updating = q('#rpUpdating'); if (updating) updating.style.display = 'block';
     reloadTimer = setTimeout(() => {
       const hooks = window.FumocaStudioHooks;
       Promise.resolve(hooks?.commit?.()).catch((e) => console.warn('[repair] photoreal reload', e))
-        .finally(() => window.dispatchEvent(new CustomEvent('fumoca:splatsAdded')));
+        .finally(() => {
+          // Keep the notice up until the view really shows the new splats.
+          const t0 = performance.now();
+          const shown = () => { const m = window.scene?.getObjectByName?.('fumoca-spark-splat'); const n = m?.packedSplats?.numSplats ?? m?.numSplats; if (n == null) return true; const a = S()?.alive; let live = 0; if (a) for (let i = 0; i < a.length; i++) live += a[i]; return n === live; };
+          const wait = () => { if (shown() || performance.now() - t0 > 60000) { if (updating) updating.style.display = 'none'; refreshSelCount(); } else setTimeout(wait, 200); };
+          wait();
+          window.dispatchEvent(new CustomEvent('fumoca:splatsAdded'));
+        });
     }, 250);
   }
 

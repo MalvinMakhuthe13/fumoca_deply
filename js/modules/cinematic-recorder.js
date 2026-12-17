@@ -97,6 +97,8 @@ const POST_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(p
  * look: { grade, grain, vignette, fringe, glow, letterbox }, beatZoom, beatFlash, speed, fadeIn, fadeOut,
  * seconds, fps, path(time) → camera state, audioFile, onProgress, signal, still (render one frame only → ImageData)
  */
+function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; }
+
 export async function recordCinematic(opts) {
   const { renderer, scene, camera, controls = null, format = 'youtube', lens = 'keys', move = 'none', look = {}, beatZoom = false, beatFlash = false,
     speed = 1, fadeIn = 0.6, fadeOut = 0.8, seconds = 20, fps = 30, path = null, audioFile = null, onProgress = null, signal = {}, still = null } = opts;
@@ -128,8 +130,12 @@ export async function recordCinematic(opts) {
   const mat = new THREE.ShaderMaterial({ uniforms: U, vertexShader: POST_VERT, fragmentShader: POST_FRAG, depthTest: false, depthWrite: false });
   quad.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
   const pixels = new Uint8Array(W * H * 4);
+  // Studio helpers come out of the scene while filming. Hiding isn't enough:
+  // the move/rotate gizmo switches itself back on every frame.
   const hidden = [];
-  scene.traverse(o => { if (o.visible && (o.isGridHelper || o.isAxesHelper || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || ''))) { o.visible = false; hidden.push(o); } });
+  const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
+  scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !hidden.some(h => h.o === o || isAncestor(h.o, o))) hidden.push({ o: o.type === 'TransformControlsGizmo' && o.parent !== scene ? o.parent : o }); });
+  for (const h of hidden) { h.parent = h.o.parent; h.parent?.remove(h.o); }
   const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, aspect: camera.aspect, t: controls?.target?.clone?.() };
   const spark = scene.getObjectByName?.('fumoca-spark-renderer');
   const target = new THREE.Vector3(), start = { p: null, t: null };
@@ -186,7 +192,7 @@ export async function recordCinematic(opts) {
     if (ve) await ve.flush();
   } finally {
     try { ve?.close(); } catch { /* closed */ }
-    for (const o of hidden) o.visible = true;
+    for (const h of hidden) if (h.parent && !h.o.parent) h.parent.add(h.o);
     camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.aspect = saved.aspect; camera.updateProjectionMatrix();
     if (saved.t && controls?.target) { controls.target.copy(saved.t); controls.update?.(); }
     sceneRT.dispose(); outRT.dispose(); mat.dispose();

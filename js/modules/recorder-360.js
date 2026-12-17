@@ -23,6 +23,8 @@ void main() {
 }`;
 const EQUI_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; }
+
 export async function pickVideoCodec(width, height, fps, bitrate) {
   if (typeof VideoEncoder === 'undefined') throw new Error('This browser cannot make video files (no WebCodecs). Use Chrome or Edge on a computer.');
   for (const [codec, id] of [['vp09.00.51.08', 'V_VP9'], ['vp09.00.41.08', 'V_VP9'], ['vp8', 'V_VP8']]) {
@@ -84,8 +86,12 @@ export async function record360(opts) {
   ve.configure(cfg);
 
   // what the camera shows: hide Studio's own helpers (grid, gizmos, guides) while filming
+  // Studio helpers come out of the scene while filming. Hiding isn't enough:
+  // the move/rotate gizmo switches itself back on every frame.
   const hidden = [];
-  scene.traverse(o => { if (o.visible && (o.isGridHelper || o.isAxesHelper || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || ''))) { o.visible = false; hidden.push(o); } });
+  const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
+  scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !hidden.some(h => h.o === o || isAncestor(h.o, o))) hidden.push({ o: o.type === 'TransformControlsGizmo' && o.parent !== scene ? o.parent : o }); });
+  for (const h of hidden) { h.parent = h.o.parent; h.parent?.remove(h.o); }
   const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), t: controls?.target?.clone?.() };
   const spark = scene.getObjectByName?.('fumoca-spark-renderer');
   const target = new THREE.Vector3(), fwd = new THREE.Vector3();
@@ -125,7 +131,7 @@ export async function record360(opts) {
     await ve.flush();
   } finally {
     try { ve.close(); } catch { /* closed */ }
-    for (const o of hidden) o.visible = true;
+    for (const h of hidden) if (h.parent && !h.o.parent) h.parent.add(h.o);
     camera.position.copy(saved.p); camera.quaternion.copy(saved.q); if (saved.t && controls?.target) { controls.target.copy(saved.t); controls.update?.(); }
     scene.remove(cubeCam); cubeRT.dispose(); equiRT.dispose(); mat.dispose();
   }
@@ -154,9 +160,11 @@ export function mountRecorder360(host) {
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
       <select id="r360Fps" style="width:100%"><option value="30">30 frames a second</option><option value="60">60 (smoother, twice as long to make)</option><option value="24">24 (film)</option></select>
       <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="r360Level" checked> Keep the horizon level (recommended for VR)</label>
-      <div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="ac-btn lime" id="r360Go" style="flex:2">● Make the 360° video</button><button type="button" class="ac-btn" id="r360Stop" style="flex:1" disabled>Stop</button></div>
+      <button type="button" class="ac-btn cyan full" id="r360Preview" style="margin-top:8px" title="Stand where the 360° camera films and look around — exactly what viewers get">👁 Preview the 360° camera here</button>
+      <div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="ac-btn lime" id="r360Go" style="flex:2">● Make the 360° video</button><button type="button" class="ac-btn" id="r360Stop" style="flex:1" disabled>Stop</button></div>
       <div style="height:6px;border-radius:3px;background:var(--surface2);margin-top:8px;overflow:hidden"><div id="r360Bar" style="height:100%;width:0;background:#c8ff00"></div></div>
       <div class="hint" id="r360Info"></div>
+      <button type="button" class="ac-btn cyan full" id="r360Watch" style="margin-top:6px" disabled title="Look around inside the video you just made">▶ Watch the finished 360° video</button>
     </div>`;
   host.appendChild(sec);
   const q = (s) => sec.querySelector(s), info = (m) => { q('#r360Info').textContent = m; };
@@ -177,9 +185,8 @@ export function mountRecorder360(host) {
   });
   q('#r360AudioX').addEventListener('click', () => { audioFile = null; songSeconds = 0; q('#r360AudioFile').value = ''; q('#r360AudioName').textContent = ''; q('#r360AudioX').disabled = true; lenText(); });
   q('#r360Stop').addEventListener('click', () => { if (job) job.cancelled = true; });
-  q('#r360Go').addEventListener('click', async () => {
-    const renderer = window._fumocaStudioRenderer?.renderer || window.renderer, scene = window.scene, camera = window.camera, controls = window.controls;
-    if (!renderer?.render || !scene || !camera) return info('Open a scan first.');
+  // The camera path both the preview and the recording follow.
+  function makePath(camera, controls) {
     const s = span(), mode = q('#r360Len').value;
     // the path: keyframes if there are any, else a slow orbit around what you're looking at
     let path = null, seconds;
@@ -193,6 +200,13 @@ export function mountRecorder360(host) {
     else if (mode === 'song') { seconds = songSeconds || 20; path = s ? (t) => window.Fumoca4D.cameraAt(s.start + Math.min(t, s.end - s.start)) : null; }
     else seconds = mode === 'keys' ? 20 : +mode;
     if (!path) path = orbit();
+    return { path, seconds };
+  }
+  q('#r360Go').addEventListener('click', async () => {
+    const renderer = window._fumocaStudioRenderer?.renderer || window.renderer, scene = window.scene, camera = window.camera, controls = window.controls;
+    if (!renderer?.render || !scene || !camera) return info('Open a scan first.');
+    if (preview) stopPreview();
+    const { path, seconds } = makePath(camera, controls);
     const fps = +q('#r360Fps').value, width = +q('#r360Size').value;
     job = { cancelled: false };
     q('#r360Go').disabled = true; q('#r360Stop').disabled = false;
@@ -202,13 +216,109 @@ export function mountRecorder360(host) {
       const r = await record360({ renderer, scene, camera, controls, seconds, fps, width, audioFile, path, level: q('#r360Level').checked, signal: job,
         onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); info(`Frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left. Keep this tab open.`); } });
       const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = `fumoca-360-${r.width}x${r.height}.webm`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      q('#r360Watch').disabled = false;
+      watch(r.blob, `Your 360° video · ${r.width}×${r.height}`);
       info(`Done: ${r.seconds.toFixed(1)} s of 360° video (${r.width}×${r.height}${r.audio ? ', with sound' : ''}, ${(r.blob.size / 1e6).toFixed(1)} MB). Upload it to YouTube as it is — it already carries the 360° tag; YouTube shows it as 360° once it has processed (can take an hour).`);
       window.dispatchEvent(new CustomEvent('fumoca:360Done', { detail: { size: r.blob.size, width: r.width, frames: r.frames } }));
       window._fumocaLast360 = r;
     } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not make it: ' + (e.message || e)); }
     finally { job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
   });
+  // ── Live 360° preview ────────────────────────────────────────────────
+  // A 360° video is what you'd see standing at the camera and looking any way
+  // you like. So the preview puts Studio's camera on the path and lets you look
+  // around freely while it plays — live, no recording needed.
+  let preview = null;
+  function startPreview() {
+    const scene = window.scene, camera = window.camera, controls = window.controls, canvas = (window._fumocaStudioRenderer?.renderer || window.renderer)?.domElement;
+    if (!scene || !camera || !canvas) return info('Open a scan first.');
+    const { path, seconds } = makePath(camera, controls);
+    const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, t: controls?.target?.clone?.(), en: controls?.enabled, mode: window.S?.mode };
+    try { if (window.S?.mode && window.S.mode !== 'orbit') window.FumocaStudioHooks?.setMode?.('orbit'); } catch (_) {}
+    if (controls) controls.enabled = false;
+    // Studio helpers out of the way, as when filming.
+    const stash = [];
+    scene.traverse(o => { if (o !== scene && o.parent && (o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '')) && !stash.some(h => isAncestor(h.o, o))) stash.push({ o }); });
+    for (const h of stash) { h.parent = h.o.parent; h.parent.remove(h.o); }
+    const dist = Math.max(controls?.minDistance ? controls.minDistance * 1.05 : 0, Math.min(controls?.maxDistance || Infinity, saved.t ? saved.p.distanceTo(saved.t) : 1)) || 1;
+    const bar = document.createElement('div');
+    bar.id = 'r360PreviewBar';
+    bar.style.cssText = 'position:absolute;left:50%;bottom:58px;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:14px;background:rgba(5,7,11,.88);border:1px solid rgba(200,255,0,.45);font:12px system-ui;color:#e8ecf2;width:min(640px,92%);box-shadow:0 8px 30px #0008';
+    bar.innerHTML = '<b style="color:#c8ff00;white-space:nowrap">🌐 360° preview</b><button type="button" data-a="play" class="ac-btn" style="padding:4px 10px">⏸</button><input type="range" data-a="seek" min="0" max="1000" value="0" style="flex:1;accent-color:#c8ff00" aria-label="Where on the path"><span data-a="time" style="font-variant-numeric:tabular-nums;min-width:80px;text-align:center">0.0 / 0.0 s</span><button type="button" data-a="front" class="ac-btn" style="padding:4px 8px" title="Face the front again">⟲ Front</button><button type="button" data-a="exit" class="ac-btn rose" style="padding:4px 10px" title="Back to editing (Esc)">✕ Exit</button>';
+    const hint = document.createElement('div');
+    hint.style.cssText = 'position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:40;padding:6px 14px;border-radius:20px;background:#000a;border:1px solid #fff2;font:12px system-ui;color:#e8ecf2;pointer-events:none;transition:opacity .8s';
+    hint.textContent = 'This is what viewers see — drag to look around, scroll to zoom. Press ▶ to ride the camera path.';
+    const host = canvas.parentElement; if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    host.appendChild(bar); host.appendChild(hint);
+    const st = { t: 0, playing: true, lon: 0, lat: 0, fov: 75, last: performance.now(), raf: 0, drag: null };
+    const B = (a) => bar.querySelector(`[data-a="${a}"]`);
+    const level = () => q('#r360Level').checked;
+    const fwd = new THREE.Vector3();
+    function pose() {
+      const p = path(Math.min(st.t, seconds));
+      const pos = new THREE.Vector3().fromArray(p.position), tgt = p.target ? new THREE.Vector3().fromArray(p.target) : pos.clone().add(new THREE.Vector3(0, 0, -1));
+      fwd.copy(tgt).sub(pos).normalize();
+      const yaw0 = Math.atan2(fwd.x, -fwd.z), pitch0 = level() ? 0 : Math.asin(Math.max(-1, Math.min(1, fwd.y)));
+      const yaw = yaw0 + st.lon, pitch = Math.max(-1.5, Math.min(1.5, pitch0 + st.lat));
+      const d = new THREE.Vector3(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), -Math.cos(pitch) * Math.cos(yaw));
+      camera.position.copy(pos);
+      if (controls?.target) controls.target.copy(pos).addScaledVector(d, dist);
+      camera.lookAt(pos.clone().add(d));
+      if (camera.fov !== st.fov) { camera.fov = st.fov; camera.updateProjectionMatrix(); }
+      B('time').textContent = `${Math.min(st.t, seconds).toFixed(1)} / ${seconds.toFixed(1)} s`;
+      if (document.activeElement !== B('seek')) B('seek').value = Math.round(Math.min(1, st.t / seconds) * 1000);
+    }
+    function frame(now) {
+      st.raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.1, (now - st.last) / 1000); st.last = now;
+      if (st.playing) { st.t += dt; if (st.t > seconds) st.t = 0; }
+      pose();
+    }
+    const per = () => (st.fov * Math.PI / 180) / Math.max(1, canvas.clientHeight);
+    const onDown = (e) => { if (e.button !== 0) return; e.stopImmediatePropagation(); canvas.setPointerCapture?.(e.pointerId); st.drag = { x: e.clientX, y: e.clientY }; hint.style.opacity = '0'; };
+    const onMove = (e) => { if (!st.drag) return; e.stopImmediatePropagation(); const k = per(); st.lon -= (e.clientX - st.drag.x) * k; st.lat += (e.clientY - st.drag.y) * k; st.lat = Math.max(-1.5, Math.min(1.5, st.lat)); st.drag = { x: e.clientX, y: e.clientY }; };
+    const onUp = (e) => { if (st.drag) e.stopImmediatePropagation(); st.drag = null; };
+    const onWheel = (e) => { e.preventDefault(); e.stopImmediatePropagation(); st.fov = Math.max(30, Math.min(100, st.fov + e.deltaY * 0.04)); hint.style.opacity = '0'; };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); stopPreview(); } else if (e.key === ' ' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) { e.preventDefault(); togglePlay(); } };
+    const togglePlay = () => { st.playing = !st.playing; B('play').textContent = st.playing ? '⏸' : '▶'; };
+    canvas.addEventListener('pointerdown', onDown, true); canvas.addEventListener('pointermove', onMove, true); window.addEventListener('pointerup', onUp, true);
+    canvas.addEventListener('wheel', onWheel, { capture: true, passive: false }); window.addEventListener('keydown', onKey, true);
+    B('play').addEventListener('click', togglePlay);
+    B('seek').addEventListener('input', () => { st.t = B('seek').value / 1000 * seconds; });
+    B('front').addEventListener('click', () => { st.lon = st.lat = 0; st.fov = 75; });
+    B('exit').addEventListener('click', () => stopPreview());
+    setTimeout(() => { hint.style.opacity = '0'; }, 5000);
+    st.raf = requestAnimationFrame(frame);
+    preview = { st, stop: () => {
+      cancelAnimationFrame(st.raf);
+      canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('pointermove', onMove, true); window.removeEventListener('pointerup', onUp, true);
+      canvas.removeEventListener('wheel', onWheel, { capture: true }); window.removeEventListener('keydown', onKey, true);
+      bar.remove(); hint.remove();
+      for (const h of stash) if (h.parent && !h.o.parent) h.parent.add(h.o);
+      camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.updateProjectionMatrix();
+      if (controls) { if (saved.t) controls.target.copy(saved.t); controls.enabled = saved.en ?? true; controls.update?.(); }
+    } };
+    q('#r360Preview').textContent = '✕ Stop the 360° preview';
+    info(`Previewing ${seconds.toFixed(1)} s of 360° camera — drag the view to look around.`);
+    window.FumocaRecorder360.preview = preview;
+  }
+  function stopPreview() {
+    if (!preview) return;
+    preview.stop(); preview = null;
+    q('#r360Preview').textContent = '👁 Preview the 360° camera here';
+    info('');
+  }
+  q('#r360Preview').addEventListener('click', () => { if (preview) stopPreview(); else startPreview(); });
+  // Leaving the Present tab ends the preview.
+  document.addEventListener('click', (e) => { if (preview && e.target.closest?.('.ptab') && !e.target.closest('[data-tab="present"]')) stopPreview(); }, true);
+
+  // Watch the finished video in the drag-to-look player.
+  async function watch(fileOrBlob, title) {
+    try { const { open360Player } = await import('./player-360.js?v=20261218-p360b'); open360Player(fileOrBlob, { title }); }
+    catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
+  }
+  q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`); });
   lenText();
-  window.FumocaRecorder360 = { record: record360 };
+  window.FumocaRecorder360 = { record: record360, watch, startPreview: () => startPreview(), stopPreview: () => stopPreview() };
   return sec;
 }
