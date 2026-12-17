@@ -469,7 +469,7 @@ export async function runAction(action, context = {}) {
       if (action.mood) {
         if (look?.setMood) return look.setMood(String(action.mood));
         if (viewerLight) {
-          const m = await import('./splat-lighting.js');
+          const m = await import('./splat-lighting.js?v=20261217-grade1');
           const next = { ...m.moodSettings(String(action.mood), viewerLight.settings), lamps: viewerLight.settings.lamps };
           return viewerLight.apply(next.enabled ? next : { ...viewerLight.settings, enabled: false });
         }

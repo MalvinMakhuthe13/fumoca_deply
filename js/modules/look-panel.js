@@ -7,7 +7,7 @@
  * Both are saved with the NIF and applied in the public viewer.
  */
 import * as THREE from 'three';
-import { SplatLighting, normalizeLighting, DEFAULT_LIGHTING, MOODS, moodSettings } from './splat-lighting.js';
+import { SplatLighting, normalizeLighting, DEFAULT_LIGHTING, MOODS, moodSettings } from './splat-lighting.js?v=20261217-grade1';
 import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261216-list02';
 import { LIGHT_MOTIONS, motionFromPreset, normalizeLightMotion, LightAnimator, directionToAngles, raySphere } from './light-motion.js';
 
@@ -258,7 +258,8 @@ export function mountLookPanel(container, { onStatus } = {}) {
     clearTimeout(lightTimer);
     lightTimer = setTimeout(() => {
       const s = lightState();
-      if (!s.enabled && !lighting) return;
+      const graded = s.exposure || s.contrast || s.saturation || s.warmth || s.tint;
+      if (!s.enabled && !lighting && !graded) return;
       let l = ensureLighting();
       if (!l) {
         status('Turning Photoreal (Spark) on to light the splat…');
@@ -269,7 +270,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
         return;
       }
       const t0 = performance.now();
-      try { l.apply(s, fast && l._cine ? { fast: true } : undefined); status(s.enabled ? `Lit in ${Math.round(performance.now() - t0)} ms${s.engine === 'cinematic' && l._cine?.prepMs > 300 && !l._toldPrep ? ` (the first time includes preparing the scan: ${(l._cine.prepMs / 1000).toFixed(1)} s, once)` : ''}.` : 'Lighting off — original colours.'); if (s.engine === 'cinematic' && l._cine) l._toldPrep = true; }
+      try { l.apply(s, fast && l._cine ? { fast: true } : undefined); status(s.enabled ? `Lit in ${Math.round(performance.now() - t0)} ms${s.engine === 'cinematic' && l._cine?.prepMs > 300 && !l._toldPrep ? ` (the first time includes preparing the scan: ${(l._cine.prepMs / 1000).toFixed(1)} s, once)` : ''}.` : graded ? 'Colour grade applied (lights off).' : 'Lighting off — original colours.'); if (s.engine === 'cinematic' && l._cine) l._toldPrep = true; }
       catch (e) { status(e.message); }
     }, 60);
   }

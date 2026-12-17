@@ -22,7 +22,8 @@ function dist2(ax, ay, az, bx, by, bz) {
  */
 export function boostSparseCapture(state, opts = {}) {
   const {
-    floaterSigma = 2.2,
+    floaterAggression = 0.5,
+    floaterMask = null,
     gapRadius = 0.08,
     maxInserts = 50_000,
     opacityBoost = 0.15,
@@ -38,61 +39,26 @@ export function boostSparseCapture(state, opts = {}) {
   let removed = 0;
   let added = 0;
 
-  // --- 1. Simple floater pass: points far from local mean ---
+  // --- 1. Floater pass: the shared density + connectivity finder ---
+  // (A stride-sampled neighbour count here used to mark most of a real scan as
+  // "floaters", because faint surfaces have few neighbours in any small sample.)
   onProgress?.('Scanning floaters…');
   const samples = [];
-  for (let i = 0; i < N; i++) {
-    if (!state.alive[i]) continue;
-    samples.push(i);
-  }
-  if (samples.length < 50) {
-    return { added: 0, removed: 0, message: 'Too few points to boost' };
-  }
-
-  // Subsample for mean/std of nearest-neighbour distance
+  for (let i = 0; i < N; i++) if (state.alive[i]) samples.push(i);
+  if (samples.length < 50) return { added: 0, removed: 0, message: 'Too few points to boost' };
   const step = Math.max(1, Math.floor(samples.length / 2000));
-  const nnDists = [];
-  for (let s = 0; s < samples.length; s += step) {
-    const i = samples[s];
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    let best = Infinity;
-    for (let t = 0; t < samples.length; t += step) {
-      const j = samples[t];
-      if (j === i) continue;
-      const d = dist2(x, y, z, pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]);
-      if (d < best) best = d;
-    }
-    if (best < Infinity) nnDists.push(Math.sqrt(best));
-  }
-  nnDists.sort((a, b) => a - b);
-  const median = nnDists[Math.floor(nnDists.length / 2)] || 0.05;
-  const threshold = median * floaterSigma * floaterSigma; // compare in dist2 space loosely
-
-  for (let i = 0; i < N; i++) {
-    if (!state.alive[i]) continue;
-    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-    let neighbours = 0;
-    const r2 = (median * floaterSigma) ** 2;
-    // cheap: check a stride of points
-    for (let j = 0; j < N; j += Math.max(1, Math.floor(N / 800))) {
-      if (j === i || !state.alive[j]) continue;
-      if (dist2(x, y, z, pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]) < r2) {
-        neighbours++;
-        if (neighbours >= 3) break;
-      }
-    }
-    if (neighbours < 2) {
-      state.alive[i] = false;
-      removed++;
-    }
+  if (floaterMask) {
+    const mask = floaterMask(pos, state.alive, { aggression: floaterAggression, opacity: state.opacity || state.opacities || null });
+    for (let i = 0; i < N; i++) if (mask[i] && state.alive[i]) { state.alive[i] = 0; removed++; }
   }
 
   // --- 2. Opacity boost on survivors ---
-  if (state.opacities) {
+  const opac = state.opacity || state.opacities;
+  if (opac) {
     onProgress?.('Boosting solid surfaces…');
     for (let i = 0; i < N; i++) {
       if (!state.alive[i]) continue;
-      state.opacities[i] = Math.min(1, (state.opacities[i] ?? 0.7) + opacityBoost);
+      opac[i] = Math.min(1, (opac[i] ?? 0.7) + opacityBoost);
     }
   }
 

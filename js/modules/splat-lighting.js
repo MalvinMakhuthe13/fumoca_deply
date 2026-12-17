@@ -277,7 +277,13 @@ export function relightColors(baseColors, normals, settings, out = null, positio
   const s = normalizeLighting(settings) || normalizeLighting(DEFAULT_LIGHTING);
   const n = baseColors.length / 3;
   out = out || new Float32Array(baseColors.length);
-  if (!s.enabled) { out.set(baseColors); return out; }
+  if (!s.enabled) {
+    // Lights off: the colour grade (exposure, contrast, saturation, warmth, tint) still applies.
+    if (!(s.exposure || s.contrast || s.saturation || s.warmth || s.tint)) { out.set(baseColors); return out; }
+    const rgb = [0, 0, 0];
+    for (let i = 0; i < n; i++) { rgb[0] = baseColors[i * 3]; rgb[1] = baseColors[i * 3 + 1]; rgb[2] = baseColors[i * 3 + 2]; grade(rgb, s); out[i * 3] = rgb[0]; out[i * 3 + 1] = rgb[1]; out[i * 3 + 2] = rgb[2]; }
+    return out;
+  }
   const L1 = lightDirection(s.azimuth, s.elevation), c1 = hexRgb(s.color);
   const L2 = lightDirection(s.azimuth2, Math.max(-89, s.elevation2)), c2 = hexRgb(s.color2), on2 = s.light2 ? s.intensity2 : 0;
   const ca = hexRgb(s.ambientColor);
@@ -928,7 +934,8 @@ export class SplatLighting {
 
   /** Back to the scan's own colours, shadow removed. */
   reset() {
-    this.apply({ ...this.settings, enabled: false });
+    // Back to the scan's own colours: lights off and no colour grade.
+    this.apply({ ...this.settings, enabled: false, exposure: 0, contrast: 0, saturation: 0, warmth: 0, tint: 0 });
     if (this._halos) for (const h of this._halos.values()) h.visible = false;
     if (this.plane) this.plane.visible = false;
   }

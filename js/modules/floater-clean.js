@@ -37,9 +37,14 @@ export function floaterMask(positions, alive, { aggression = 0.5, opacity = null
   };
   const cells = new Map();
   const cellOf = new Array(n);
+  // Opacity weights are scaled so an average splat counts as 1. The thresholds
+  // below are in splat counts; raw opacities (often mostly < 0.1 in real scans)
+  // would make every faint-but-solid surface look like thin air.
+  let opMean = 1;
+  if (opacity) { let s = 0; for (const i of idx) s += Math.max(0.05, Math.min(1, opacity[i])); opMean = s / idx.length || 1; }
   for (const i of idx) {
     const k = key(i); cellOf[i] = k;
-    const w = opacity ? Math.max(0.05, Math.min(1, opacity[i])) : 1;
+    const w = opacity ? Math.max(0.05, Math.min(1, opacity[i])) / opMean : 1;
     const c = cells.get(k);
     if (c) { c.count++; c.weight += w; } else cells.set(k, { count: 1, weight: w, comp: -1 });
   }
