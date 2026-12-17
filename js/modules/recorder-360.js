@@ -33,7 +33,7 @@ export async function pickVideoCodec(width, height, fps, bitrate) {
 }
 
 /** Audio file → Opus chunks (WebCodecs), cut to `seconds`. */
-async function encodeAudio(file, seconds) {
+export async function encodeAudio(file, seconds) {
   if (!file || typeof AudioEncoder === 'undefined') return null;
   const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 48000, 48000);
   const buf = await ctx.decodeAudioData(await file.arrayBuffer());
@@ -142,7 +142,7 @@ export function mountRecorder360(host) {
   sec.innerHTML = `
     <div class="sec-head"><span class="sec-label">🌐 360° video (YouTube, VR)</span><span class="sec-badge">NEW</span></div>
     <div class="sec-body" style="padding:10px">
-      <div class="hint">Films the scene in every direction at once along your camera keyframes (the timeline below), with your song. Upload it to YouTube or Facebook: viewers drag — or turn their phone / VR headset — to look anywhere while it plays. No keyframes? It circles the scene slowly.</div>
+      <div class="hint">Films the scene in every direction at once along your camera keyframes (the timeline below), with your song. Upload it to YouTube or Facebook: viewers drag — or turn their phone / VR headset — to look anywhere while it plays. No keyframes? It drifts in a gentle arc from where you're looking.</div>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Song / sound (optional)</span></div>
       <div style="display:flex;gap:6px"><button type="button" class="ac-btn" id="r360Audio" style="flex:2">🎵 Choose audio</button><button type="button" class="ac-btn" id="r360AudioX" style="flex:1" disabled>✕</button></div>
       <input type="file" id="r360AudioFile" accept="audio/*,video/mp4" style="display:none">
@@ -164,7 +164,7 @@ export function mountRecorder360(host) {
   const span = () => window.Fumoca4D?.timelineSpan?.() || null;
   function lenText() {
     const s = span(), v = q('#r360Len').value;
-    q('#r360LenVal').textContent = v === 'keys' ? (s ? `${(s.end - s.start).toFixed(1)} s` : 'no keyframes: 20 s orbit') : v === 'song' ? (songSeconds ? `${songSeconds.toFixed(1)} s` : 'choose a song') : `${v} s`;
+    q('#r360LenVal').textContent = v === 'keys' ? (s ? `${(s.end - s.start).toFixed(1)} s` : 'no keyframes: 20 s gentle arc') : v === 'song' ? (songSeconds ? `${songSeconds.toFixed(1)} s` : 'choose a song') : `${v} s`;
   }
   q('#r360Len').addEventListener('change', lenText); sec.addEventListener('pointerenter', lenText);
   q('#r360Audio').addEventListener('click', () => q('#r360AudioFile').click());
@@ -186,7 +186,8 @@ export function mountRecorder360(host) {
     const orbit = () => {
       const c = controls?.target?.clone?.() || new THREE.Vector3(), r = camera.position.distanceTo(c), h = camera.position.y - c.y, a0 = Math.atan2(camera.position.x - c.x, camera.position.z - c.z);
       const flat = Math.sqrt(Math.max(1e-9, r * r - h * h));
-      return (t) => { const a = a0 + (t / seconds) * Math.PI * 2; return { position: [c.x + Math.sin(a) * flat, c.y + h, c.z + Math.cos(a) * flat], target: [c.x, c.y, c.z] }; };
+      // a gentle arc around where you are (a full circle would leave rooms through their walls)
+      return (t) => { const a = a0 + (t / seconds - 0.5) * Math.PI * 0.35; return { position: [c.x + Math.sin(a) * flat, c.y + h, c.z + Math.cos(a) * flat], target: [c.x, c.y, c.z] }; };
     };
     if (mode === 'keys' && s) { seconds = s.end - s.start; path = (t) => window.Fumoca4D.cameraAt(s.start + t); }
     else if (mode === 'song') { seconds = songSeconds || 20; path = s ? (t) => window.Fumoca4D.cameraAt(s.start + Math.min(t, s.end - s.start)) : null; }
