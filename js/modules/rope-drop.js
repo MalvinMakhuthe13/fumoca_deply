@@ -36,6 +36,64 @@ export function solidGrid(positions, count, exclude, cell, { opacity = null, min
 }
 
 /**
+ * A lace you can step forward in time: gravity, its length, a little stiffness so
+ * it curls instead of folding flat, and the scan as solid. hold(k, p) pins a point
+ * where a finger has it (live dragging); release() lets go.
+ */
+export class RopeSim {
+  constructor({ points, seg, up = [0, 1, 0], world, pinned = true, stiffness = 0.25, friction = 0.7, g = 9.8, iters = 18 }) {
+    const ul = Math.hypot(...up) || 1;
+    this.U = up.map(v => v / ul); this.P = points.map(p => p.slice()); this.prev = points.map(p => p.slice());
+    Object.assign(this, { seg, world, pinned, stiffness, friction, g, iters, held: null });
+    this.radius = world.cell * 0.45; this.bendRest = seg * 2 * 0.985;
+  }
+  hold(k, p) { this.held = { k, p: p.slice() }; }
+  release() { this.held = null; }
+  fixed(k) { return (this.pinned && k === 0) || (this.held && this.held.k === k); }
+  /** One step of dt seconds. Returns how far the fastest point moved. */
+  step(dt) {
+    const { P, prev, U, n = P.length } = this, free = (p) => !this.world.solid(p);
+    for (let k = 0; k < n; k++) {
+      if (this.fixed(k)) { prev[k] = P[k].slice(); if (this.held?.k === k) P[k] = this.held.p.slice(); continue; }
+      const p = P[k], q = prev[k], v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+      prev[k] = p.slice();
+      for (let i = 0; i < 3; i++) p[i] += v[i] * 0.995 - U[i] * this.g * dt * dt;
+    }
+    const wOf = (k) => (this.fixed(k) ? 0 : 1);
+    for (let it = 0; it < this.iters; it++) {
+      for (let k = 0; k < n - 1; k++) {
+        const A = P[k], B = P[k + 1], d = sub3(B, A), l = len(d) || 1e-9, diff = (l - this.seg) / l, wa = wOf(k), wb = wOf(k + 1), ws = wa + wb;
+        if (!ws) continue;
+        for (let i = 0; i < 3; i++) { A[i] += d[i] * diff * wa / ws; B[i] -= d[i] * diff * wb / ws; }
+      }
+      if (this.stiffness > 0) for (let k = 0; k < n - 2; k++) {
+        const A = P[k], C = P[k + 2], d = sub3(C, A), l = len(d) || 1e-9;
+        if (l >= this.bendRest) continue;
+        const wa = wOf(k), wc = wOf(k + 2), ws = wa + wc; if (!ws) continue;
+        const diff = (l - this.bendRest) / l * this.stiffness;
+        for (let i = 0; i < 3; i++) { A[i] += d[i] * diff * wa / ws * 0.5 * 2; C[i] -= d[i] * diff * wc / ws * 0.5 * 2; }
+      }
+      for (let k = 0; k < n; k++) {
+        if (this.fixed(k)) continue;
+        const p = P[k]; if (free(p)) continue;
+        const q = prev[k]; let lo = 0, hi = 1;
+        if (free(q)) for (let b = 0; b < 8; b++) { const m = (lo + hi) / 2, x = [0, 1, 2].map(i => q[i] + (p[i] - q[i]) * m); if (free(x)) lo = m; else hi = m; }
+        const hit = free(q) ? [0, 1, 2].map(i => q[i] + (p[i] - q[i]) * lo) : q.slice();
+        const nrm = this.world.normal(hit) || U;
+        const mv = sub3(p, hit), into = mv[0] * nrm[0] + mv[1] * nrm[1] + mv[2] * nrm[2];
+        const tang = [0, 1, 2].map(i => (mv[i] - nrm[i] * Math.min(0, into)) * (1 - this.friction));
+        const np = [0, 1, 2].map(i => hit[i] + tang[i] + nrm[i] * this.radius * 0.05);
+        P[k] = free(np) ? np : hit;
+        for (let i = 0; i < 3; i++) prev[k][i] = P[k][i] - (P[k][i] - prev[k][i]) * (1 - this.friction);
+      }
+    }
+    let mv = 0; for (let k = 0; k < n; k++) mv = Math.max(mv, len(sub3(P[k], prev[k])));
+    return mv;
+  }
+  flat() { return this.P.flatMap(p => p.map(v => +v.toFixed(5))); }
+}
+
+/**
  * The lace as a chain of points from its tied end (pivot) along `axis` for `length`,
  * falling along -up. Options: pinned (the tied end stays), stiffness 0..1 (curl ↔ stiff),
  * friction 0..1, seconds, n points, fps, seed.
@@ -44,65 +102,20 @@ export function simulateRopeDrop({ pivot, axis, length, up = [0, 1, 0], world, s
   if (!world || !(length > 0)) throw new Error('No lace to drop.');
   const al = len(axis) || 1, a = axis.map(v => v / al), ul = len(up) || 1, U = up.map(v => v / ul);
   const seg = length / (n - 1);
-  const P = start ? start.map(p => p.slice()) : Array.from({ length: n }, (_, k) => [0, 1, 2].map(i => pivot[i] + a[i] * seg * k));
-  const prev = P.map(p => p.slice());
+  const pts = start ? start.map(p => p.slice()) : Array.from({ length: n }, (_, k) => [0, 1, 2].map(i => pivot[i] + a[i] * seg * k));
+  const sim = new RopeSim({ points: pts, seg, up: U, world, pinned, stiffness, friction, g: 9.8 * length / 0.3 });
   // a little sideways nudge so it doesn't fall as a perfect straight line (real laces never do)
   let s = seed >>> 0; const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 - 0.5; };
-  // sideways: perpendicular to the lace and to up
   let side = [a[1] * U[2] - a[2] * U[1], a[2] * U[0] - a[0] * U[2], a[0] * U[1] - a[1] * U[0]];
   if (len(side) < 1e-6) side = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1];
   const sl = len(side); side = side.map(v => v / sl);
-  for (let k = 1; k < n; k++) { const w = (k / (n - 1)) * seg * 0.04; for (let i = 0; i < 3; i++) prev[k][i] -= side[i] * w * (1 + rnd()) + U[i] * 0; }
-  // scale-free gravity: as if the lace were ~30 cm long
-  const g = 9.8 * length / 0.3, dt = 1 / (fps * 8), sub = 8, iters = 18;
-  const bendRest = seg * 2 * 0.985;
-  const frames = [], every = sub;
-  const radius = world.cell * 0.45;
-  const free = (p) => !world.solid(p);
-  let still = 0, steps = Math.round(seconds * fps * sub);
+  for (let k = 1; k < n; k++) { const w = (k / (n - 1)) * seg * 0.04; for (let i = 0; i < 3; i++) sim.prev[k][i] -= side[i] * w * (1 + rnd()); }
+  const sub = 8, dt = 1 / (fps * sub), frames = [];
+  let still = 0; const steps = Math.round(seconds * fps * sub);
   for (let st = 0; st < steps; st++) {
-    // move (verlet) with a little air drag
-    for (let k = pinned ? 1 : 0; k < n; k++) {
-      const p = P[k], q = prev[k], v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-      prev[k] = p.slice();
-      for (let i = 0; i < 3; i++) p[i] += v[i] * 0.995 - U[i] * g * dt * dt;
-    }
-    // keep its length (and a little stiffness so it curls, not folds flat)
-    for (let it = 0; it < iters; it++) {
-      for (let k = 0; k < n - 1; k++) {
-        const A = P[k], B = P[k + 1], d = sub3(B, A), l = len(d) || 1e-9, diff = (l - seg) / l;
-        const wa = (pinned && k === 0) ? 0 : 0.5, wb = (pinned && k === 0) ? 1 : 0.5;
-        for (let i = 0; i < 3; i++) { A[i] += d[i] * diff * wa; B[i] -= d[i] * diff * wb; }
-      }
-      if (stiffness > 0) for (let k = 0; k < n - 2; k++) {
-        const A = P[k], C = P[k + 2], d = sub3(C, A), l = len(d) || 1e-9;
-        if (l >= bendRest) continue;   // only resists folding tighter than a gentle curl
-        const diff = (l - bendRest) / l * stiffness * 0.5;
-        const wa = (pinned && k === 0) ? 0 : 0.5, wc = (pinned && k === 0) ? 1 : 0.5;
-        for (let i = 0; i < 3; i++) { A[i] += d[i] * diff * wa; C[i] -= d[i] * diff * wc; }
-      }
-      // the table, the shoe, the floor: never inside them
-      for (let k = pinned ? 1 : 0; k < n; k++) {
-        const p = P[k];
-        if (free(p)) continue;
-        // back along the way it came, to the surface
-        const q = prev[k]; let lo = 0, hi = 1;
-        if (free(q)) { for (let b = 0; b < 8; b++) { const m = (lo + hi) / 2, x = [0, 1, 2].map(i => q[i] + (p[i] - q[i]) * m); if (free(x)) lo = m; else hi = m; } }
-        const hit = free(q) ? [0, 1, 2].map(i => q[i] + (p[i] - q[i]) * lo) : q.slice();
-        const nrm = world.normal(hit) || U;
-        // slide along the surface, slowed by friction
-        const mv = sub3(p, hit), into = mv[0] * nrm[0] + mv[1] * nrm[1] + mv[2] * nrm[2];
-        const tang = [0, 1, 2].map(i => (mv[i] - nrm[i] * Math.min(0, into)) * (1 - friction));
-        const np = [0, 1, 2].map(i => hit[i] + tang[i] + nrm[i] * radius * 0.05);
-        P[k] = free(np) ? np : hit;
-        // friction on the speed too: what touches the table settles
-        for (let i = 0; i < 3; i++) prev[k][i] = P[k][i] - (P[k][i] - prev[k][i]) * (1 - friction);
-      }
-    }
-    if (st % every === 0) {
-      frames.push(P.flatMap(p => p.map(v => +v.toFixed(5))));
-      // stop once it has come to rest
-      let mv = 0; for (let k = 0; k < n; k++) mv = Math.max(mv, len(sub3(P[k], prev[k])));
+    const mv = sim.step(dt);
+    if (st % sub === 0) {
+      frames.push(sim.flat());
       still = mv < seg * 0.0015 ? still + 1 : 0;
       if (still > 8 && frames.length > fps * 0.6) break;
     }
@@ -156,5 +169,5 @@ export function normalizeRope(r) {
   const n = Math.round(+r.n);
   if (!(n >= 4 && n <= 48) || !Array.isArray(r.frames)) return null;
   const frames = r.frames.filter(f => Array.isArray(f) && f.length === n * 3 && f.every(Number.isFinite)).slice(0, 200);
-  return frames.length >= 2 ? { n, frames, fps: Math.max(10, Math.min(60, +r.fps || 30)) } : null;
+  return frames.length >= 2 ? { n, frames, fps: Math.max(10, Math.min(60, +r.fps || 30)), pinned: r.pinned !== false } : null;
 }

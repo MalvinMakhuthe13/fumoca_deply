@@ -28,11 +28,12 @@ const posOf = (endpoint) => { const v = window._fumocaMeasurePos?.(endpoint); re
 /** The current measurements as saved data. */
 export function current({ forPublish = false } = {}) {
   const S = window.S;
-  const items = (S?.measurements || []).map(m => ({ a: posOf(m.a), b: posOf(m.b), label: m.label || '' })).filter(m => m.a && m.b);
+  const items = (S?.measurements || []).map(m => ({ a: posOf(m.a), b: posOf(m.b), label: m.label || '', err: Math.hypot(m.a?.sigma || 0, m.b?.sigma || 0) })).filter(m => m.a && m.b);
   return normalizeMeasure({
     show: forPublish ? !!$('measurePublish')?.checked : true,
     unit: $('measureUnit')?.value || 'units',
     scale: +$('measureMultiplier')?.value || 1,
+    rel: S?._measureCalRel || 0,
     items, box,
   });
 }
@@ -63,7 +64,8 @@ function load() {
   const m = normalizeMeasure(rec);
   box = m?.box || null;
   if (m && S) {
-    S.measurements = m.items.map(it => ({ a: { point: new THREE.Vector3(...it.a), index: null }, b: { point: new THREE.Vector3(...it.b), index: null }, label: it.label }));
+    S.measurements = m.items.map(it => { const sg = (it.err || 0) / Math.SQRT2; return { a: { point: new THREE.Vector3(...it.a), index: null, sigma: sg }, b: { point: new THREE.Vector3(...it.b), index: null, sigma: sg }, label: it.label }; });
+    S._measureCalRel = m.rel || 0;
     if ($('measureUnit')) $('measureUnit').value = m.unit;
     if ($('measureMultiplier')) $('measureMultiplier').value = String(m.scale);
     if ($('measurePublish')) $('measurePublish').checked = m.show;
