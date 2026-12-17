@@ -99,7 +99,7 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
     q('#clSeed').style.display = q('#clMode').value === 'object' ? 'none' : '';
   }
   function changed() { labels(); if (play) { const s = settings(); Object.assign(play.s, s); play.cameraStops = s.cameraStops; } window.dispatchEvent(new CustomEvent('fumoca:collisionChange')); }
-  function enable(on) { ['#clShow', '#clWalk', '#clBallMode', '#clThrow', '#clClear', '#clPaintAdd', '#clPaintCut'].forEach(id => { q(id).disabled = !on; }); q('#clWalk').disabled = !on || q('#clMode').value === 'object'; }
+  function enable(on) { ['#clShow', '#clWalk', '#clBallMode', '#clThrow', '#clClear', '#clPaintAdd', '#clPaintCut'].forEach(id => { q(id).disabled = !on; }); q('#clWalk').disabled = !on; }
   function syncButtons() {
     q('#clShow').textContent = play?.showing ? '🙈 Hide collision (V)' : '👁 Show collision (V)';
     q('#clWalk').textContent = play?.walking ? '■ Stop walking' : '🚶 Try walking';
@@ -181,7 +181,7 @@ export function mountCollisionPanel(container, { onStatus } = {}) {
   q('#clFlip').addEventListener('click', () => { const b = document.getElementById('orientFlipBtn'); if (!b) return status('Use Transform → Flip upside down.'); b.click(); stop(); status('Turned over. Build the collision again.'); });
   q('#clLevel').addEventListener('click', async () => { const r = await window.FumocaSitFlat?.(); if (r) { stop(); changed(); status(`Levelled (turned ${r.angleDeg.toFixed(1)}°). Rebuild the collision.`); } });
   q('#clShow').addEventListener('click', () => { if (play) play._flash = false; play?.setShow(!play.showing); syncButtons(); });
-  q('#clWalk').addEventListener('click', () => { if (!play) return; play.ballMode = false; play.setWalk(!play.walking); syncButtons(); });
+  q('#clWalk').addEventListener('click', () => { if (!play) return; if (q('#clMode').value === 'object' && !play.walking) { status('Walking is for rooms and outdoor scans: set “What is it?” to A room (or Outdoors), rebuild, then walk.'); return; } play.ballMode = false; play.setWalk(!play.walking); syncButtons(); });
   q('#clBallMode').addEventListener('click', () => { if (!play) return; play.ballMode = !play.ballMode; if (play.ballMode) window.FumocaStudioHooks?.setMode?.('orbit'); syncButtons(); status(play.ballMode ? 'Click in the viewport to throw balls at that spot.' : ''); });
   q('#clThrow').addEventListener('click', () => play?.throwBall());
   q('#clClear').addEventListener('click', () => play?.clearBalls());

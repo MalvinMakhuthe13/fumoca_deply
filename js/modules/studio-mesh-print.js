@@ -1904,9 +1904,33 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
       metalness: Number(container.querySelector('#meshPreviewMetalness')?.value || 0.05),
       opacity: Number(container.querySelector('#meshPreviewOpacity')?.value || 0.38) });
     window.dispatchEvent(new CustomEvent('fumoca:solidMeshReady', { detail: { mesh: lastMeshData, stats: lastMeshStats } }));
+    if (adoptedSolid) window.dispatchEvent(new CustomEvent('fumoca:solidMeshEdited'));
     meshStatus(`${message} Mesh now has ${lastMeshStats.triangles.toLocaleString()} faces; ${lastMeshStats.watertight ? 'watertight' : `${lastMeshStats.openEdges} open edges remain`}.`);
   };
   if (window.S?.nifMesh) syncNifMesh(window.S.nifMesh);
+  // "Build solid mesh" (solid-mesh-panel.js) makes a textured mesh in its own
+  // module. Hand it to the clean-up and print tools here so they work on it too.
+  let adoptedSolid = false;
+  const adoptSolidMesh = (m) => {
+    if (!m?.positions?.length || !m?.indices?.length) return;
+    const nv = m.positions.length / 3, colours = new Uint8Array(nv * 3);
+    const A = m.atlas, uv = m.uvs;
+    for (let v = 0; v < nv; v++) {
+      if (A?.rgba && uv) {
+        const x = Math.min(A.width - 1, Math.max(0, Math.round(uv[v * 2] * (A.width - 1))));
+        const y = Math.min(A.height - 1, Math.max(0, Math.round(uv[v * 2 + 1] * (A.height - 1))));
+        const o = (y * A.width + x) * 4; colours[v * 3] = A.rgba[o]; colours[v * 3 + 1] = A.rgba[o + 1]; colours[v * 3 + 2] = A.rgba[o + 2];
+      } else { colours[v * 3] = colours[v * 3 + 1] = colours[v * 3 + 2] = 200; }
+    }
+    lastMeshData = { vertices: Float32Array.from(m.positions), triangles: Uint32Array.from(m.indices), colours };
+    lastMeshStats = { ...FumocMeshExtractor.validateWatertight(lastMeshData), vertices: nv, triangles: m.indices.length / 3 };
+    lastMesh = makeMeshBlob();
+    adoptedSolid = true;
+    for (const id of ['meshFillHolesBtn', 'meshRemoveFloatersBtn', 'printStlBtn', 'saveMeshBtn']) { const b = container.querySelector('#' + id); if (b) b.disabled = false; }
+    meshStatus(`Solid mesh ready for clean-up and printing: ${lastMeshStats.triangles.toLocaleString()} faces${lastMeshStats.watertight ? ', watertight' : ''}.`);
+  };
+  window.addEventListener('fumoca:solidMeshBuilt', (e) => { try { adoptSolidMesh(e.detail?.mesh); } catch (err) { console.warn('[Mesh print] could not adopt the solid mesh', err); } });
+  window.addEventListener('fumoca:solidMeshRemoved', () => { if (adoptedSolid) { adoptedSolid = false; lastMeshData = null; lastMesh = null; lastMeshStats = null; window.hideSolidMeshPreview?.(); } });
 
   const extractMesh = async () => {
     const state = window.S;
@@ -2395,8 +2419,13 @@ export function mountMeshPrintPanel(container, { onStatus } = {}) {
     }
   });
 
+  // The button saves the format picked in "Format", and says which.
+  const syncDownloadLabel = () => { const b = container.querySelector('#printStlBtn'); const f = container.querySelector('#meshFormat')?.value || 'ply'; if (b) b.textContent = `Download ${f.toUpperCase()}`; };
+  container.querySelector('#meshFormat')?.addEventListener('change', syncDownloadLabel); syncDownloadLabel();
   container.querySelector('#printStlBtn')?.addEventListener('click', () => {
-    if (!lastMesh) return meshStatus('Extract a local mesh first.');
+    if (!lastMeshData && !lastMesh) return meshStatus('Build or extract a mesh first.');
+    const want = container.querySelector('#meshFormat')?.value || lastMeshFormat;
+    if (lastMeshData && (want !== lastMeshFormat || !lastMesh)) { lastMeshFormat = want; lastMesh = makeMeshBlob(); }
     const url = URL.createObjectURL(lastMesh);
     const a = document.createElement('a');
     a.href = url; a.download = `fumoca-mesh.${lastMeshFormat}`; a.click();
