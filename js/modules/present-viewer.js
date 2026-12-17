@@ -230,7 +230,7 @@ export function initPresentViewer() {
     // Lighting & shadow saved in Studio's Look tab.
     if (!lightingApplied && data.lighting?.enabled && window._fumocaPublishedSparkMesh) {
       lightingApplied = true;
-      Promise.all([import('three'), import('./splat-lighting.js')])
+      Promise.all([import('three'), import('./splat-lighting.js?v=20261217-grade1')])
         .then(([THREE, m]) => m.applyLightingOnViewer(THREE, window._fumocaPublishedSparkMesh, data.lighting))
         .then(l => { if (l) { window._fumocaLighting = l; console.info('[present-viewer] lighting applied'); } })
         .catch(error => console.warn('[present-viewer] lighting failed', error));

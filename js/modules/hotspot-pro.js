@@ -1748,6 +1748,8 @@ function _ensurePlaceHint() {
 
 function enterPlaceMode() {
   if (!state.canManage) return;
+  // A Studio tool left on (measure, box, brush…) would take the placing click.
+  try { if (window.S?.mode && window.S.mode !== 'orbit') window.FumocaStudioHooks?.setMode?.('orbit'); } catch (_) {}
   state.placeMode = true;
   state.editingId = null;
   state.draft = null;

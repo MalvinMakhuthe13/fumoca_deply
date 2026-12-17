@@ -1056,9 +1056,9 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         <div class="sec-body">
           <div class="ctrl-row">
             <span class="ctrl-label">Opacity ≤</span>
-            <span class="ctrl-val" id="selOpacVal">0.15</span>
+            <span class="ctrl-val" id="selOpacVal">0.02</span>
           </div>
-          <input type="range" id="selOpac" min="0" max="1" step="0.01" value="0.15">
+          <input type="range" id="selOpac" min="0" max="0.5" step="0.005" value="0.02">
           <div class="ctrl-row">
             <span class="ctrl-label">Scale ≥</span>
             <span class="ctrl-val" id="selScaleVal">0.20</span>
@@ -1070,10 +1070,10 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
           </div>
           <input type="range" id="selRad" min="0.01" max="1" step="0.01" value="0.08">
           <div class="ctrl-row">
-            <span class="ctrl-label">Min neighbours</span>
-            <span class="ctrl-val" id="selNeighVal">2</span>
+            <span class="ctrl-label">Floater aggressiveness</span>
+            <span class="ctrl-val" id="selNeighVal">50%</span>
           </div>
-          <input type="range" id="selNeigh" min="0" max="15" step="1" value="2">
+          <input type="range" id="selNeigh" min="10" max="100" step="1" value="50" title="Same setting as Clean › Aggressiveness: how much loose fuzz Floaters and Outer Noise pick up">
           <div class="btn-grid col2" style="margin-top:4px">
             <button class="ac-btn" id="selLowOpacBtn">Low Opacity</button>
             <button class="ac-btn" id="selLargeScaleBtn">Large Halos</button>
@@ -1760,8 +1760,8 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
         <div class="sec-body">
           <div class="ctrl-row"><span class="ctrl-label">Focus distance</span><span class="ctrl-val cyan" id="dofDistVal">50%</span></div>
           <input type="range" class="cyan" id="dofDist" min="0" max="100" value="50">
-          <div class="ctrl-row"><span class="ctrl-label">Aperture</span><span class="ctrl-val cyan" id="dofApertVal">f/4</span></div>
-          <input type="range" class="cyan" id="dofApert" min="1" max="22" value="4">
+          <div class="ctrl-row"><span class="ctrl-label">Aperture</span><span class="ctrl-val cyan" id="dofApertVal">Off</span></div>
+          <input type="range" class="cyan" id="dofApert" min="1" max="22" value="22" title="f/22 = off; lower numbers blur more outside the focus ring">
           <div class="ctrl-row"><span class="ctrl-label">Bokeh quality</span><span class="ctrl-val cyan" id="dofBokehVal">Med</span></div>
           <input type="range" class="cyan" id="dofBokeh" min="1" max="3" step="1" value="2">
         </div>
@@ -1841,8 +1841,6 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
               <option>PNG (lossless)</option>
               <option>JPEG (smaller)</option>
               <option>WebP (web)</option>
-              <option>TIFF (16-bit)</option>
-              <option>EXR (HDR)</option>
             </select>
           </div>
           <div class="ctrl-row" style="margin-top:4px">
@@ -4689,7 +4687,7 @@ function _markAttrEdited(edited) {
 }
 async function makeSolid() {
   if (!S.alive?.length || !S.opacity || !S.scaleXYZ) { showToast('Make solid', 'Open a Gaussian splat (.ply) first', 'warn'); return; }
-  const { solidify } = await import('./js/modules/solidify.js?v=20261127-solid01');
+  const { solidify } = await import('./js/modules/solidify.js?v=20261217-solid02');
   const orig = _solidOrig();
   pushHistory('make solid');
   for (let i = 0; i < orig.n; i++) if (orig.removed[i]) S.alive[i] = 1;   // haze from an earlier pass comes back first
@@ -4723,7 +4721,7 @@ window.addEventListener('fumoca:fileLoaded', () => { S._solidOrig = null; S.attr
 
 // Density + connectivity floater finder (js/modules/floater-clean.js).
 async function _floaterMask() {
-  const { floaterMask } = await import('./js/modules/floater-clean.js?v=20261126-fl01');
+  const { floaterMask } = await import('./js/modules/floater-clean.js?v=20261217-fl02');
   const aggr = Math.max(0, Math.min(1, Number($('cleanAggr')?.value ?? 50) / 100));
   return floaterMask(S.positions, S.alive, { aggression: aggr, opacity: S.opacity || null });
 }
@@ -4767,7 +4765,7 @@ async function selectFloaters() {
   } catch (error) {
     console.warn('[Select floaters]', error);
   }
-  rebuildGeometry(); setStatus(`Selected ${fmt(hits)} floaters — press Delete to remove, or adjust Aggression and try again`);
+  rebuildGeometry(); _warnBigSelection(hits, `Selected ${fmt(hits)} floaters`, 'lower Aggression');
 }
 
 function selectLowOpacity() {
@@ -4775,7 +4773,32 @@ function selectLowOpacity() {
   const thresh = Number($('selOpac').value);
   let hits = 0;
   for (let i = 0; i < S.alive.length; i++) if (S.alive[i] && S.opacity[i] < thresh) { S.selected[i] = 1; hits++; }
-  rebuildGeometry(); setStatus(`Selected ${fmt(hits)} low-opacity points`);
+  rebuildGeometry(); _warnBigSelection(hits, `Selected ${fmt(hits)} low-opacity points`, 'lower “Opacity ≤”');
+}
+// Real objects are built from many faint splats. If a clean-up selection grabs a
+// big share of the scan, say so before someone presses Delete and hollows it out.
+function _warnBigSelection(hits, msg, hint) {
+  const live = S.alive.reduce((a, b) => a + b, 0) || 1, pct = Math.round(100 * hits / live);
+  if (pct > 25) { setStatus(`${msg} — that’s ${pct}% of the scan. Deleting this many usually eats into the object; ${hint} first.`, 'warn'); showToast('Big selection', `${pct}% of the scan is selected`, 'warn'); }
+  else setStatus(`${msg} (${pct}% of the scan) — press Delete to remove, Ctrl+Z to undo.`, 'ok');
+}
+// Outer noise: weak splats (faint or oversized) far outside the object's core.
+function selectOuterNoise() {
+  if (!S.positions || !S.alive) return;
+  const core = estimateCore(); if (!core) { setStatus('Load a scan first.'); return; }
+  clearSelection();
+  const aggr = Number($('cleanAggr')?.value ?? 50) / 100, factor = 1.0 + (1 - aggr) * 0.5;
+  const [cx, cy, cz] = core.c, [sx, sy, sz] = core.s;
+  const opT = Number($('opacThresh')?.value ?? 0.2), scT = Number($('scaleThresh')?.value ?? 0.08);
+  let hits = 0;
+  for (let i = 0; i < S.alive.length; i++) {
+    if (!S.alive[i] || S.layerHidden?.[i]) continue;
+    const nx = Math.abs((S.positions[i * 3] - cx) / sx), ny = Math.abs((S.positions[i * 3 + 1] - cy) / sy), nz = Math.abs((S.positions[i * 3 + 2] - cz) / sz);
+    const far = nx > factor || ny > factor || nz > factor || (nx + ny + nz) > factor * 2.5;
+    const weak = (S.opacity?.[i] ?? 1) < opT || (S.scale?.[i] ?? 0.01) > scT;
+    if (far && weak) { S.selected[i] = 1; hits++; }
+  }
+  rebuildGeometry(); _warnBigSelection(hits, `Selected ${fmt(hits)} outer-noise points`, 'lower Aggression');
 }
 
 
@@ -5261,7 +5284,7 @@ async function exportFile(type = 'splat') {
       passthroughChunks: S.nifPassthroughChunks || [],
       vertical: (S.nifMeta && S.nifMeta.vertical) || 'generic',
     });
-    name = S.fileName.replace(/\.[^.]+$/, '') + '.edited.nif';
+    name = S.fileName.replace(/\.[^.]+$/, '').replace(/(\.edited)+$/, '') + '.edited.nif';
     downloadNif(buf, name);
     const meshNote = S.nifMesh?.triangles?.length ? ` · ${fmt(S.nifMesh.triangles.length / 3)} mesh faces` : '';
     showToast('Exported', `${name} · ${fmt(idx.length)} points${meshNote} · real .nif`);
@@ -5269,10 +5292,10 @@ async function exportFile(type = 'splat') {
   }
   if (type === 'splat') {
     blob = new Blob([currentRows], { type: 'application/octet-stream' });
-    name = S.fileName.replace(/\.[^.]+$/, '') + '.edited.splat';
+    name = S.fileName.replace(/\.[^.]+$/, '').replace(/(\.edited)+$/, '') + '.edited.splat';
   } else {
     blob = _encodeGaussianPly(idx);
-    name = S.fileName.replace(/\.[^.]+$/, '') + '.edited.ply';
+    name = S.fileName.replace(/\.[^.]+$/, '').replace(/(\.edited)+$/, '') + '.edited.ply';
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href);
   showToast('Exported', `${name} · ${fmt(idx.length)} points`);
@@ -5488,22 +5511,49 @@ function startBlobEffect() {
 
 // ─── VIDEO CAPTURE ────────────────────────────────────────────────────────────
 let mediaRecorder, recordedChunks = [];
-async function startCapture() {
+async function startCapture(event) {
   if (!window.MediaRecorder) { showToast('Not supported', 'MediaRecorder unavailable in this browser', 'warn'); return; }
-  const dur = Number($('capDur').value);
-  const fps = Number($('capFps').value);
+  // Export › Record Video uses its own panel's length, fps, quality and camera path.
+  const fromExport = event?.currentTarget?.id === 'captureVideoBtn2';
+  const dur = Number($(fromExport ? 'vidDur' : 'capDur').value) || 6000;
+  const fps = Number($(fromExport ? 'vidFps' : 'capFps').value) || 30;
+  if (fromExport) $('capturePanel')?.classList.add('open');
+  const qual = fromExport ? ($('vidQual')?.value || 'High') : 'High';
+  const bitrate = Math.round(({ Draft: 4e6, High: 12e6, Ultra: 30e6 }[qual] || 12e6) * fps / 30);
+  const camPath = fromExport ? ($('vidCamPath')?.value || 'Auto orbit') : null;
+  let pathRestore = null, pathTick = null;
+  if (camPath) {
+    const p0 = camera.position.clone(), q0 = camera.quaternion.clone(), t0 = controls.target.clone(), en = controls.enabled;
+    const off = p0.clone().sub(t0), r = Math.hypot(off.x, off.z), a0 = Math.atan2(off.x, off.z), h0 = off.y;
+    const span = window.Fumoca4D?.timelineSpan?.();
+    if (camPath.startsWith('Custom') && !span) showToast('Camera path', 'Add at least two keyframes for a custom path — using an orbit instead', 'warn');
+    controls.enabled = false;
+    pathTick = (u) => {
+      if (camPath.startsWith('Custom') && span) {
+        const st = window.Fumoca4D.cameraAt(span.start + u * (span.end - span.start));
+        if (st?.position) { camera.position.fromArray(st.position); camera.lookAt(st.target ? new THREE.Vector3().fromArray(st.target) : t0); if (st.fov) { camera.fov = st.fov; camera.updateProjectionMatrix(); } return; }
+      }
+      if (camPath.startsWith('Slow zoom')) { camera.position.copy(t0).addScaledVector(off, 1 - 0.3 * (u * u * (3 - 2 * u))); camera.lookAt(t0); return; }
+      const a = a0 + u * Math.PI * 2, h = camPath.startsWith('Fly') ? h0 + r * 0.35 * Math.sin(u * Math.PI * 2) : h0;
+      camera.position.set(t0.x + Math.sin(a) * r, t0.y + h, t0.z + Math.cos(a) * r); camera.lookAt(t0);
+    };
+    pathRestore = () => { camera.position.copy(p0); camera.quaternion.copy(q0); controls.target.copy(t0); controls.enabled = en; controls.update(); };
+  }
   $('capStatus').textContent = '🔴 Recording…';
   $('capProgressFill').style.width = '0%';
   $('capRecordBtn').textContent = 'Recording…';
   $('capRecordBtn').disabled = true;
   startBlobEffect();
   try {
-    const vpCanvas = renderer.domElement;
+    // Record what you see: the Effects-panel overlay when it's on.
+    const vpCanvas = window.FumocaViewportFX?.isActive?.() ? window.FumocaViewportFX.canvas : renderer.domElement;
     const stream = vpCanvas.captureStream(fps);
-    mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+    mediaRecorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: bitrate });
     recordedChunks = [];
     mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
     mediaRecorder.onstop = () => {
+      pathRestore?.(); pathRestore = null;
       const blob = new Blob(recordedChunks, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       $('capVideo').src = url; $('capPreview').style.display = 'block';
@@ -5534,12 +5584,14 @@ async function startCapture() {
     const tick = () => {
       const elapsed = Date.now() - startTime;
       $('capProgressFill').style.width = Math.min(100, (elapsed / dur) * 100) + '%';
+      pathTick?.(Math.min(1, elapsed / dur));
       if (mediaRecorder?.state !== 'recording') return;
       if (elapsed < dur) requestAnimationFrame(tick);
       else mediaRecorder.stop();
     };
     requestAnimationFrame(tick);
   } catch (err) {
+    pathRestore?.();
     $('capStatus').textContent = `Error: ${err.message}`;
     $('capRecordBtn').disabled = false;
     $('capRecordBtn').textContent = '⏺ Start Recording';
@@ -6384,7 +6436,9 @@ bindRange('dofRange', 'dofVal', null, v => v === 0 ? 'Off' : v + '%');
 bindRange('selOpac', 'selOpacVal', null, v => v.toFixed(2));
 bindRange('selScale', 'selScaleVal', null, v => v.toFixed(2));
 bindRange('selRad', 'selRadVal', null, v => v.toFixed(2));
-bindRange('selNeigh', 'selNeighVal', null, v => v);
+bindRange('selNeigh', 'selNeighVal', null, v => v + '%');
+// One aggressiveness setting, shown in both Select and Clean.
+for (const [from, to] of [['selNeigh', 'cleanAggr'], ['cleanAggr', 'selNeigh']]) $(from)?.addEventListener('input', () => { const t = $(to); if (t && t.value !== $(from).value) { t.value = $(from).value; const lbl = $(to + 'Val'); if (lbl) lbl.textContent = t.value + '%'; } });
 bindRange('cleanAggr', 'cleanAggrVal', null, v => v + '%');
 bindRange('opacThresh', 'opacThreshVal', null, v => v.toFixed(2));
 bindRange('scaleThresh', 'scaleThreshVal', null, v => v.toFixed(2));
@@ -6446,7 +6500,7 @@ colorAdjIds.forEach((id, i) => {
   }, v => v + '%');
 });
 bindRange('dofDist', 'dofDistVal', null, v => v + '%');
-bindRange('dofApert', 'dofApertVal', null, v => 'f/' + v);
+bindRange('dofApert', 'dofApertVal', null, v => +v >= 22 ? 'Off' : 'f/' + v);
 bindRange('dofBokeh', 'dofBokehVal', null, v => ['Low', 'Med', 'High'][v - 1] || 'Med');
 bindRange('layerOpac', 'layerOpacVal', null, v => v + '%');
 bindRange('trnScale', 'trnScaleVal', null, v => (v / 100).toFixed(1) + '×');
@@ -7205,8 +7259,8 @@ if (typeof bindRange === 'function') bindRange('beautifyStrength', 'beautifyStre
 
 $('selFloatersBtn')?.addEventListener('click', selectFloaters);
 $('selFloatersBtn2')?.addEventListener('click', selectFloaters);
-$('selOuterBtn')?.addEventListener('click', selectFloaters);
-$('selOuterBtn2')?.addEventListener('click', selectFloaters);
+$('selOuterBtn')?.addEventListener('click', selectOuterNoise);
+$('selOuterBtn2')?.addEventListener('click', selectOuterNoise);
 $('selLowOpBtn2')?.addEventListener('click', selectLowOpacity);
 $('selLargeBtn2')?.addEventListener('click', selectLargeScale);
 $('autoCleanBtn').addEventListener('click', autoClean);
@@ -7290,7 +7344,8 @@ $('fillHolesBtn')?.addEventListener('click', () => {
     const x=S.positions[i*3],y=S.positions[i*3+1],z=S.positions[i*3+2];
     if(x<mnX)mnX=x; if(x>mxX)mxX=x; if(y<mnY)mnY=y; if(y>mxY)mxY=y; if(z<mnZ)mnZ=z; if(z>mxZ)mxZ=z;
   }
-  const GRID = 28;
+  // Gap size: the Radius slider sets how fine the density grid is (default 0.05 ≈ 28 cells across).
+  const GRID = Math.max(8, Math.min(96, Math.round(1.4 / (Number($('fillRad')?.value) || 0.05))));
   const sizeX=Math.max(1e-6,mxX-mnX), sizeY=Math.max(1e-6,mxY-mnY), sizeZ=Math.max(1e-6,mxZ-mnZ);
   const cellOf = (x,y,z) => {
     const cx=Math.min(GRID-1,Math.floor((x-mnX)/sizeX*GRID));
@@ -7305,18 +7360,31 @@ $('fillHolesBtn')?.addEventListener('click', () => {
   for (let c=0;c<density.length;c++) if (density[c]>0) { occCells++; totalDensity+=density[c]; }
   const avgDensity = occCells ? totalDensity/occCells : 1;
   let filled=0;
+  const edited = new Uint8Array(S.alive.length);
+  const denseNear = (cell) => {
+    // A thin cell next to a solid one is a gap in a real surface; a thin cell
+    // out on its own is a floater and must not be inflated.
+    const cx = Math.floor(cell / (GRID*GRID)), cy = Math.floor(cell / GRID) % GRID, cz = cell % GRID;
+    for (const [dx,dy,dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+      const x=cx+dx,y=cy+dy,z=cz+dz; if (x<0||y<0||z<0||x>=GRID||y>=GRID||z>=GRID) continue;
+      if (density[x*GRID*GRID+y*GRID+z] >= avgDensity) return true;
+    }
+    return false;
+  };
   for (let i=0;i<S.alive.length;i++) {
     if (!S.alive[i]) continue;
     const cell = cellOf(S.positions[i*3],S.positions[i*3+1],S.positions[i*3+2]);
     const localDensity = density[cell];
-    if (localDensity < avgDensity*0.4 && localDensity > 0) {
-      // Sparse region — grow this point's render scale to help cover the
-      // gap. Capped so it doesn't balloon into an obviously oversized blob.
+    if (localDensity < avgDensity*0.4 && localDensity > 1 && denseNear(cell)) {
+      // Grow the splat's real footprint (all three axes) to cover the gap,
+      // capped so it doesn't balloon into an obviously oversized blob.
       const boost = Math.min(2.2, 1 + (avgDensity*0.4 - localDensity)/avgDensity);
-      S.scale[i] = Math.min(S.scale[i]*boost, S.scale[i]*2.5);
-      filled++;
+      if (S.scaleXYZ) for (let a=0;a<3;a++) S.scaleXYZ[i*3+a] *= boost;
+      if (S.scale) S.scale[i] *= boost;
+      edited[i] = 1; filled++;
     }
   }
+  if (filled) _markAttrEdited(edited);
   rebuildGeometry();
   setStatus(`Filled ${fmt(filled)} sparse points`, 'ok');
   showToast('Fill Holes', filled ? `Adjusted ${fmt(filled)} points in sparse regions` : 'No significant gaps detected');
@@ -7748,13 +7816,42 @@ Object.entries(fxPresets).forEach(([id, preset]) => $(id)?.addEventListener('cli
   rebuildGeometry();
   showToast('FX Preset', `${id.replace('fx', '')} color treatment applied to the current scene.`);
 }));
-$('renderImageBtn')?.addEventListener('click', () => {
+$('renderImageBtn')?.addEventListener('click', async () => {
   if (!S.positions) { showToast('No File', 'Load a splat first', 'warn'); return; }
-  startBlobEffect();
-  renderer.render(scene, camera);
-  const url = renderer.domElement.toDataURL('image/png');
-  const a = document.createElement('a'); a.href = url; a.download = 'fumoca_render.png'; a.click();
-  showToast('Rendered', 'Image saved to disk');
+  // Honour the panel: size (1×–8×), format (PNG / JPEG / WebP) and background.
+  const scale = { '1x': 1, '2x': 2, '4x': 4, '8x': 8 }[$('exportRes')?.value] || 2;
+  const fmtText = ($('exportFmt')?.selectedOptions?.[0]?.textContent || 'PNG').toUpperCase();
+  const [mime, ext] = fmtText.startsWith('JPEG') ? ['image/jpeg', 'jpg'] : fmtText.startsWith('WEBP') ? ['image/webp', 'webp'] : ['image/png', 'png'];
+  const bgText = ($('exportBg')?.selectedOptions?.[0]?.textContent || 'Transparent').toLowerCase();
+  const prevPR = renderer.getPixelRatio(), size = renderer.getSize(new THREE.Vector2());
+  const maxDim = Math.min(renderer.capabilities.maxTextureSize || 4096, 8192);
+  const pr = Math.max(0.5, Math.min(prevPR * scale, maxDim / Math.max(size.x, size.y, 1)));
+  try {
+    startBlobEffect();
+    renderer.setPixelRatio(pr); renderer.setSize(size.x, size.y, false);
+    renderer.render(scene, camera);
+    const src = renderer.domElement, out = document.createElement('canvas');
+    out.width = src.width; out.height = src.height;
+    const ctx = out.getContext('2d');
+    const opaque = mime === 'image/jpeg' || bgText !== 'transparent';
+    if (opaque) {
+      if (bgText.startsWith('white')) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height); }
+      else if (bgText.startsWith('current') && bgCanvas?.width) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height); ctx.drawImage(bgCanvas, 0, 0, out.width, out.height); }
+      else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height); }
+    }
+    // Effects panel (bloom, depth of field, grain…) are baked in too.
+    ctx.drawImage(window.FumocaViewportFX?.isActive?.() ? window.FumocaViewportFX.process(src) : src, 0, 0);
+    const blob = await new Promise(r => out.toBlob(r, mime, 0.92));
+    if (!blob) throw new Error('This browser could not encode the image.');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = `fumoca_render_${out.width}x${out.height}.${ext}`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Rendered', `${out.width}×${out.height} ${ext.toUpperCase()} saved`);
+  } catch (error) {
+    showToast('Render failed', error.message || String(error), 'warn');
+  } finally {
+    renderer.setPixelRatio(prevPR); renderer.setSize(size.x, size.y, false); onResize();
+  }
 });
 $('renderSequenceBtn')?.addEventListener('click', async event => {
   if (!S.positions) { showToast('No File', 'Load a splat first', 'warn'); return; }
@@ -7826,7 +7923,7 @@ $('tlStop')?.addEventListener('click', () => {
 // ─── KEYBOARD SHORTCUTS ──────────────────────────────────────────────────────
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
   if (e.key === 'Escape') { clearSelection(); S.lassoPoints = []; renderLasso(); return; }
@@ -8045,7 +8142,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script src="js/modules/gap-fill-engine.js"></script>
 <script type="module" src="js/modules/sound-engine.js"></script>
 <script type="module" src="js/modules/splat-music-share.js"></script>
-<script type="module" src="js/modules/hotspot-pro.js?v=20261216-list04"></script>
+<script type="module" src="js/modules/hotspot-pro.js?v=20261217-qa2"></script>
 <script type="module" src="js/modules/tool-finder.js?v=20261216-list01"></script>
 <script type="module" src="js/modules/present-bridge.js?v=20261203-effects01"></script>
 
@@ -8737,7 +8834,7 @@ function _wireButtons() {
     }
     // Last resort: try dynamic import
     try {
-      await import('/js/modules/hotspot-pro.js?v=20261216-list04');
+      await import('/js/modules/hotspot-pro.js?v=20261217-qa2');
       await new Promise((r) => setTimeout(r, 50));
     } catch (err) {
       console.error('[FUMOCA] hotspot-pro import failed', err);
@@ -8987,7 +9084,7 @@ if (!window._fumocaBooted) {
   import { mountLidarImport } from './js/modules/lidar-import.js';
   import { buildLidarQualityReport, formatLidarQualitySummary } from './js/modules/lidar-quality-report.mjs';
   import { mountCameraPathUI } from './js/modules/camera-paths.js';
-  import { boostSparseCapture } from './js/modules/sparse-quality.js';
+  import { boostSparseCapture } from './js/modules/sparse-quality.js?v=20261217-qa2';
   import { mountBreakFrameUI } from './js/modules/break-frame.js';
 
   function status(msg) {
@@ -9038,7 +9135,7 @@ if (!window._fumocaBooted) {
   // Lighting, shadow and viewer settings.
   const lookRoot = document.getElementById('tab-look');
   if (lookRoot) {
-    import('./js/modules/look-panel.js?v=20261211-relight01')
+    import('./js/modules/look-panel.js?v=20261217-grade1')
       .then((m) => m.mountLookPanel(lookRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] look panel', e));
   }
@@ -9086,7 +9183,8 @@ if (!window._fumocaBooted) {
 
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
-  import('./js/modules/recorder-360.js?v=20261217-r360c').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
+  import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
+import('./js/modules/recorder-360.js?v=20261217-r360c').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261217-cine4')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     .catch((e) => console.warn('[Studio] 360 / cinematic recorder', e));
@@ -9352,16 +9450,20 @@ if (!window._fumocaBooted) {
   // Sparse boost
   document.getElementById('sparseBoostBtn')?.addEventListener('click', () => {
     const state = window.S || window._fumocaState;
-    try {
-      const result = boostSparseCapture(state, {
-        onProgress: status,
-      });
-      status(result.message);
-      // request redraw if available
-      window._fumocaRenderer?.needsUpdate && (window._fumocaRenderer.needsUpdate = true);
-    } catch (err) {
-      status(err.message || String(err));
-    }
+    if (!state?.alive) { status('Load a scan first.'); return; }
+    (async () => {
+      try {
+        window.beginStudioHistory?.('sparse boost');
+        const { floaterMask } = await import('./js/modules/floater-clean.js?v=20261217-fl02');
+        const aggr = Math.max(0, Math.min(1, Number(document.getElementById('cleanAggr')?.value ?? 50) / 100));
+        const result = boostSparseCapture(state, { onProgress: status, floaterMask, floaterAggression: aggr });
+        window.rebuildGeometry?.();
+        window.commitStudioHistory?.();
+        status(result.message + ' — Ctrl+Z undoes it');
+      } catch (err) {
+        status(err.message || String(err));
+      }
+    })();
   });
 
 

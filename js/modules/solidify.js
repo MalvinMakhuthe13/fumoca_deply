@@ -26,8 +26,15 @@ export function solidify(orig, alive, { strength = 0.7, removeHaze = true } = {}
   const remove = new Uint8Array(n), edited = new Uint8Array(n);
   if (s === 0) return { opacity, scaleXYZ, remove, edited, stats: { solid: 0, flattened: 0, capped: 0, haze: 0 } };
 
-  // Haze threshold: below this a splat is fog, not surface.
-  const hazeCut = 0.04 + 0.16 * s;
+  // Haze threshold: below this a splat is fog, not surface. Real captures are
+  // mostly faint splats that stack into a surface, so a fixed cut-off can
+  // delete most of an object. Cap it at the scan's own faintest tail
+  // (≈ 4–16 % of live splats depending on strength).
+  let hazeCut = 0.04 + 0.16 * s, boostFloor = 0;
+  {
+    const live = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 60000))) if (alive[i]) live.push(orig.opacity[i]);
+    if (live.length) { live.sort((p, q) => p - q); hazeCut = Math.min(hazeCut, live[Math.floor((0.04 + 0.12 * s) * (live.length - 1))]); boostFloor = live[Math.floor(0.4 * (live.length - 1))]; }
+  }
   // How opaque: o' = 1 − (1 − o)^(1 + k). k = 0 keeps o, larger k pushes to 1.
   const k = 1 + 5 * s;
   // Flatten: thinnest axis shrinks toward a thin disc (never below 15 % of the middle axis × (1 − s)).
@@ -43,7 +50,10 @@ export function solidify(orig, alive, { strength = 0.7, removeHaze = true } = {}
       if (removeHaze) { remove[i] = 1; haze++; }
       continue;
     }
-    const o2 = 1 - Math.pow(1 - Math.min(0.999, o), 1 + k);
+    // Only splats that are already part of a surface (stronger than the
+    // scan's faint majority) are made solid; turning faint streaks opaque
+    // paints hard smears across the scene.
+    const o2 = o >= boostFloor ? 1 - Math.pow(1 - Math.min(0.999, o), 1 + k) : o;
     if (o2 > o + 1e-4) { opacity[i] = o2; solid++; }
 
     const a = scaleXYZ[i * 3], b = scaleXYZ[i * 3 + 1], c = scaleXYZ[i * 3 + 2];

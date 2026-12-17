@@ -418,6 +418,8 @@ jobs:
         run: node tests/module-versions.test.mjs
       - name: Inline button handlers all resolve (no dead buttons)
         run: node tests/inline-handlers.test.mjs
+      - name: Studio QA regressions (floaters, Make solid, Effects, Look grade)
+        run: node --experimental-default-type=module tests/studio-qa.test.mjs
       - name: Shadow depth (creases, baked shadows, contact)
         run: node --experimental-default-type=module tests/shadow-depth.test.mjs
       - name: Collision between splat objects (voxels)

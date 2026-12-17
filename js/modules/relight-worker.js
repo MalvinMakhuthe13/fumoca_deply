@@ -5,7 +5,7 @@
  * Out: { lit, cine, vis1, vis2 } — lit colours plus the caches the page keeps
  * so the shine can follow the camera without redoing the heavy work.
  */
-import { cinePrep, cineShade, selfShadow, lightDirection, normalizeLighting } from './splat-lighting.js';
+import { cinePrep, cineShade, selfShadow, lightDirection, normalizeLighting } from './splat-lighting.js?v=20261217-grade1';
 
 self.onmessage = (e) => {
   try {
