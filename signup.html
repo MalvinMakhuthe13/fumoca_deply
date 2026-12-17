@@ -402,12 +402,8 @@
 <script type="module">
 import { supabase } from './js/supabaseClient.js';
 
-let currentTab = 'creator';
-let selectedCreatorType = '';
-
-function switchTab(tab) {
-  currentTab = tab;
-}
+let accountType = 'creator';
+let creatorType = '';
 
 function showMsg(text, type) {
   const el = document.getElementById('msg');
@@ -415,20 +411,59 @@ function showMsg(text, type) {
   el.className = `msg ${type}-msg show`;
 }
 
-window.handleSignup = async function(e){
+window.switchTab = function (tab) {
+  accountType = tab === 'brand' ? 'brand' : 'creator';
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', (t.getAttribute('onclick') || '').includes(`'${accountType}'`)));
+  document.getElementById('creator-type-group').style.display = accountType === 'creator' ? '' : 'none';
+  const brand = document.getElementById('brand-name-group');
+  brand.style.display = accountType === 'brand' ? '' : 'none';
+  document.getElementById('brandName').required = accountType === 'brand';
+};
+
+window.selectType = function (el, type) {
+  creatorType = creatorType === type ? '' : type;
+  document.querySelectorAll('.creator-type').forEach((c) => c.classList.toggle('selected', c === el && !!creatorType));
+};
+
+window.handleSignup = async function (e) {
   e.preventDefault();
-
-  const email = document.getElementById('email').value;
-  const password = document.getElementById('password').value;
-
-  const { error } = await supabase.auth.signUp({ email, password });
-
-  if(error){
-    showMsg(error.message,'error');
-  } else {
-    showMsg('Account created!','success');
-    setTimeout(()=>{window.location.href='login.html';},1500);
+  const btn = document.getElementById('submit-btn');
+  const val = (id) => document.getElementById(id).value.trim();
+  const username = val('username').replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9_]{3,30}$/.test(username)) return showMsg('Username needs 3–30 letters, numbers or underscores.', 'error');
+  if (document.getElementById('password').value.length < 8) return showMsg('Password needs at least 8 characters.', 'error');
+  btn.disabled = true; btn.textContent = 'Creating account…';
+  try {
+    const { data: taken } = await supabase.from('profiles').select('id').eq('username', username).maybeSingle();
+    if (taken) throw new Error('That username is taken. Try another one.');
+    const meta = { username, first_name: val('firstName'), last_name: val('lastName'), account_type: accountType };
+    if (accountType === 'creator' && creatorType) meta.creator_type = creatorType;
+    if (accountType === 'brand') meta.brand_name = val('brandName');
+    const { data, error } = await supabase.auth.signUp({
+      email: val('email'), password: document.getElementById('password').value,
+      options: { data: meta, emailRedirectTo: `${location.origin}/feed.html` },
+    });
+    if (error) throw error;
+    if (data.session) {
+      const extra = {};
+      if (meta.creator_type) extra.creator_type = meta.creator_type;
+      if (meta.brand_name) extra.brand_name = meta.brand_name;
+      if (Object.keys(extra).length) await supabase.from('profiles').update(extra).eq('id', data.user.id);
+      showMsg('Account created! Taking you in…', 'success');
+      setTimeout(() => { location.href = 'feed.html'; }, 900);
+    } else {
+      showMsg('Account created! Check your email to confirm, then log in.', 'success');
+      setTimeout(() => { location.href = 'login.html'; }, 2500);
+    }
+  } catch (err) {
+    showMsg(/saving new user/i.test(err.message || '') ? 'That username or email is already in use.' : (err.message || 'Could not create the account.'), 'error');
+    btn.disabled = false; btn.textContent = 'Create my account →';
   }
+};
+
+window.handleGoogleSignup = async function () {
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/feed.html` } });
+  if (error) showMsg(/not enabled|unsupported provider/i.test(error.message) ? 'Google sign-up isn’t switched on yet. Please use email for now.' : error.message, 'error');
 };
 </script>
 

@@ -552,6 +552,7 @@ function selectByScreen(points, isBox=false) {
 }
 
 function deleteSelected() {
+  if (needScan()) return;
   if(!state.selected) return;
   pushHistory('delete selected');
   let del=0;
@@ -560,12 +561,14 @@ function deleteSelected() {
 }
 
 function invertSelection() {
+  if (needScan()) return;
   if(!state.alive) return;
   for (let i=0;i<state.alive.length;i++) if(state.alive[i]) state.selected[i]=state.selected[i]?0:1;
   rebuildGeometry(); setStatus('Selection inverted.');
 }
 
 function growSelection() {
+  if (needScan()) return;
   if(!state.alive) return;
   const radius=Number(el.radiusRange.value);
   const newSel=new Uint8Array(state.selected);
@@ -584,6 +587,7 @@ function growSelection() {
 }
 
 function shrinkSelection() {
+  if (needScan()) return;
   if(!state.alive) return;
   const radius=Number(el.radiusRange.value);
   const newSel=new Uint8Array(state.selected);
@@ -678,20 +682,24 @@ function neighbourCount(i,radius,gp) {
   return cnt;
 }
 
+function needScan() { if (state.alive && state.alive.length) return false; setStatus('Load a scan first, then use this tool.'); return true; }
 // ── CLEANUP TOOLS ─────────────────────────────────────────────────────────────
 function selectLowOpacity() {
+  if (needScan()) return;
   if(!state.opacity)return; clearSelection();
   const t=Number(el.opacityRange.value); let hits=0;
   for(let i=0;i<state.opacity.length;i++) if(state.alive[i]&&state.opacity[i]<=t){state.selected[i]=1;hits++;}
   rebuildGeometry(); setStatus(`Selected ${fmt(hits)} low-opacity gaussians.`);
 }
 function selectLargeScale() {
+  if (needScan()) return;
   if(!state.scale)return; clearSelection();
   const t=Number(el.scaleRange.value); let hits=0;
   for(let i=0;i<state.scale.length;i++) if(state.alive[i]&&state.scale[i]>=t){state.selected[i]=1;hits++;}
   rebuildGeometry(); setStatus(`Selected ${fmt(hits)} large-scale halos.`);
 }
 function opacitySharpen() {
+  if (needScan()) return;
   if(!state.opacity)return; pushHistory('opacity sharpen');
   const t=Number(el.opacityRange.value);
   const radius=Number(el.radiusRange.value)||0.08;
@@ -727,6 +735,7 @@ function opacitySharpen() {
   rebuildGeometry(); setStatus(`Bilateral sharpen: killed ${fmt(killed)} ghosts, boosted ${fmt(boosted)} core splats.`);
 }
 function selectFloaters() {
+  if (needScan()) return;
   clearSelection();
   const radius=Number(el.radiusRange.value), minN=Number(el.neighbourRange.value);
   const gp=buildGrid(radius); let hits=0;
@@ -750,6 +759,7 @@ function selectFloaters() {
   rebuildGeometry(); setStatus(`Selected ${fmt(hits)} floaters (sparse+halo+ghost scored).`);
 }
 function densityPrune() {
+  if (needScan()) return;
   const radius=Number(el.radiusRange.value), pct=Number(el.pruneRange.value);
   const gp=buildGrid(radius); const scored=[];
 
@@ -797,6 +807,7 @@ function estimateCore() {
   return {center:[cx,cy,cz],spread:[Math.max(sx*3.2,m),Math.max(sy*3.2,m),Math.max(sz*3.2,m)],gp};
 }
 function selectOuterNoise() {
+  if (needScan()) return;
   const core=estimateCore(); if(!core)return; clearSelection();
   const[cx,cy,cz]=core.center,[sx,sy,sz]=core.spread;
   const radius=Math.max(0.03,Number(el.radiusRange.value)); let hits=0;
@@ -812,6 +823,7 @@ function selectOuterNoise() {
   rebuildGeometry(); setStatus(`Selected ${fmt(hits)} outer noise gaussians.`);
 }
 function autoCleanSubject() {
+  if (needScan()) return;
   const core=estimateCore(); if(!core)return; pushHistory('auto clean');
   const[cx,cy,cz]=core.center,[sx,sy,sz]=core.spread;
   const radius=Math.max(0.03,Number(el.radiusRange.value)); let removed=0;
@@ -907,6 +919,7 @@ function buildEditedSourceBuffer() {
 }
 
 function exportCleaned() {
+  if (needScan()) return;
   if(!state.alive) return;
   try {
     const buffer = buildEditedSourceBuffer();
