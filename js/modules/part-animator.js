@@ -11,6 +11,7 @@
  * Parts animate smoothly and in place in the live Spark mesh (setSplat),
  * open ↔ closed with easing — no swapping whole files.
  */
+import { ropeTransform, normalizeRope } from './rope-drop.js';
 import { analysePaintSurface, relightPaint } from './paint-relight.js';
 import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
@@ -60,7 +61,8 @@ export function normalizePart(p) {
         // taught from a video, point by point: per frame, how much each joint bends (radians)
         const ch = m.chain, frames = Array.isArray(ch?.frames) ? ch.frames.filter(r => Array.isArray(r) && r.length >= 1 && r.length <= 16 && r.every(Number.isFinite)).slice(0, 300) : [];
         const chain = frames.length >= 2 && frames.every(r => r.length === frames[0].length) ? { n: frames[0].length + 1, frames: frames.map(r => r.map(v => Math.max(-Math.PI, Math.min(Math.PI, +v)))) } : null;
-        return { bendDir: b.map(v => v / bl), length: num(m.length, 1e-6, 1e4, Math.max(...max.map((v, i) => v - min[i]))), ...(chain ? { chain } : {}) };
+        const rope = normalizeRope(m.rope);
+        return { bendDir: b.map(v => v / bl), length: num(m.length, 1e-6, 1e4, Math.max(...max.map((v, i) => v - min[i]))), ...(chain ? { chain } : {}), ...(rope ? { rope } : {}) };
       })() : {}),
       ...(type === 'pick' ? {
         dir: finite3(m.dir) && Math.hypot(m.dir[0], m.dir[2]) > 1e-9 ? [m.dir[0], 0, m.dir[2]].map((v, i, a) => v / Math.hypot(a[0], a[2])) : [0, 0, 1],
@@ -361,6 +363,7 @@ export function posesAt(poses, t) {
  * a lace swinging, a cable curling, a strap flexing. Per point: apply(p), qAt(p).
  */
 export function bendTransform(m, t) {
+  if (m.rope?.frames?.length >= 2) return ropeTransform(m, t);
   if (m.chain?.frames?.length >= 2) return chainTransform(m, t);
   const a = m.axis, b = m.bendDir, c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const L = m.length || 1, theta = (m.angle * Math.PI / 180) * t, k = theta / L;
