@@ -125,6 +125,7 @@ function payload() {
     cameraPath: window.FumocaCameraPath?.get?.() || null,
     compare: window.FumocaCompare?.get?.() || null,
     effects: window.FumocaFx?.get?.() || null,
+    controls: window.FumocaControls?.get?.() || null,
     embedCta: window._fumocaEmbedCta !== undefined ? window._fumocaEmbedCta : (window._fumocaCurrentRecord?.meta?.present?.embedCta || null),
     handoff: window.FumocaHandoffStudio?.getHandoff?.() || null,
     reveal: window.FumocaHandoffStudio?.getReveal?.() || null,
@@ -150,6 +151,7 @@ window.addEventListener('fumoca:videoMatchChange', () => { try { persist(); } ca
 window.addEventListener('fumoca:cameraPathChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:compareChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:fxChange', () => { try { persist(); } catch (_) {} });
+window.addEventListener('fumoca:controlsChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:embedCtaChange', () => { try { persist(); } catch (_) {} });
 window.addEventListener('fumoca:handoffChange', () => { try { persist(); } catch (_) {} });
 // Splat order can change with edits; save the latest right before publishing.

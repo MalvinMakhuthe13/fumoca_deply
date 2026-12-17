@@ -63,9 +63,55 @@ export const KITS = {
     ],
   },
   pizzaBox: {
-    label: '🍕 Pizza box', group: 'Pizza', steps: [
+    label: '🍕 Pizza box (several slices)', group: 'Pizza', steps: [
       { kind: 'boxLid', ask: 'Select the box lid.', hotspot: 'Open the box', icon: '📦' },
-      { kind: 'pizza', ask: 'Select one slice.', hotspot: 'Grab a slice', icon: '🍕' },
+      { kind: 'pizza', ask: 'Select one slice.', hotspot: 'Take a slice', icon: '🍕', order: 2, name: 'Slice 1' },
+      { kind: 'pizza', ask: 'Select another slice (or Skip).', hotspot: 'Take another slice', icon: '🍕', order: 2, optional: true, name: 'Slice 2' },
+      { kind: 'pizza', ask: 'Select another slice (or Skip).', hotspot: 'Take another slice', icon: '🍕', order: 2, optional: true, name: 'Slice 3' },
+      { kind: 'pizza', ask: 'Select another slice (or Skip).', hotspot: 'Take another slice', icon: '🍕', order: 2, optional: true, name: 'Slice 4' },
+    ],
+  },
+  bucket: {
+    label: '🍗 Chicken bucket / meal tub', group: 'Bucket', steps: [
+      { kind: 'tubLid', ask: 'Select the lid.', hotspot: 'Open the bucket', icon: '🍗' },
+      { kind: 'piece', ask: 'Select one piece.', hotspot: 'Take a piece', icon: '🍗', order: 2, name: 'Piece 1' },
+      { kind: 'piece', ask: 'Select another piece (or Skip).', hotspot: 'Take another piece', icon: '🍗', order: 2, optional: true, name: 'Piece 2' },
+      { kind: 'piece', ask: 'Select another piece (or Skip).', hotspot: 'Take another piece', icon: '🍗', order: 2, optional: true, name: 'Piece 3' },
+      { kind: 'piece', ask: 'Select another piece (or Skip).', hotspot: 'Take another piece', icon: '🍗', order: 2, optional: true, name: 'Piece 4' },
+      { kind: 'piece', ask: 'Select another piece (or Skip).', hotspot: 'Take another piece', icon: '🍗', order: 2, optional: true, name: 'Piece 5' },
+    ],
+  },
+  mealBox: {
+    label: '🍔 Burger / meal box', group: 'Meal', steps: [
+      { kind: 'boxLid', ask: 'Select the box lid.', hotspot: 'Open the box', icon: '📦' },
+      { kind: 'piece', ask: 'Select one item.', hotspot: 'Take a item', icon: '🍔', order: 2, name: 'Item 1' },
+      { kind: 'piece', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🍔', order: 2, optional: true, name: 'Item 2' },
+      { kind: 'piece', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🍔', order: 2, optional: true, name: 'Item 3' },
+    ],
+  },
+  sweet: {
+    label: '🍬 Wrapped sweet (twisted ends)', group: 'Sweet', steps: [
+      { kind: 'wrapEnd', ask: 'Select one twisted end of the wrapper.', hotspot: 'Untwist', icon: '🍬' },
+      { kind: 'wrapEnd', ask: 'Select the other twisted end (or Skip).', hotspot: 'Untwist the other end', icon: '🍬', optional: true, order: 1, name: 'Wrapper end 2' },
+      { kind: 'wrapPeel', ask: 'Select the wrapper flap that opens (or Skip).', hotspot: 'Unwrap it', icon: '✋', optional: true },
+      { kind: 'piece', ask: 'Select the sweet itself.', hotspot: 'Take the sweet', icon: '🍬' },
+    ],
+  },
+  gum: {
+    label: '🍫 Gum / chocolate bar (sleeve + foil)', group: 'Gum', steps: [
+      { kind: 'sleeve', ask: 'Select the paper sleeve (or Skip).', hotspot: 'Slide the sleeve off', icon: '🍫', optional: true },
+      { kind: 'wrapPeel', ask: 'Select the foil / wrapper flap.', hotspot: 'Peel the foil', icon: '✋' },
+      { kind: 'piece', ask: 'Select the stick / piece (or Skip).', hotspot: 'Take a piece', icon: '🍫', optional: true },
+    ],
+  },
+  bag: {
+    label: '🛍️ Bag / pouch / box of items', group: 'Bag', steps: [
+      { kind: 'bagFlap', ask: 'Select the top / flap that opens.', hotspot: 'Open it', icon: '🛍️' },
+      { kind: 'item', ask: 'Select one item.', hotspot: 'Take a item', icon: '🎁', order: 2, name: 'Item 1' },
+      { kind: 'item', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🎁', order: 2, optional: true, name: 'Item 2' },
+      { kind: 'item', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🎁', order: 2, optional: true, name: 'Item 3' },
+      { kind: 'item', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🎁', order: 2, optional: true, name: 'Item 4' },
+      { kind: 'item', ask: 'Select another item (or Skip).', hotspot: 'Take another item', icon: '🎁', order: 2, optional: true, name: 'Item 5' },
     ],
   },
   giftBox: {

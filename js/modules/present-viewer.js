@@ -122,6 +122,7 @@ export function initPresentViewer() {
   let cameraPathApplied = false;
   let compareApplied = false;
   let fxApplied = false;
+  let controlsApplied = false;
   let cameraSolidApplied = false;
   let fontsApplied = false;
   let filterApplied = false;
@@ -292,6 +293,14 @@ export function initPresentViewer() {
         ctrl.setMode(m.normalizeTour(data.tour).start);
         window._fumocaTour = ctrl;
       }).catch(error => console.warn('[present-viewer] tour failed', error));
+    }
+
+    // Game controls: buttons placed anywhere, keys, tapping the parts themselves.
+    if (!controlsApplied && Array.isArray(data.controls) && data.controls.length && window._fumocaPublishedSparkMesh) {
+      controlsApplied = true;
+      Promise.all([import('three'), import('./game-controls.js')])
+        .then(([THREE, m]) => { window._fumocaGameControls = m.startControlsOnViewer(THREE, data.controls); })
+        .catch(error => console.warn('[present-viewer] controls failed', error));
     }
 
     // Smoke, steam, mist, fizz, sparkles: always on, when a part opens, or when a hotspot is pressed.
