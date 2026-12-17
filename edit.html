@@ -5918,7 +5918,8 @@ renderer.domElement.addEventListener('pointerdown', e => {
   }
   if (S.mode === 'measure') {
     e.preventDefault();e.stopPropagation();
-    const endpoint=_measurementPointAt(e.clientX,e.clientY);
+    // on the real surface, not a faint floater in front of it (measurements were off by the mist)
+    const endpoint=_surfacePointAt(e.clientX,e.clientY);
     if(!endpoint){showToast('No splat point hit','Zoom closer and click directly on the subject.','warn');return;}
     if(!S.measurementStart){S.measurementStart=endpoint;setStatus('First endpoint set — click the second point','ok');}
     else {const start=S.measurementStart;S.measurements.push({a:start,b:endpoint});S.measurementStart=null;renderMeasurementList();setStatus(`Measured ${_measureLabel(_measurementPosition(start).distanceTo(_measurementPosition(endpoint)))}`,'ok');}
