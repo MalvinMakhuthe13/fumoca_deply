@@ -996,10 +996,11 @@ export class PartAnimator {
       const i = list.indexOf(e);
       const opening = e.part.springBack || e.t <= 0.5;
       if (opening) {
-        for (const x of list.slice(0, i)) if (!x.part.springBack && x.t < 0.5) { await this.run(x.part.id, 'open', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        // earlier steps first; pieces at the same step (several chicken pieces, slices) don't wait for each other
+        for (const x of list.slice(0, i)) if (x.part.order < e.part.order && !x.part.springBack && x.t < 0.5) { await this.run(x.part.id, 'open', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
         await this.run(id, 'open', { by, single: true });
       } else {
-        for (const x of list.slice(i + 1).reverse()) if (!x.part.springBack && x.t > 0.5) { await this.run(x.part.id, 'close', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
+        for (const x of list.slice(i + 1).reverse()) if (x.part.order > e.part.order && !x.part.springBack && x.t > 0.5) { await this.run(x.part.id, 'close', { by, single: true }); await new Promise(r => setTimeout(r, 90)); }
         await this.run(id, 'close', { by, single: true });
       }
       return true;

@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
-<script type="module" src="js/modules/present-tab.js?v=20261216-list04"></script>
+<script type="module" src="js/modules/present-tab.js?v=20261217-ctl01"></script>
 
 <style>
 /* ═══════════════════════════════════════════════════════
@@ -8950,13 +8950,15 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261216-list04')
+    import('./js/modules/parts-panel.js?v=20261217-ctl01')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
       .then((m) => m.mountMotionExtras(partsRoot, { onStatus: status }))
       .then(() => import('./js/modules/fx-panel.js?v=20261216-list02'))
       .then((m) => m.mountFxPanel(partsRoot))
+      .then(() => import('./js/modules/game-controls-panel.js?v=20261217-ctl01'))
+      .then((m) => m.mountControlsPanel(partsRoot))
       .catch((e) => console.warn('[Studio] parts panel', e));
   }
 

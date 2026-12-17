@@ -63,6 +63,14 @@ const KINDS = {
   pie:      { label: '🥧 Pie / cake / lasagne slice (server)', name: 'Pie slice', type: 'pick', food: { utensil: 'server', hold: 'bottom', lift: 0.5, dist: 0.5, angle: 4, droop: 0.05, stretch: 0.45, zone: 0.12 }, ease: 'ease-in-out', duration: 2.4 },
   chop:     { label: '🥢 With chopsticks (meat, sushi, dumpling)', name: 'Bite', type: 'pick', food: { utensil: 'chopsticks', hold: 'top', lift: 1.1, dist: 0.25, angle: 14, droop: 0.12, stretch: 0.2, zone: 0.08 }, ease: 'ease-in-out', duration: 1.8 },
   noodles:  { label: '🍜 Noodles / salad with chopsticks', name: 'Noodles', type: 'pick', food: { utensil: 'chopsticks', hold: 'top', lift: 1.3, dist: 0.15, angle: 6, droop: 0.9, stretch: 0.6, zone: 0.12 }, ease: 'ease-in-out', duration: 2.2 },
+  // wrappers, bags, buckets and boxes: open it, then take what's inside
+  wrapEnd:  { label: '🍬 Sweet wrapper twisted end (untwists)', name: 'Wrapper end', type: 'twist', side: 'center', axisKey: 'x', angle: 540, liftFrac: 0, ease: 'ease-out', duration: 0.8, sound: 'click' },
+  wrapPeel: { label: '🍬 Wrapper / foil flap (peels open)', name: 'Wrapper', type: 'bend', angle: 150, ease: 'ease-out', duration: 1.0, sound: 'zip' },
+  sleeve:   { label: '🍫 Gum / bar sleeve (slides off)', name: 'Sleeve', type: 'slide', axisKey: 'x', distanceFrac: 1.15, ease: 'ease-in-out', duration: 0.9, sound: 'whoosh' },
+  bagFlap:  { label: '🛍️ Bag / pouch top (opens)', name: 'Bag top', type: 'hinge', side: 'back', axisKey: 'x', angle: -120, ease: 'ease-out', duration: 0.9, sound: 'zip' },
+  tubLid:   { label: '🍗 Bucket / tub lid (lifts off)', name: 'Lid', type: 'lift', side: 'center', axisKey: 'y', angle: 18, liftSpanFrac: 0.8, ease: 'ease-out', duration: 1.0, sound: 'whoosh' },
+  piece:    { label: '🍗 Food piece (picked up by hand)', name: 'Piece', type: 'pick', food: { utensil: 'none', hold: 'top', lift: 1.4, dist: 0.3, angle: 16, droop: 0.06, stretch: 0.1, zone: 0.06 }, ease: 'ease-in-out', duration: 1.7 },
+  item:     { label: '🎁 Item inside (comes out)', name: 'Item', type: 'lift', side: 'center', axisKey: 'y', angle: 8, liftSpanFrac: 1.3, ease: 'spring', duration: 1.2, sound: 'whoosh' },
   fork:     { label: '🍴 On a fork (steak, salad, cake)', name: 'Fork bite', type: 'pick', food: { utensil: 'fork', hold: 'top', lift: 1.0, dist: 0.3, angle: 10, droop: 0.06, stretch: 0.15, zone: 0.06 }, ease: 'ease-in-out', duration: 1.8 },
 };
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -1013,7 +1021,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     const sel = selectionBox();
     if (!sel) { status(st.ask + ' (Nothing is selected yet: use the lasso, box or brush.)'); return; }
     const group = K.group ? K.group : '';
-    const part = makeFrom(sel, st.kind, { name: st.name || null, group, order: kit.step + 1, quiet: true });
+    const part = makeFrom(sel, st.kind, { name: st.name || null, group, order: st.order || kit.step + 1, quiet: true });
     if (!part) { status('That piece could not be made into a part. Try selecting it again.'); return; }
     kit.made[kit.step] = part.id;
     window.FumocaHotspotPro?.addHotspots?.([kitHotspot(part, st, K)]);
