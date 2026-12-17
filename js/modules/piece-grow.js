@@ -172,6 +172,7 @@ export function mountPieceGrow(host) {
         <button type="button" class="ac-btn lime full" id="growGo">🧲 Grow to the whole piece</button>
         <button type="button" class="ac-btn full" id="growPart">🚪 Make it a part</button>
       </div>
+      <button type="button" class="ac-btn lime full" id="growSplit" style="margin-top:6px;width:100%" title="The cap and the table become two separate things: the table is filled where the cap hid it, the cap can be picked up and moved">✂️ Separate it from the table &amp; fill under it</button>
       <div class="hint" id="growInfo"></div>
     </div>`;
   host.appendChild(sec);
@@ -193,6 +194,31 @@ export function mountPieceGrow(host) {
     let m = 0; for (let i = 0; i < mask.length; i++) { if (mask[i]) { S.selected[i] = 1; m++; } }
     window.rebuildGeometry?.();
     info(`${m.toLocaleString()} splats selected (was ${sel.toLocaleString()}). Spilled onto the table? Undo, lower “Corner sharpness” or the colour slider. Too little? Raise them.`);
+  });
+  q('#growSplit').addEventListener('click', async () => {
+    const S = window.S; if (!S?.selected) return;
+    const idx = []; for (let i = 0; i < S.selected.length; i++) if (S.selected[i] && S.alive[i]) idx.push(i);
+    if (idx.length < 20) return info('Select the object first: dab it with the sphere brush ◯, then 🧲 Grow.');
+    info('Separating…'); await new Promise(r => setTimeout(r, 30));
+    try {
+      const { separateFromSupport } = await import('./separate-object.js');
+      window.beginStudioHistory?.('Separate from the table');
+      const r = separateFromSupport(S, idx);
+      if (S.fileType !== 'ply') S.fileType = 'ply';
+      S.sourceBuffer = null;   // rows were added: export rebuilds the file from the arrays
+      S.selected.fill(0); for (const i of r.object) S.selected[i] = 1;
+      window.commitStudioHistory?.();
+      window.rebuildGeometry?.(); window.FumocaGaussianRenderer?.invalidateSort?.();
+      info(`Separated (${r.completed ? r.completed.toLocaleString() + ' more of it found down to the table, ' : ''}the table got ${r.toTable.length.toLocaleString()} splats back and ${r.added.toLocaleString()} new ones where the object hid it). Making the object a part you can pick up…`);
+      // Photoreal reloads with the new rows, then the object becomes a part visitors can pick up, carry and put down
+      await Promise.resolve(window.FumocaStudioHooks?.commit?.()).catch(() => {});
+      window.dispatchEvent(new CustomEvent('fumoca:splatsAdded'));
+      document.querySelector('#leftTabs .ptab[data-tab="parts"]')?.click();
+      await new Promise(res => setTimeout(res, 400));
+      const k = document.getElementById('ptKind'); if (k) { k.value = 'grabbable'; k.dispatchEvent(new Event('change')); }
+      document.getElementById('ptMake')?.click();
+      info(`Done: two separate things. The table is filled under it (${r.added.toLocaleString()} new splats); the object is a part you can pick up — try 🎮 Play in Parts. Fix any seam with Repair → Clone stamp / Copy & drop.`);
+    } catch (e) { info(e.message || String(e)); }
   });
   q('#growPart').addEventListener('click', () => {
     const tabs = document.querySelector('#leftTabs .ptab[data-tab="parts"]'); tabs?.click();

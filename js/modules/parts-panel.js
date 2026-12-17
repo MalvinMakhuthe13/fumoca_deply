@@ -190,6 +190,17 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div id="ptLoopRow" style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px" title="0 = opens and closes once. Above 0: keeps going while it's on (propellers spin, laces swing)">
           <span id="ptLoopLbl">Keeps moving while on</span><input type="number" id="ptLoop" min="0" max="3000" step="0.1" value="0" style="width:70px;padding:3px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text)"><span id="ptLoopUnit">per second</span>
         </div>
+        <div id="ptDropRows" style="display:none;margin-top:8px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <div class="ctrl-row"><span class="ctrl-label">💧 Drop it on the table</span></div>
+          <div class="hint">The lace falls, hits the table (the scan itself is solid) and curls up on it. Opening plays the drop; closing picks it back up.</div>
+          <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="ptDropPinned" checked> The tied end stays (still on the shoe)</label>
+          <div class="ctrl-row"><span class="ctrl-label">Curls ↔ stiff</span><span class="ctrl-val" id="ptDropStiffVal">25</span></div>
+          <input type="range" id="ptDropStiff" min="0" max="100" value="25" style="width:100%">
+          <div class="ctrl-row"><span class="ctrl-label">Slides ↔ grips the table</span><span class="ctrl-val" id="ptDropFricVal">70</span></div>
+          <input type="range" id="ptDropFric" min="0" max="100" value="70" style="width:100%">
+          <div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="ac-btn lime" id="ptDropGo" style="flex:2">💧 Drop it</button><button type="button" class="ac-btn" id="ptDropAgain" style="flex:1" title="Another fall (it lands a little differently each time)">🎲 Another</button><button type="button" class="ac-btn" id="ptDropOff" style="flex:1">Remove</button></div>
+          <div class="hint" id="ptDropInfo"></div>
+        </div>
         <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px" title="Visitors can't open it until a hotspot unlocks it (car locked, safe, child lock)"><input type="checkbox" id="ptLocked"> Locked — visitors can't open it until a hotspot unlocks it</label>
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Effect</span></div>
         <select id="ptEffect" class="ac-select" style="width:100%"><option value="none">None</option><option value="mist">Mist / spray (perfume, aerosol)</option></select>
@@ -446,6 +457,8 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptName').value = editing.name;
     q('#ptType').value = m.type; q('#ptSide').value = m.side || 'center'; q('#ptAxis').value = m.axisKey || 'auto';
     q("#ptLocked").checked = !!editing.locked;
+    q('#ptDropRows').style.display = m.type === 'bend' ? '' : 'none';
+    q('#ptDropInfo').textContent = m.rope ? `Dropped: ${m.rope.frames.length} frames, ${(m.rope.frames.length / (m.rope.fps || 30)).toFixed(1)} s. Open to watch it fall, close to pick it up.` : '';
     { const loop = m.type === 'twist' || m.type === 'bend'; q('#ptLoopRow').style.display = loop ? 'flex' : 'none';
       q('#ptLoopLbl').textContent = m.type === 'twist' ? 'Spins while on (0 = no):' : 'Swings while on (0 = no):'; q('#ptLoopUnit').textContent = m.type === 'twist' ? 'turns a minute' : 'swings a second';
       q("#ptLoop").value = m.type === "twist" ? (editing.spin || 0) : (editing.sway || 0); }
@@ -823,6 +836,37 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   // ── Colour this part ──
   const QUICK = [['Red', '#c81e1e'], ['Blue', '#1f4fd1'], ['Black', '#141414'], ['White', '#f2f2f2'], ['Silver', '#a9adb3'], ['Yellow', '#f2c81f'], ['Green', '#2f8f3a'], ['Orange', '#e86a17'], ['Pink', '#e05a9c']];
   q('#ptColQuick').innerHTML = QUICK.map(([n, h]) => `<button type="button" data-hex="${h}" title="${n}" style="width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:${h};cursor:pointer;padding:0"></button>`).join('');
+  // 💧 drop a lace: simulate it falling onto the scan, record it as the part's motion
+  let dropSeed = 7;
+  q('#ptDropStiff').addEventListener('input', () => { q('#ptDropStiffVal').textContent = q('#ptDropStiff').value; });
+  q('#ptDropFric').addEventListener('input', () => { q('#ptDropFricVal').textContent = q('#ptDropFric').value; });
+  async function dropIt() {
+    if (!editing || editing.motion.type !== 'bend') return;
+    const a = ensureAnimator(), e = a?.parts?.get(editing.id);
+    if (!a || !e) { status('Turn Photoreal on first: the drop moves the photoreal splats.'); return; }
+    q('#ptDropInfo').textContent = 'Dropping…'; await new Promise(r => setTimeout(r, 30));
+    try {
+      const { solidGrid, simulateRopeDrop } = await import('./rope-drop.js');
+      const m = editing.motion, r = a.rest, L = m.length || 1;
+      // the table / shoe as solid cells, a little finer than the lace is long
+      const world = solidGrid(r.positions, r.count, e.members, Math.max(L / 45, 1e-4), { opacity: r.opacity });
+      const mesh = sparkMesh(); mesh.updateMatrixWorld(true);
+      const up = new THREE.Vector3(0, 1, 0).transformDirection(mesh.matrixWorld.clone().invert());
+      const rope = simulateRopeDrop({ pivot: m.pivot, axis: m.axis, length: L, up: [up.x, up.y, up.z], world, n: 24,
+        pinned: q('#ptDropPinned').checked, stiffness: +q('#ptDropStiff').value / 100 * 0.8, friction: 0.25 + +q('#ptDropFric').value / 100 * 0.7, seed: dropSeed });
+      // a dropped lace lies still where it lands (no swinging on top of the fall)
+      q('#ptLoop').value = 0;
+      setPartFields({ sway: null, motion: { ...editing.motion, rope: { n: rope.n, frames: rope.frames, fps: rope.fps }, chain: undefined,
+        curve: { keys: [{ t: 0, v: 0 }, { t: 1, v: 1 }], duration: +Math.min(20, Math.max(0.3, rope.duration)).toFixed(3) } } });
+      ensureAnimator()?.run(editing.id, 'open');
+      q('#ptDropInfo').textContent = `Dropped: it settles in ${rope.duration.toFixed(1)} s. Open = it falls; close = picked back up. 🎲 for another fall.`;
+      status(`💧 “${editing.name}” now falls onto the table and curls up. Tap it again (close) to pick it back up.`);
+    } catch (err) { q('#ptDropInfo').textContent = err.message || String(err); }
+  }
+  q('#ptDropGo').addEventListener('click', () => { dropSeed = 7; dropIt(); });
+  q('#ptDropAgain').addEventListener('click', () => { dropSeed = (dropSeed * 31 + 17) % 100000; dropIt(); });
+  q('#ptDropOff').addEventListener('click', () => { if (!editing?.motion?.rope) return; const { rope, curve, ...rest } = editing.motion; setPartFields({ motion: rest }); q('#ptDropInfo').textContent = 'Back to a plain bend.'; });
+
   function setPartFields(patch) {
     if (!editing) return;
     editing = { ...editing, ...patch };

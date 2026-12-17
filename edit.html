@@ -8950,7 +8950,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261217-ctl01')
+    import('./js/modules/parts-panel.js?v=20261217-drop02')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -8992,7 +8992,7 @@ if (!window._fumocaBooted) {
   import('./js/modules/measure-studio.js?v=20261216-list01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
-  import('./js/modules/piece-grow.js?v=20261217-shape03')
+  import('./js/modules/piece-grow.js?v=20261217-split03')
     .then((m) => m.mountPieceGrow(document.getElementById('tab-select')))
     .then(() => import('./js/modules/selection-colour.js?v=20261216-list01'))
     .then((m) => m.mountSelectionColour(document.getElementById('tab-select')))
