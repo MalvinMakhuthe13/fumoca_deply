@@ -12,6 +12,7 @@
  * open ↔ closed with easing — no swapping whole files.
  */
 import { ropeTransform, normalizeRope } from './rope-drop.js';
+import { groundMap, ContactShadow } from './contact-shadow.js';
 import { analysePaintSurface, relightPaint } from './paint-relight.js';
 import { normalizeCurve, curveAt } from './motion-recorder.js';
 import { readRest, refreshRestGeometry, aliveMask } from './splat-rig-driver.js';
@@ -98,6 +99,8 @@ export function normalizePart(p) {
     ...(type === 'twist' && Number.isFinite(+p.spin) && +p.spin > 0 ? { spin: Math.min(3000, +p.spin) } : {}),
     // swings back and forth while it's on (laces, cables, a pendulum): swings per second
     ...(type === 'bend' && Number.isFinite(+p.sway) && +p.sway > 0 ? { sway: Math.min(8, +p.sway) } : {}),
+    // a soft shadow under it on the table / floor (things that are picked up and moved)
+    ...(type === 'grab' && p.shadow ? { shadow: true } : {}),
     startOpen: !!p.startOpen,
     // on the published page: only when clicked, open once, or keep opening and closing
     autoplay: ['none', 'once', 'loop'].includes(p.autoplay) ? p.autoplay : 'none',
@@ -670,7 +673,9 @@ export class PartAnimator {
     // splats that left a part go back to rest
     // (the new set is in place first, so a removed part's colour is gone when it is rewritten)
     const prevParts = this.parts;
-    this.parts = next; this._explodeOrder = null; this._frame = null; this._paintCache = null;
+    this.parts = next; this._explodeOrder = null; this._frame = null; this._paintCache = null; this._ground = null;
+    for (const [id, old] of prevParts) { const nx = next.get(id); if (nx && old.shadow) nx.shadow = old.shadow; else old.shadow?.dispose(); }
+    for (const e of next.values()) this._updateShadow(e);
     for (const m of stale) this._write(m, null);
     for (const [id, old] of prevParts) if (!next.has(id)) { if (old.t || old.part.paint) { this._write(old.members, null); if (old.strands) this._writeStrands(old, 0); } old.utensil?.parent?.remove(old.utensil); }
     this.reapply();
@@ -774,6 +779,7 @@ export class PartAnimator {
   set(id, t) {
     const e = this.parts.get(id);
     if (!e) return false;
+    e.live = null;
     e.t = Math.min(1, Math.max(0, t));
     this._writePart(e);
     return true;
@@ -788,11 +794,54 @@ export class PartAnimator {
     e.grab = o && Math.hypot(o[0], o[1], o[2]) > 0 ? [o[0], o[1], o[2]] : null;
     this._write(e.members, null, 0, e.grab || null);
     if (!e.grab) this._write(e.members, null);
+    this._updateShadow(e);
     globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
     return true;
   }
+  /** A lace held / dragged live: put it in this chain pose (flat [x,y,z,…] points, rest space). */
+  setRopePose(id, flat) {
+    const e = this.parts.get(id);
+    if (!e?.part?.motion?.rope || !flat) return false;
+    e.live = flat; e.t = 1;
+    const live = { ...e.part, motion: { ...e.part.motion, rope: { ...e.part.motion.rope, frames: [flat, flat] } } };
+    this._write(e.members, live, 1, null);
+    globalThis.dispatchEvent?.(new CustomEvent('fumoca:partFrame', { detail: { mesh: this.mesh } }));
+    return true;
+  }
+  /** Where a lace's chain is now (the live pose, or its recorded fall at openness t). */
+  ropePose(id) {
+    const e = this.parts.get(id), R = e?.part?.motion?.rope; if (!R) return null;
+    if (e.live && e.t > 0.5) return e.live;
+    const F = R.frames, x = Math.max(0, Math.min(1, e.t)) * (F.length - 1), f0 = Math.floor(x), f1 = Math.min(F.length - 1, f0 + 1), fr = x - f0;
+    return F[f0].map((v, i) => v + (F[f1][i] - v) * fr);
+  }
+  /** The soft shadow under a moved object (part.shadow): follows it, fades as it's lifted. */
+  _updateShadow(e) {
+    if (!(e.part.shadow && e.part.motion.type === 'grab') || !e.members.length) { e.shadow?.dispose(); e.shadow = null; return; }
+    try {
+      if (!this._ground) {
+        const ex = []; for (const x of this.parts.values()) if (x.part.motion.type === 'grab') for (const i of x.members) ex.push(i);
+        this.mesh.updateMatrixWorld?.(true);
+        const up = new this.THREE.Vector3(0, 1, 0).transformDirection(this.mesh.matrixWorld.clone().invert());
+        this._ground = groundMap(this.rest.positions, this.rest.count, { up: [up.x, up.y, up.z], exclude: ex, opacity: this.rest.opacity });
+      }
+      const G = this._ground, U = G.U;
+      if (!e.foot || e.foot.members !== e.members) {
+        const P = this.rest.positions; let c = [0, 0, 0], bottom = Infinity;
+        for (const i of e.members) { c[0] += P[i * 3]; c[1] += P[i * 3 + 1]; c[2] += P[i * 3 + 2]; bottom = Math.min(bottom, P[i * 3] * U[0] + P[i * 3 + 1] * U[1] + P[i * 3 + 2] * U[2]); }
+        c = c.map(v => v / e.members.length);
+        let r = 0; for (let k = 0; k < e.members.length; k += Math.max(1, Math.floor(e.members.length / 2000))) { const i = e.members[k], d = [P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]], h = d[0] * U[0] + d[1] * U[1] + d[2] * U[2]; r = Math.max(r, Math.hypot(d[0] - U[0] * h, d[1] - U[1] * h, d[2] - U[2] * h)); }
+        e.foot = { members: e.members, c, bottom, r: r * 0.85 };
+      }
+      const g = e.grab || [0, 0, 0], f = e.foot, c = [f.c[0] + g[0], f.c[1] + g[1], f.c[2] + g[2]];
+      const bottom = f.bottom + g[0] * U[0] + g[1] * U[1] + g[2] * U[2];
+      const ground = G.under(c, bottom + f.r * 0.15);
+      e.shadow ||= new ContactShadow(this.THREE, this.mesh);
+      e.shadow.place(c, f.r, bottom, ground, G);
+    } catch (err) { console.warn('[parts] shadow', err); }
+  }
   /** Everything picked up goes back where it started. */
-  resetGrabs() { for (const e of this.parts.values()) if (e.grab) { e.grab = null; this._write(e.members, null); } }
+  resetGrabs() { for (const e of this.parts.values()) { if (e.grab) { e.grab = null; this._write(e.members, null); } this._updateShadow(e); } }
 
   // ── Exploded view: every part flies out along its own way, one after another ──
   _objectFrame() {
@@ -868,6 +917,7 @@ export class PartAnimator {
   run(id, to = 'toggle', { by = 'auto', single = false } = {}) {
     const e = this.parts.get(id);
     if (!e) return Promise.resolve(false);
+    e.live = null;   // a lace held by hand goes back to its recorded fall
     if (e.part.motion.type === 'grab') { this.setGrabOffset(id, null); return Promise.resolve(true); }   // a hotspot on it: put it back
     const target = to === 'toggle' ? (e.part.spin || e.part.sway ? (e.spinOn ? 0 : 1) : (e.t > 0.5 ? 0 : 1)) : (to === 'open' || to === 1 || to === true ? 1 : 0);
     // locked: a little rattle instead (Studio still plays it)
@@ -1043,7 +1093,7 @@ export class PartAnimator {
     this.stopAutoplay?.();
     for (const id of this.anims.keys()) cancelAnimationFrame(this.anims.get(id));
     cancelAnimationFrame(this._explodeRaf || 0); this.explodeT = 0;
-    for (const e of this.parts.values()) { if (e.t || e.part.motion.type !== 'pick') { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); }
+    for (const e of this.parts.values()) { if (e.t || e.part.motion.type !== 'pick') { this._write(e.members, null); if (e.strands) this._writeStrands(e, 0); } e.utensil?.parent?.remove(e.utensil); e.shadow?.dispose(); e.shadow = null; }
     globalThis.removeEventListener?.('fumoca:lightingApplied', this._onLit);
   }
 }

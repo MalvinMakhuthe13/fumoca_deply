@@ -159,6 +159,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Feel</span></div>
         <select id="ptEase" class="ac-select" style="width:100%"><option value="ease-in-out">Smooth</option><option value="spring">Sprung (little bounce)</option><option value="ease-out">Quick then soft</option><option value="linear">Mechanical</option></select>
         <div id="ptGrabRows" style="display:none;margin-top:6px;padding:8px;border:1px solid #2b313a;border-radius:10px">
+          <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-bottom:6px" title="A soft shadow on the table / floor under it that follows it when it's picked up and moved"><input type="checkbox" id="ptShadow"> Soft shadow under it (follows it when moved)</label>
           <div class="ctrl-row"><span class="ctrl-label">🎮 Game goal (optional)</span></div>
           <div class="hint">Where should visitors put it? Select that place (the bin, the shelf, the basket), then press the button. Landing it there scores.</div>
           <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn" id="ptGoalSet" style="flex:2">Goal = current selection</button><button type="button" class="ac-btn" id="ptGoalClear" style="flex:1">No goal</button></div>
@@ -457,6 +458,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
     q('#ptName').value = editing.name;
     q('#ptType').value = m.type; q('#ptSide').value = m.side || 'center'; q('#ptAxis').value = m.axisKey || 'auto';
     q("#ptLocked").checked = !!editing.locked;
+    q('#ptShadow').checked = !!editing.shadow;
     q('#ptDropRows').style.display = m.type === 'bend' ? '' : 'none';
     q('#ptDropInfo').textContent = m.rope ? `Dropped: ${m.rope.frames.length} frames, ${(m.rope.frames.length / (m.rope.fps || 30)).toFixed(1)} s. Open to watch it fall, close to pick it up.` : '';
     { const loop = m.type === 'twist' || m.type === 'bend'; q('#ptLoopRow').style.display = loop ? 'flex' : 'none';
@@ -568,7 +570,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   }
 
   function renderList() {
-    { const row = container.querySelector('#ptPlayRow'); if (row) row.style.display = parts.some(p => p.motion.type === 'grab') ? '' : 'none'; }
+    { const row = container.querySelector('#ptPlayRow'); if (row) row.style.display = parts.some(p => p.motion.type === 'grab' || p.motion.rope) ? '' : 'none'; }
     if (!parts.length) { q('#ptList').innerHTML = '<div class="hint">No parts yet.</div>'; return; }
     const info = new Map((animator?.list() || []).map(x => [x.id, x]));
     q('#ptList').innerHTML = parts.map(p => `
@@ -836,6 +838,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   // ── Colour this part ──
   const QUICK = [['Red', '#c81e1e'], ['Blue', '#1f4fd1'], ['Black', '#141414'], ['White', '#f2f2f2'], ['Silver', '#a9adb3'], ['Yellow', '#f2c81f'], ['Green', '#2f8f3a'], ['Orange', '#e86a17'], ['Pink', '#e05a9c']];
   q('#ptColQuick').innerHTML = QUICK.map(([n, h]) => `<button type="button" data-hex="${h}" title="${n}" style="width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:${h};cursor:pointer;padding:0"></button>`).join('');
+  q('#ptShadow').addEventListener('change', () => { setPartFields({ shadow: q('#ptShadow').checked || null }); status(q('#ptShadow').checked ? 'A soft shadow now sits under it and follows it when it is picked up.' : 'Shadow off.'); });
   // 💧 drop a lace: simulate it falling onto the scan, record it as the part's motion
   let dropSeed = 7;
   q('#ptDropStiff').addEventListener('input', () => { q('#ptDropStiffVal').textContent = q('#ptDropStiff').value; });
@@ -856,7 +859,7 @@ export function mountPartsPanel(container, { onStatus } = {}) {
         pinned: q('#ptDropPinned').checked, stiffness: +q('#ptDropStiff').value / 100 * 0.8, friction: 0.25 + +q('#ptDropFric').value / 100 * 0.7, seed: dropSeed });
       // a dropped lace lies still where it lands (no swinging on top of the fall)
       q('#ptLoop').value = 0;
-      setPartFields({ sway: null, motion: { ...editing.motion, rope: { n: rope.n, frames: rope.frames, fps: rope.fps }, chain: undefined,
+      setPartFields({ sway: null, motion: { ...editing.motion, rope: { n: rope.n, frames: rope.frames, fps: rope.fps, pinned: q('#ptDropPinned').checked }, chain: undefined,
         curve: { keys: [{ t: 0, v: 0 }, { t: 1, v: 1 }], duration: +Math.min(20, Math.max(0.3, rope.duration)).toFixed(3) } } });
       ensureAnimator()?.run(editing.id, 'open');
       q('#ptDropInfo').textContent = `Dropped: it settles in ${rope.duration.toFixed(1)} s. Open = it falls; close = picked back up. 🎲 for another fall.`;
@@ -968,13 +971,16 @@ export function mountPartsPanel(container, { onStatus } = {}) {
   });
   q('#ptGoalClear').addEventListener('click', () => setGoal(null));
   q('#ptGoalMsg').addEventListener('change', () => { if (editing?.goal) setGoal({ ...editing.goal, message: q('#ptGoalMsg').value.trim() }); });
+  let ropePlay = null;
   q('#ptGrabPlay').addEventListener('click', async () => {
-    if (play) { play.stop(); play.reset(); play = null; q('#ptGrabPlay').textContent = '🎮 Play: pick things up'; status('Play stopped: everything is back where it started.'); return; }
+    if (play || ropePlay) { play?.stop(); play?.reset(); play = null; ropePlay?.stop(); ropePlay = null; q('#ptGrabPlay').textContent = '🎮 Play: pick things up'; status('Play stopped: everything is back where it started.'); return; }
     const a = ensureAnimator(); if (!a) return;
     const btn = q('#ptGrabPlay'); btn.disabled = true; btn.textContent = 'Starting…';
     const { startGrabPlay } = await import('./grab-runtime.js').finally(() => { btn.disabled = false; btn.textContent = '🎮 Play: pick things up'; });
     play = startGrabPlay(THREE, { mesh: a.mesh, animator: a, camera: () => window.camera, controls: () => window.controls, dom: document.getElementById('viewport') || document.body });
-    if (!play) { status('Make an object “Can be picked up” first.'); return; }
+    // dropped laces can be picked up by hand too
+    { const { startRopePlay } = await import('./rope-play.js'); ropePlay = startRopePlay(THREE, { mesh: a.mesh, animator: a, camera: () => window.camera, controls: () => window.controls, dom: document.getElementById('fumocaWebGLCanvas') || document.getElementById('viewport') || document.body }); window._fumocaRopePlayStudio = ropePlay; }
+    if (!play && !ropePlay) { status('Make an object “Can be picked up”, or drop a lace (💧), first.'); return; }
     window._fumocaGrabPlayStudio = play;
     q('#ptGrabPlay').textContent = '■ Stop playing';
     status('Playing: press an object in the viewport and drag it. Flick to throw.');

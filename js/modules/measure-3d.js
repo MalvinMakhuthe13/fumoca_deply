@@ -12,14 +12,35 @@ const pt = (p) => (Array.isArray(p) && p.length === 3 && p.every(Number.isFinite
 
 export function normalizeMeasure(m) {
   if (!m || typeof m !== 'object') return null;
-  const items = (Array.isArray(m.items) ? m.items : []).map(it => ({ a: pt(it?.a), b: pt(it?.b), label: String(it?.label || '').slice(0, 40) })).filter(it => it.a && it.b).slice(0, 40);
+  const items = (Array.isArray(m.items) ? m.items : []).map(it => ({ a: pt(it?.a), b: pt(it?.b), label: String(it?.label || '').slice(0, 40), ...(Number.isFinite(+it?.err) && +it.err >= 0 ? { err: +it.err } : {}) })).filter(it => it.a && it.b).slice(0, 40);
   const box = m.box && pt(m.box.min) && pt(m.box.max) ? { min: pt(m.box.min), max: pt(m.box.max) } : null;
   return {
     show: m.show !== false,
     unit: UNITS.includes(m.unit) ? m.unit : 'units',
     scale: Number.isFinite(+m.scale) && +m.scale > 0 ? +m.scale : 1,
+    // how sure the scale is (share of the length): from the calibration, or a LiDAR scan's typical error
+    ...(Number.isFinite(+m.rel) && +m.rel >= 0 && +m.rel < 0.5 ? { rel: +m.rel } : {}),
     items, box,
   };
+}
+
+/**
+ * How far off a measurement can be: where each end really is on the fuzzy splat
+ * surface (err, source units) plus how sure the scale is (rel × length).
+ */
+export function lengthError(d, err = 0, { scale = 1, rel = 0 } = {}) {
+  const e = (err || 0) * scale + Math.abs(d * scale) * (rel || 0);
+  return Number.isFinite(e) ? e : 0;
+}
+/** "1.23 m ± 1.5 cm" */
+export function formatLengthErr(d, err, m = {}) {
+  const base = formatLength(d, m), e = lengthError(d, err, m);
+  if (!(e > 0)) return base;
+  const unit = m.unit || 'units';
+  // small errors read better in a smaller unit
+  if (unit === 'm' && e < 0.1) return `${base} ± ${(e * 100).toPrecision(2).replace(/\.0+$/, '')} cm`;
+  if (unit === 'cm' && e < 1) return `${base} ± ${(e * 10).toPrecision(2).replace(/\.0+$/, '')} mm`;
+  return `${base} ± ${e.toPrecision(2)} ${unit === 'units' ? 'units' : unit}`;
 }
 
 /** "4.52 m", "38 cm" — sensible digits for the unit. */
@@ -95,7 +116,7 @@ export class Measure3D {
       side.normalize().multiplyScalar(d * 0.035);
       for (const p of [a, b]) { const t = new T.Line(new T.BufferGeometry().setFromPoints([p.clone().sub(side), p.clone().add(side)]), lineMat()); t.renderOrder = 61; g.add(t); }
       // the label: always faces you, always the same size on screen
-      const text = `${it.label ? it.label + '  ' : ''}${formatLength(d, m)}`;
+      const text = `${it.label ? it.label + '  ' : ''}${it.err != null || m.rel ? formatLengthErr(d, it.err || 0, m) : formatLength(d, m)}`;
       const { t, aspect } = labelTexture(T, text);
       const sp = new T.Sprite(new T.SpriteMaterial({ map: t, depthTest: false, transparent: true, sizeAttenuation: false }));
       sp.scale.set(this.labelHeight * aspect, this.labelHeight, 1);

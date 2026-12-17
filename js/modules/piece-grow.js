@@ -217,7 +217,10 @@ export function mountPieceGrow(host) {
       await new Promise(res => setTimeout(res, 400));
       const k = document.getElementById('ptKind'); if (k) { k.value = 'grabbable'; k.dispatchEvent(new Event('change')); }
       document.getElementById('ptMake')?.click();
-      info(`Done: two separate things. The table is filled under it (${r.added.toLocaleString()} new splats); the object is a part you can pick up — try 🎮 Play in Parts. Fix any seam with Repair → Clone stamp / Copy & drop.`);
+      // its baked shadow was lifted off the table: a soft one now goes with it
+      await new Promise(res => setTimeout(res, 300));
+      { const p = window.FumocaParts?.list?.().slice(-1)[0]; if (p) window.FumocaParts.updatePart?.(p.id, { shadow: true }); }
+      info(`Done: two separate things. The surface under it is filled in (${r.added.toLocaleString()} new splats); the object is a part you can pick up — try 🎮 Play in Parts. Fix any seam with Repair → Clone stamp / Copy & drop.`);
     } catch (e) { info(e.message || String(e)); }
   });
   q('#growPart').addEventListener('click', () => {

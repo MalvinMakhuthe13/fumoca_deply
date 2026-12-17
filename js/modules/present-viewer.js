@@ -252,6 +252,13 @@ export function initPresentViewer() {
               window._fumocaGrabPlay = g.startGrabPlay(THREE, { mesh: window._fumocaPublishedSparkMesh, animator: a, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom });
             }).catch(error => console.warn('[present-viewer] pick-up play failed', error));
           }
+          // dropped laces: visitors pick them up, swing them, let them fall
+          if (data.parts.some(p => p?.motion?.rope)) {
+            Promise.all([import('three'), import('./rope-play.js')]).then(([THREE, rp]) => {
+              const dom = window._fumocaViewerRenderer?.domElement || window._fumocaPublishedSpark?.renderer?.domElement || document.querySelector('canvas');
+              window._fumocaRopePlay = rp.startRopePlay(THREE, { mesh: window._fumocaPublishedSparkMesh, animator: a, camera: () => window._fumocaViewerCamera, controls: () => window._fumocaViewerControls, dom });
+            }).catch(error => console.warn('[present-viewer] lace play failed', error));
+          }
           // Linked insides (cabin, rooms, inside a fridge) fade in as their doors open.
           if (Array.isArray(data.links) && data.links.length) {
             return Promise.all([import('three'), import('./scan-link.js')]).then(([THREE, sl]) => {

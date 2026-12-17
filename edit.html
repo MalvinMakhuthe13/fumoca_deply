@@ -2205,7 +2205,8 @@ const studioEditHistory = new UnifiedEditHistory({
     layerHidden: S.layerHidden || null,
     layers: S.layers || [],
     activeLayerId: S.activeLayerId || null,
-    measurements: S.measurements || [],
+    // plain numbers in the journal (a THREE.Vector3 there made every edit after a measurement fail to save)
+    measurements: (S.measurements || []).map(m => ({ a: _plainEndpoint(m.a), b: _plainEndpoint(m.b) })),
     pivot: _cloneHistoryPivot(S.pivot),
   }),
   restore: snapshot => {
@@ -2223,7 +2224,7 @@ const studioEditHistory = new UnifiedEditHistory({
     S._lockFreeze = null; _refreshLayerLocks();
     try { renderLayers(); } catch (_) {}
     S.activeLayerId = snapshot.activeLayerId || null;
-    S.measurements = snapshot.measurements || [];
+    S.measurements = (snapshot.measurements || []).map(m => ({ a: _liveEndpoint(m.a), b: _liveEndpoint(m.b) }));
     S.pivot = snapshot.pivot ? new THREE.Vector3(...snapshot.pivot) : null;
     // opacity / size edits (Solidify): restore which splats are edited, and
     // let Spark put back the scan's own values on the ones that no longer are
@@ -5017,6 +5018,8 @@ for (const [name, fn] of Object.entries({ setStatus, showToast, pushHistory, fmt
 window.FumocaStudioHooks = {
   pushHistory: (label) => pushHistory(label),
   /** The scan as it is now (edits included) for the device preview. */
+  /** These splats as a binary PLY (a Blob) — e.g. one object to keep in the library. */
+  plyOf: (indices) => _encodeGaussianPly(indices),
   previewPly: () => { if (!S.alive?.length) return null; const idx = []; for (let i = 0; i < S.alive.length; i++) if (S.alive[i]) idx.push(i); return _encodeGaussianPly(idx); },
   setMode: (mode) => { try { setMode(mode); } catch (_) {} },
   /**
@@ -5712,16 +5715,38 @@ function _surfacePointAt(clientX, clientY) {
 }
 window.FumocaPickSplat = (clientX, clientY) => _surfacePointAt(clientX, clientY);
 window.FumocaPickSurface = window.FumocaPickSplat;
+function _plainEndpoint(e) { if (!e) return null; const p = e.point; return { index: e.index ?? null, sigma: e.sigma || 0, point: p ? (Array.isArray(p) ? p.slice(0, 3) : [p.x, p.y, p.z]) : null }; }
+function _liveEndpoint(e) { if (!e) return null; const p = e.point; return { index: e.index ?? null, sigma: e.sigma || 0, point: p ? (Array.isArray(p) ? new THREE.Vector3(p[0], p[1], p[2]) : (p.isVector3 ? p.clone() : new THREE.Vector3(p.x, p.y, p.z))) : null }; }
 function _measurementPosition(endpoint) {
   if (endpoint?.index != null && S.positions && endpoint.index * 3 + 2 < S.positions.length) {
     return new THREE.Vector3(S.positions[endpoint.index * 3], S.positions[endpoint.index * 3 + 1], S.positions[endpoint.index * 3 + 2]);
   }
   return endpoint?.point?.clone?.() || null;
 }
-function _measureLabel(distance) {
+// how far an end can be off: splats are soft, so the surface is only as sharp as the splats around it are close
+function _endpointSigma(endpoint) {
+  const p = _measurementPosition(endpoint); if (!p || !S.positions) return 0;
+  const P = S.positions, n = S.alive?.length || 0, K = 10, best = new Float64Array(K).fill(Infinity);
+  for (let i = 0; i < n; i++) {
+    if (S.alive && !S.alive[i]) continue;
+    const dx = P[i * 3] - p.x, dy = P[i * 3 + 1] - p.y, dz = P[i * 3 + 2] - p.z, d = dx * dx + dy * dy + dz * dz;
+    if (d >= best[K - 1] || d === 0) continue;
+    let j = K - 1; while (j > 0 && best[j - 1] > d) { best[j] = best[j - 1]; j--; } best[j] = d;
+  }
+  const ds = [...best].filter(Number.isFinite).map(Math.sqrt);
+  if (!ds.length) return 0;
+  // the typical gap between splats here; an end sits somewhere within about half of it
+  return ds[Math.floor(ds.length / 2)] * 0.6;
+}
+function _measureLabel(distance, item = null) {
   const multiplier = Math.max(0.000001, Number($('measureMultiplier')?.value) || 1);
   const unit = $('measureUnit')?.value || 'units';
-  return `${(distance * multiplier).toPrecision(4)} ${unit}`;
+  const base = `${(distance * multiplier).toPrecision(4)} ${unit}`;
+  const err = (item ? Math.hypot(item.a?.sigma || 0, item.b?.sigma || 0) : 0) * multiplier + distance * multiplier * (S._measureCalRel || 0);
+  if (!(err > 0)) return base;
+  if (unit === 'm' && err < 0.1) return `${base} ± ${(err * 100).toPrecision(2)} cm`;
+  if (unit === 'cm' && err < 1) return `${base} ± ${(err * 10).toPrecision(2)} mm`;
+  return `${base} ± ${err.toPrecision(2)} ${unit}`;
 }
 function renderMeasurementOverlay() {
   const svg = $('lassoSvg');
@@ -5748,7 +5773,7 @@ function renderMeasurementOverlay() {
     const a=project(pa), b=project(pb); if(!a||!b) continue;
     const el=document.createElementNS('http://www.w3.org/2000/svg','line');
     el.setAttribute('x1',a.x);el.setAttribute('y1',a.y);el.setAttribute('x2',b.x);el.setAttribute('y2',b.y);el.setAttribute('stroke','#c8ff00');el.setAttribute('stroke-width','2');el.setAttribute('stroke-dasharray','5 3');el.setAttribute('class','measurement-mark');svg.appendChild(el);
-    marker(a);marker(b);addLabel({x:(a.x+b.x)/2,y:(a.y+b.y)/2},_measureLabel(pa.distanceTo(pb)));
+    marker(a);marker(b);addLabel({x:(a.x+b.x)/2,y:(a.y+b.y)/2},_measureLabel(pa.distanceTo(pb),item));
   }
   if (S.measurementStart) { const point=_measurementPosition(S.measurementStart); const p=point&&project(point); if(p) marker(p); }
 }
@@ -5761,7 +5786,7 @@ function renderMeasurementList() {
   if(!S.measurements.length){list.textContent='No measurements yet.';return;}
   S.measurements.forEach((item,index)=>{
     const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0';
-    const text=document.createElement('span');text.textContent=`${index+1}. ${_measureLabel(_measurementPosition(item.a).distanceTo(_measurementPosition(item.b)))}`;
+    const text=document.createElement('span');text.textContent=`${index+1}. ${_measureLabel(_measurementPosition(item.a).distanceTo(_measurementPosition(item.b)),item)}`;
     const name=document.createElement('input');name.type='text';name.placeholder='Name (e.g. Wheel)';name.value=item.label||'';name.maxLength=40;
     name.style.cssText='flex:1;min-width:0;padding:4px 6px;background:var(--surface2);border:1px solid var(--border2);border-radius:6px;color:var(--text);font-size:11px';
     name.addEventListener('change',()=>{item.label=name.value.trim();window.dispatchEvent(new CustomEvent('fumoca:measurementsChanged'));});
@@ -5781,7 +5806,9 @@ $('calibrateMeasureBtn')?.addEventListener('click',()=>{
   if(!(sourceDistance>0))return showToast('Invalid measurement','Select two distinct points on the subject.','warn');
   const unit=$('measureUnit').value||'units';
   $('measureMultiplier').value=String(known/sourceDistance);
-  $('measureCalibrationStatus').textContent=`Calibrated from the latest measurement: ${sourceDistance.toPrecision(4)} source units = ${known} ${unit}.`;
+  // the scale is only as sure as that measurement's two ends were: longer known things calibrate better
+  S._measureCalRel=Math.min(0.3,Math.hypot(item.a?.sigma||0,item.b?.sigma||0)/sourceDistance);
+  $('measureCalibrationStatus').textContent=`Calibrated from the latest measurement: ${sourceDistance.toPrecision(4)} source units = ${known} ${unit}. Scale good to about ±${(S._measureCalRel*100).toPrecision(2)}%${S._measureCalRel>0.02?' — measure something longer to calibrate more precisely':''}.`;
   renderMeasurementList();renderMeasurementOverlay();showToast('Scale calibrated',`Measurements now use ${unit}.`,'ok');
 });
 $('measurePreset')?.addEventListener('change',()=>{
@@ -5791,8 +5818,9 @@ $('measurePreset')?.addEventListener('change',()=>{
   $('calibrateMeasureBtn').click();
 });
 $('measureMetric')?.addEventListener('change',()=>{
-  if($('measureMetric').checked){ $('measureMultiplier').value='1'; $('measureUnit').value='m'; $('measureCalibrationStatus').textContent='Real size: this scan is in metres, so every measurement is true at any zoom.'; }
-  else $('measureCalibrationStatus').textContent='Uncalibrated — distances display in source units.';
+  // LiDAR / AR phone scans are typically within about 1–2 % of real size
+  if($('measureMetric').checked){ S._measureCalRel=0.015; $('measureMultiplier').value='1'; $('measureUnit').value='m'; $('measureCalibrationStatus').textContent='Real size: this scan is in metres (phone LiDAR / AR scans are typically within about 1–2 %).'; }
+  else { S._measureCalRel=0; $('measureCalibrationStatus').textContent='Uncalibrated — distances display in source units.'; }
   $('measureMultiplier').dispatchEvent(new Event('input')); renderMeasurementList(); renderMeasurementOverlay();
 });
 // a scan from a LiDAR / AR app says so in its file: then it is already in metres
@@ -5921,8 +5949,9 @@ renderer.domElement.addEventListener('pointerdown', e => {
     // on the real surface, not a faint floater in front of it (measurements were off by the mist)
     const endpoint=_surfacePointAt(e.clientX,e.clientY);
     if(!endpoint){showToast('No splat point hit','Zoom closer and click directly on the subject.','warn');return;}
+    endpoint.sigma=_endpointSigma(endpoint);
     if(!S.measurementStart){S.measurementStart=endpoint;setStatus('First endpoint set — click the second point','ok');}
-    else {const start=S.measurementStart;S.measurements.push({a:start,b:endpoint});S.measurementStart=null;renderMeasurementList();setStatus(`Measured ${_measureLabel(_measurementPosition(start).distanceTo(_measurementPosition(endpoint)))}`,'ok');}
+    else {const start=S.measurementStart;const it={a:start,b:endpoint};S.measurements.push(it);S.measurementStart=null;renderMeasurementList();setStatus(`Measured ${_measureLabel(_measurementPosition(start).distanceTo(_measurementPosition(endpoint)),it)}`,'ok');}
     renderMeasurementOverlay();return;
   }
   // Let TransformControls handle the event when the pointer is on the gizmo.
@@ -6062,10 +6091,14 @@ window.addEventListener('pointerup', e => {
     } else selectByBox(S.dragStart.x, S.dragStart.y, S.dragCurrent.x, S.dragCurrent.y, { additive: e.shiftKey, subtract: e.altKey });
   }
   if (S.mode === 'crop' && S.dragStart && S.dragCurrent) {
-    selectByBox(S.dragStart.x,S.dragStart.y,S.dragCurrent.x,S.dragCurrent.y,{ through: true });
-    pushHistory('crop to box');
-    for(let i=0;i<S.alive.length;i++) if(S.alive[i]&&!S.selected[i]) S.alive[i]=0;
-    S.selected.fill(0); rebuildGeometry(); setStatus('Scene cropped to box selection','ok');
+    // Cropping deletes everything outside the box: never on a stray drag. The box is
+    // shown as a selection first and only applied when you confirm.
+    if (Math.abs(S.dragCurrent.x - S.dragStart.x) < 12 || Math.abs(S.dragCurrent.y - S.dragStart.y) < 12) {
+      setStatus('Crop: drag a box around what you want to keep (nothing was removed).', 'warn');
+    } else {
+      selectByBox(S.dragStart.x,S.dragStart.y,S.dragCurrent.x,S.dragCurrent.y,{ through: true });
+      rebuildGeometry(); _askCrop();
+    }
   }
   if (S.mode === 'lasso' && S.lassoPoints.length >= 3) selectByLasso(S.lassoPoints, { additive: e.shiftKey, subtract: e.altKey });
   if (['box','sphere','lasso'].includes(S.mode)) syncTransformGizmo();
@@ -6075,6 +6108,34 @@ window.addEventListener('pointerup', e => {
   renderLasso();
 });
 window.addEventListener('mouseleave', () => $('brushRing').style.display = 'none');
+// Crop confirmation: keep only the box's contents, or not
+function _askCrop() {
+  let bar = document.getElementById('fumocaCropConfirm');
+  const keep = selectedPointCount(), total = S.alive.reduce((a, b) => a + b, 0);
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'fumocaCropConfirm';
+    bar.style.cssText = 'position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:60;display:flex;gap:8px;align-items:center;padding:8px 12px;border-radius:12px;background:rgba(12,14,18,.92);border:1px solid rgba(200,255,0,.45);color:#eee;font:600 12px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.4)';
+    bar.innerHTML = '<span id="fumocaCropText"></span><button type="button" class="ac-btn lime" id="fumocaCropYes">✂️ Crop to this</button><button type="button" class="ac-btn" id="fumocaCropNo">Cancel</button>';
+    ($('viewport') || document.body).appendChild(bar);
+    bar.querySelector('#fumocaCropYes').addEventListener('click', () => _doCrop(true));
+    bar.querySelector('#fumocaCropNo').addEventListener('click', () => _doCrop(false));
+  }
+  bar.querySelector('#fumocaCropText').textContent = keep ? `Keep ${fmt(keep)} of ${fmt(total)} splats and remove the rest?` : 'The box holds nothing: nothing will be removed.';
+  bar.querySelector('#fumocaCropYes').disabled = !keep;
+  bar.style.display = 'flex';
+  setStatus('Crop: the highlighted part stays. Confirm (Enter) or cancel (Esc).', 'ok');
+}
+function _doCrop(yes) {
+  const bar = document.getElementById('fumocaCropConfirm'); if (bar) bar.style.display = 'none';
+  if (!yes || !selectedPointCount()) { S.selected.fill(0); rebuildGeometry(); setStatus('Crop cancelled: nothing was removed.', 'ok'); return; }
+  pushHistory('crop to box');
+  for (let i = 0; i < S.alive.length; i++) if (S.alive[i] && !S.selected[i]) S.alive[i] = 0;
+  S.selected.fill(0); rebuildGeometry(); setStatus('Cropped to the box. Ctrl+Z brings the rest back.', 'ok');
+}
+window.addEventListener('keydown', (e) => {
+  const bar = document.getElementById('fumocaCropConfirm'); if (!bar || bar.style.display === 'none') return;
+  if (e.key === 'Enter') { e.preventDefault(); _doCrop(true); } else if (e.key === 'Escape') { e.preventDefault(); _doCrop(false); }
+});
 
 // ─── RESIZE ──────────────────────────────────────────────────────────────────
 function onResize() {
@@ -7944,7 +8005,7 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module" src="js/modules/ply-validator.js"></script>
 <script type="module" src="js/modules/camera-view.js?v=20261203-devices02"></script>
 <script type="module" src="js/modules/publish-to-fumoca.js?v=20261203-off01"></script>
-<script type="module" src="js/modules/spark-gaussian-view.js?v=20261127-states01"></script>
+<script type="module" src="js/modules/spark-gaussian-view.js?v=20261217-ascii01"></script>
 <script type="module" src="js/modules/gaussian-renderer.js?v=20261126-clean01"></script>
 <script type="module" src="js/modules/smart-select.js"></script>
 <script src="js/modules/gap-fill-engine.js"></script>
@@ -8951,7 +9012,7 @@ if (!window._fumocaBooted) {
   // Moving parts (doors, bonnet, caps, recliners) for interactive hotspots.
   const partsRoot = document.getElementById('tab-parts');
   if (partsRoot) {
-    import('./js/modules/parts-panel.js?v=20261217-drop02')
+    import('./js/modules/parts-panel.js?v=20261217-list5')
       .then((m) => m.mountPartsPanel(partsRoot, { onStatus: status }))
       // free move (animate anything, no part needed) and shoe laces
       .then(() => import('./js/modules/motion-extras-panel.js?v=20261127-free01'))
@@ -8990,11 +9051,13 @@ if (!window._fumocaBooted) {
   }
 
   // Measurements drawn in 3D (Studio + published page + recordings).
-  import('./js/modules/measure-studio.js?v=20261216-list01').catch((e) => console.warn('[Studio] measure', e));
+  import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
-  import('./js/modules/piece-grow.js?v=20261217-split03')
+  import('./js/modules/piece-grow.js?v=20261217-list5')
     .then((m) => m.mountPieceGrow(document.getElementById('tab-select')))
+    .then(() => import('./js/modules/scene-library.js?v=20261217-lib01'))
+    .then((m) => m.mountSceneLibrary(document.getElementById('tab-select')))
     .then(() => import('./js/modules/selection-colour.js?v=20261216-list01'))
     .then((m) => m.mountSelectionColour(document.getElementById('tab-select')))
     .catch((e) => console.warn('[Studio] selection colour', e));

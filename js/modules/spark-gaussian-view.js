@@ -564,8 +564,18 @@ const SparkGaussianView = (() => {
     _loading = true;
     try {
       const S = window.S || {};
-      const bytes = opts.bytes || S.gaussianSourceBytes || window._fumocaLastGaussianBytes;
+      let bytes = opts.bytes || S.gaussianSourceBytes || window._fumocaLastGaussianBytes;
       const name = opts.fileName || S.fileName || 'export.ply';
+      // An ASCII PLY (older exports save these) can't be read by Spark: hand it the same
+      // splats as binary, every row in the same place so parts and edits still line up.
+      if (bytes && S.alive?.length && window.FumocaStudioHooks?.plyOf) {
+        const head = new TextDecoder().decode((bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).subarray(0, 400));
+        if (/^ply[\s\S]*format ascii/.test(head)) {
+          const all = Array.from({ length: S.alive.length }, (_, i) => i);
+          bytes = new Uint8Array(await window.FumocaStudioHooks.plyOf(all).arrayBuffer());
+          console.info('[FUMOCA] ASCII PLY: Photoreal reads a binary copy of the same splats');
+        }
+      }
       if (!bytes || !(S.isGaussianPly || S.fileType === 'splat' || /\.splat$/i.test(name))) {
         console.warn('[FUMOCA] Spark requires original Gaussian PLY or SPLAT bytes.');
         return false;
