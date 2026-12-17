@@ -3,7 +3,7 @@
  * message in:  { gaussians: {count, positions, colors, opacities, scales, rotations}, options }
  * messages out: { type:'progress', fraction, message } … { type:'done', glb, mesh, stats } | { type:'error', message }
  */
-import { gaussiansToSolidMesh } from './solid-mesh.js';
+import { gaussiansToSolidMesh } from './solid-mesh.js?v=20261217-mesh2';
 import { encodePng, writeGlb } from './glb-writer.js';
 
 self.onmessage = async (event) => {

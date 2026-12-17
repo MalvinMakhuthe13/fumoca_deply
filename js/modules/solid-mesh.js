@@ -17,7 +17,8 @@
  * Output: { positions, normals, uvs, indices, atlas: {width,height,rgba} }
  * which glb-writer.js turns into a .glb.
  */
-import { MC_EDGE_TABLE, loadMarchingCubesTriTable } from './fumoc-mesh-extractor.js';
+import FumocMeshExtractor, { MC_EDGE_TABLE, loadMarchingCubesTriTable } from './fumoc-mesh-extractor.js';
+import { floaterMask } from './floater-clean.js?v=20261217-fl02';
 
 // ─── small vector helpers ──────────────────────────────────────────────
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -63,6 +64,22 @@ export function orbitCameras(bounds, { count = 40, fovDeg = 40, width = 512, hei
     const down = cross(fwd, right);          // OpenCV-style: x right, y down, z forward
     return { eye, right, down, fwd, focal, width, height, cx: width / 2, cy: height / 2, near: dist * 0.05 };
   });
+}
+
+/** Cameras standing inside the space, looking all round (rooms, cabins). */
+export function interiorCameras(bounds, { width = 512, height = 512, fovDeg = 90 } = {}) {
+  const c = [0, 1, 2].map(k => (bounds.min[k] + bounds.max[k]) / 2), e = [0, 1, 2].map(k => (bounds.max[k] - bounds.min[k]) / 2);
+  const spots = [[0, 0, 0], [-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]].map(o => [c[0] + o[0] * e[0], c[1] + o[1] * e[1], c[2] + o[2] * e[2]]);
+  const dirs = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0.001], [0, -1, 0.001]];
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) dirs.push(norm([sx, sy * 0.7, sz]));
+  const fov = fovDeg * Math.PI / 180, focal = (width / 2) / Math.tan(fov / 2), near = Math.min(...e) * 0.02;
+  const cams = [];
+  for (const eye of spots) for (const d of dirs) {
+    const fwd = norm(d), upHint = Math.abs(fwd[1]) > 0.98 ? [0, 0, 1] : [0, 1, 0];
+    const right = norm(cross(fwd, upHint)), down = cross(fwd, right);
+    cams.push({ eye, right, down, fwd, focal, width, height, cx: width / 2, cy: height / 2, near, interior: true });
+  }
+  return cams;
 }
 
 function quatToMat(w, x, y, z) {
@@ -186,6 +203,27 @@ export function renderView(g, cov, cam) {
   return { rgb, depth, alpha };
 }
 
+/**
+ * Clean one depth map before fusion: a reading with too few neighbours is
+ * dropped (speckle from haze), and one that jumps away from its neighbours'
+ * median by more than `tol` is pulled back to it (crust spikes).
+ */
+export function filterDepth(depth, W, H, tol, { radius = 2, minNeighbours = 6 } = {}) {
+  const out = new Float32Array(depth.length).fill(NaN), buf = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const d = depth[y * W + x];
+    if (!(d > 0)) continue;
+    buf.length = 0;
+    for (let dy = -radius; dy <= radius; dy++) { const yy = y + dy; if (yy < 0 || yy >= H) continue;
+      for (let dx = -radius; dx <= radius; dx++) { const xx = x + dx; if (xx < 0 || xx >= W) continue; const v = depth[yy * W + xx]; if (v > 0) buf.push(v); } }
+    if (buf.length < minNeighbours) continue;
+    buf.sort((a, b) => a - b);
+    const med = buf[buf.length >> 1];
+    out[y * W + x] = Math.abs(d - med) > tol ? med : d;
+  }
+  return out;
+}
+
 /** Fuse median-depth maps into a TSDF volume (ray band integration). */
 export function fuseTsdf(views, cams, bounds, resolution = 160) {
   const size = [0, 1, 2].map(k => bounds.max[k] - bounds.min[k]);
@@ -197,9 +235,14 @@ export function fuseTsdf(views, cams, bounds, resolution = 160) {
   const tsdf = new Float32Array(NX * NY * NZ).fill(1);
   const weight = new Float32Array(NX * NY * NZ);
   const trunc = voxel * 3;
+  // A shorter band behind the surface erodes thin things (table tops, lids) — keep it full.
+  const behind = trunc;
   const step = voxel * 0.5;
   for (let v = 0; v < views.length; v++) {
-    const { depth } = views[v], cam = cams[v];
+    const cam = cams[v];
+    // Clean the depth map, and keep the cleaned one for texturing's visibility test.
+    if (!views[v].filtered) { views[v].depth = filterDepth(views[v].depth, cam.width, cam.height, voxel * 2); views[v].filtered = true; }
+    const { depth, alpha } = views[v];
     const { width: W, height: H, focal: f, cx, cy, eye, right, down, fwd } = cam;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
@@ -208,7 +251,7 @@ export function fuseTsdf(views, cams, bounds, resolution = 160) {
         // Ray through the pixel centre, parameterised by camera depth z.
         const rx = (x + 0.5 - cx) / f, ry = (y + 0.5 - cy) / f;
         const dir = [fwd[0] + rx * right[0] + ry * down[0], fwd[1] + rx * right[1] + ry * down[1], fwd[2] + rx * right[2] + ry * down[2]];
-        for (let z = d - trunc; z <= d + trunc; z += step) {
+        for (let z = d - trunc; z <= d + behind; z += step) {
           const wx = eye[0] + dir[0] * z, wy = eye[1] + dir[1] * z, wz = eye[2] + dir[2] * z;
           const ix = Math.round((wx - min[0]) / voxel), iy = Math.round((wy - min[1]) / voxel), iz = Math.round((wz - min[2]) / voxel);
           if (ix < 0 || iy < 0 || iz < 0 || ix >= NX || iy >= NY || iz >= NZ) continue;
@@ -216,9 +259,10 @@ export function fuseTsdf(views, cams, bounds, resolution = 160) {
           // Signed distance of the voxel centre to the observed surface, along the view axis.
           const vzc = (min[0] + ix * voxel - eye[0]) * fwd[0] + (min[1] + iy * voxel - eye[1]) * fwd[1] + (min[2] + iz * voxel - eye[2]) * fwd[2];
           const sdf = Math.max(-1, Math.min(1, (d - vzc) / trunc));
-          const w0 = weight[idx];
-          tsdf[idx] = (tsdf[idx] * w0 + sdf) / (w0 + 1);
-          weight[idx] = Math.min(w0 + 1, 255);
+          // Solid pixels count more than half-transparent ones.
+          const w0 = weight[idx], wn = alpha ? Math.max(0.25, alpha[y * W + x]) : 1;
+          tsdf[idx] = (tsdf[idx] * w0 + sdf * wn) / (w0 + wn);
+          weight[idx] = Math.min(w0 + wn, 255);
         }
       }
     }
@@ -477,15 +521,39 @@ export function textureMesh(mesh, views, cams, { atlasSize = 2048, depthToleranc
   return out;
 }
 
+/** Remove floaters (density + connectivity) from a Gaussian set. */
+export function dropFloaters(g, aggression = 0.5) {
+  const alive = new Uint8Array(g.count).fill(1);
+  const mask = floaterMask(g.positions, alive, { aggression, opacity: g.opacities });
+  let keep = 0; for (let i = 0; i < g.count; i++) if (!mask[i]) keep++;
+  if (keep < g.count * 0.5 || keep < 200) return g;          // never strip most of a scan
+  const out = { count: keep, positions: new Float32Array(keep * 3), colors: new Float32Array(keep * 3), opacities: new Float32Array(keep), scales: new Float32Array(keep * 3), rotations: g.rotations ? new Float32Array(keep * 4) : null };
+  for (let i = 0, j = 0; i < g.count; i++) {
+    if (mask[i]) continue;
+    for (let k = 0; k < 3; k++) { out.positions[j * 3 + k] = g.positions[i * 3 + k]; out.colors[j * 3 + k] = g.colors[i * 3 + k]; out.scales[j * 3 + k] = g.scales[i * 3 + k]; }
+    out.opacities[j] = g.opacities[i];
+    if (out.rotations) for (let k = 0; k < 4; k++) out.rotations[j * 4 + k] = g.rotations[i * 4 + k];
+    j++;
+  }
+  return out;
+}
+
 /**
  * Full pipeline.
  * @param {{count, positions, colors (0..1), opacities (0..1), scales (linear), rotations (w,x,y,z)}} g
  */
 export async function gaussiansToSolidMesh(g, opts = {}, onProgress = () => {}) {
-  const { views: viewCount = 40, viewSize = 512, resolution = 160, atlasSize = 2048, smoothing = 2 } = opts;
+  const { views: viewCount = 40, viewSize = 512, resolution = 160, atlasSize = 2048, smoothing = 3 } = opts;
   if (!g?.count) throw new Error('No Gaussians to convert');
+  // 0. Drop loose fuzz and floaters first: half-transparent haze gives the
+  //    depth maps noisy or missing readings, which become crust and holes.
+  if (opts.clean !== false) g = dropFloaters(g, opts.cleanAggression ?? 0.5);
   const bounds = robustBounds(g.positions, g.count);
-  const cams = orbitCameras(bounds, { count: viewCount, width: viewSize, height: viewSize });
+  // Rooms are meshed from inside. A closed box you look at and a box you stand
+  // in look the same to geometry alone, so the person says which it is.
+  const interior = opts.scene === 'room';
+  const cams = interior ? interiorCameras(bounds, { width: viewSize, height: viewSize }) : orbitCameras(bounds, { count: viewCount, width: viewSize, height: viewSize });
+  if (interior) onProgress(0.04, 'A space you stand inside: meshing it from within');
   const cov = gaussianCovariances(g);
   const views = [];
   for (let i = 0; i < cams.length; i++) {
@@ -499,10 +567,16 @@ export async function gaussiansToSolidMesh(g, opts = {}, onProgress = () => {}) 
   let mesh = await extractSurface(vol, { minWeight: 1 });
   if (!mesh.indices.length) throw new Error('No surface found — the splat may be too sparse or too small');
   mesh = keepMainComponents(mesh, 0.02);
+  if (opts.fillHoles !== false) {
+    // Close small gaps the virtual cameras couldn't see into (big ones stay open: no data there).
+    const r = FumocMeshExtractor.fillSmallHoles({ vertices: mesh.positions, triangles: mesh.indices }, opts.maxHoleEdges ?? 48);
+    mesh = { positions: r.mesh.vertices, indices: r.mesh.triangles };
+  }
   if (smoothing) mesh = taubin(mesh, smoothing);
   onProgress(0.82, 'Texturing (choosing the best view per face)');
-  const camDist = cams[0].near / 0.05;
+  const camDist = interior ? Math.max(...[0, 1, 2].map(k => bounds.max[k] - bounds.min[k])) * 0.4 : cams[0].near / 0.05;
   const out = textureMesh(mesh, views, cams, { atlasSize, depthTolerance: 2.5 * vol.voxel / camDist + 0.005 });
+  out.stats.interior = interior;
   onProgress(1, `Done: ${(out.indices.length / 3).toLocaleString()} triangles, ${out.stats.charts} texture charts`);
   out.stats.voxel = vol.voxel;
   out.stats.views = cams.length;
