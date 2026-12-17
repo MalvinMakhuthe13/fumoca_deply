@@ -679,7 +679,7 @@ function setEraseMaskMode(enabled) {
 }
 function setLoading(msg) { loadingText.textContent = msg; loadingOverlay.classList.remove('hidden'); }
 function hideLoading() { loadingOverlay.classList.add('hidden'); }
-function showError(msg) { hideLoading(); errorMsg.textContent = msg; errorBox.classList.add('visible'); }
+function showError(msg) { hideLoading(); try { const o = document.getElementById('fumocLoadingOverlay'); if (o) { o.style.opacity = '0'; setTimeout(() => o.remove(), 400); } } catch (_) {} errorMsg.textContent = msg; errorBox.classList.add('visible'); }
 /**
  * Renders small pill badges for CALIBRATION confidence and VERIFICATION
  * pass/fail next to the title, so "is this dimensionally trustworthy" is
@@ -2005,7 +2005,8 @@ let _publishedSparkRenderer = null, _publishedSparkMesh = null, _publishedSparkG
 let _legacyPosterGroup = null;
 let _posterSubjectChangeHandler = null;
 let _posterClearColorHandler = null;
-async function mountPublishedSparkPly(url) {
+async function mountPublishedSparkPly(url, opts = {}) {
+  const splatRows = !!opts.splatRows;
   destroyPlyViewer();
   const container = stageHost || stageEl;
   if (!container) throw new Error('Viewer stage is unavailable');
@@ -2015,7 +2016,8 @@ async function mountPublishedSparkPly(url) {
   // Publishes before 27 Nov 2026 could store raw .splat rows under a
   // view_*.ply key. Spark only reports "Invalid PLY file"; name the real
   // problem and let the caller fall back to the canonical NIF.
-  const companionCheck = inspectGaussianPly(bytes);
+  if (splatRows && (bytes.byteLength < 32 || bytes.byteLength % 32)) throw new Error('Not standard .splat rows');
+  const companionCheck = splatRows ? { ok: true } : inspectGaussianPly(bytes);
   if (!companionCheck.ok) {
     const error = new Error('Published Gaussian companion is not a valid Gaussian PLY: ' + companionCheck.reason);
     error.companionKind = companionCheck.kind;
@@ -2034,12 +2036,20 @@ async function mountPublishedSparkPly(url) {
   container.appendChild(_plyRenderer.domElement);
   _publishedSparkRenderer = new SparkRenderer(((await import('./spark-preset.js').catch(() => null))?.sparkOptions || ((o = {}) => ({ maxStdDev: Math.sqrt(8), preBlurAmount: 0.3, blurAmount: 0, focalAdjustment: 1, sortRadial: false, ...o })))({ renderer: _plyRenderer, autoUpdate: true }));
   _plyScene.add(_publishedSparkRenderer);
-  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: 'published-edited.ply', enableLod: false });
+  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: splatRows ? 'published.splat' : 'published-edited.ply', enableLod: false });
   _publishedSparkMesh.name = 'fumoca-published-spark-splat';
   if (_publishedSparkMesh.initialized) await _publishedSparkMesh.initialized;
   // Use PLY positions only to calculate a stable framing; Spark handles the actual splat rendering.
-  const parsed = new PLYLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-  const position = parsed.getAttribute('position');
+  let position;
+  if (splatRows) {
+    // .splat rows: 32 bytes each, float32 x,y,z first.
+    const rows = bytes.byteLength / 32, dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), xyz = new Float32Array(rows * 3);
+    for (let i = 0; i < rows; i++) { xyz[i*3] = dv.getFloat32(i*32, true); xyz[i*3+1] = dv.getFloat32(i*32+4, true); xyz[i*3+2] = dv.getFloat32(i*32+8, true); }
+    position = new THREE.BufferAttribute(xyz, 3);
+  } else {
+    const parsed = new PLYLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    position = parsed.getAttribute('position');
+  }
   if (!position?.count) throw new Error('Published Gaussian PLY has no positions');
   const bounds = new THREE.Box3().setFromBufferAttribute(position);
   const center = bounds.getCenter(new THREE.Vector3());
@@ -2173,7 +2183,10 @@ async function mountPublishedSparkPly(url) {
   _plyCamera.far = 1e9;
   _plyCamera.updateProjectionMatrix();
   _plyControls.target.copy(aim); _plyControls.update();
-  window.FumocaPresentation?.fitSphere?.(aim, aimRadius, { padding: 1.18 });
+  // fitSphere frames whichever camera is registered, so register this one first;
+  // it then widens the shot on tall phone screens instead of cropping the sides.
+  window._fumocaViewerCamera = _plyCamera; window._fumocaViewerControls = _plyControls;
+  window.FumocaPresentation?.fitSphere?.(aim, aimRadius, { padding: 1.0 });
   // Framed from the scan's own positions: AutoFix must not refit it (it has
   // no positions for this path and would aim the camera at the origin).
   window._fumocaCameraFitted = true;
@@ -2299,7 +2312,17 @@ async function mountInteractiveViewer(forceReload = false) {
   if (forceReload) await destroyViewer();
   setLoading(forceReload ? 'Refreshing cleanup…' : 'Loading interactive nif…');
   try {
-    await loadLegacySplats();
+    try {
+      await loadLegacySplats();
+    } catch (libErr) {
+      // The legacy library comes from a CDN. If it can't load (offline, CDN
+      // outage, blocked network), render the same .splat rows with the
+      // vendored Spark renderer instead of failing the whole page.
+      if (forceReload) throw libErr;
+      console.warn('[FUMOCA Viewer] Legacy splat library unavailable; rendering with Spark', libErr);
+      await mountPublishedSparkPly(activeUrl, { splatRows: true });
+      return true;
+    }
     viewerInstance = new Gaussiannif_files3D.Viewer({
       rootElement: stageHost || stageEl,
       cameraUp: [0, -1, -0.6],
@@ -2629,7 +2652,7 @@ window._fumocaRenderer = {
         return;
       } catch (_) {}
     }
-    showError(`Failed to load nif: ${msg}`);
+    showError(/HTTP 40[34]/.test(msg) ? 'This capture couldn’t be found. The link may be out of date, or the capture was removed.' : /HTTP 5\d\d|Failed to fetch|NetworkError/i.test(msg) ? 'The capture couldn’t be downloaded right now. Check your connection and try again.' : `Failed to load nif: ${msg}`);
     return false;
   }
 }

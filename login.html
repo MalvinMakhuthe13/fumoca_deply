@@ -175,6 +175,11 @@ supabase.auth.onAuthStateChange((event) => {
   showMsg('Choose a new password and submit to finish resetting it.', 'success');
 });
 
+window.handleGoogleLogin = async function(){
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}/feed.html` } });
+  if (error) showMsg(/not enabled|unsupported provider/i.test(error.message) ? 'Google sign-in isn’t switched on yet. Please use email and password.' : error.message, 'error');
+};
+
 supabase.auth.getSession().then(({data:{session}})=>{
   if(session && new URLSearchParams(location.search).get('reset') !== '1') window.location.href='feed.html';
 });

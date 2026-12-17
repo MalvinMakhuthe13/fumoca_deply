@@ -416,6 +416,8 @@ jobs:
         run: node --experimental-default-type=module tests/present-extras.test.mjs
       - name: Module versions are consistent (no duplicate module copies)
         run: node tests/module-versions.test.mjs
+      - name: Inline button handlers all resolve (no dead buttons)
+        run: node tests/inline-handlers.test.mjs
       - name: Shadow depth (creases, baked shadows, contact)
         run: node --experimental-default-type=module tests/shadow-depth.test.mjs
       - name: Collision between splat objects (voxels)
