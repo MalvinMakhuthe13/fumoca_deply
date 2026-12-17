@@ -4252,8 +4252,41 @@ function applyVisibleSelection(indices, { additive = false, subtract = false, la
   setStatus(`${subtract ? 'Removed' : 'Selected'} ${fmt(indices.length)} visible points · ${fmt(selectedTotal)} total selected`);
 }
 
+// ── Cut out from several angles (carving): each box / lasso keeps only what's inside it,
+// through the whole scan, front and back. Two or three angles give the object's own shape,
+// whatever its colours — a silver car on a grey road, a black shoe on a dark floor.
+function _throughIndices(contains) {
+  const vp = document.getElementById('viewport'), W = vp.clientWidth, H = vp.clientHeight, v = new THREE.Vector3(), out = [];
+  for (let i = 0; i < S.alive.length; i++) {
+    if (!S.alive[i] || S.layerHidden?.[i]) continue;
+    v.set(S.positions[i * 3], S.positions[i * 3 + 1], S.positions[i * 3 + 2]);
+    if (S.points) v.applyMatrix4(S.points.matrixWorld);
+    v.project(camera);
+    if (v.z < -1 || v.z > 1) continue;
+    if (contains((v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H)) out.push(i);
+  }
+  return out;
+}
+function _carveWith(contains) {
+  const inside = _throughIndices(contains);
+  pushHistory(S._carve.n ? 'cut out: another angle' : 'cut out: first angle');
+  if (!S._carve.n) { S.selected.fill(0); for (const i of inside) S.selected[i] = 1; }
+  else { const keep = new Uint8Array(S.selected.length); for (const i of inside) keep[i] = 1; for (let i = 0; i < S.selected.length; i++) if (S.selected[i] && !keep[i]) S.selected[i] = 0; }
+  S._carve.n++;
+  rebuildGeometry(); syncTransformGizmo();
+  const total = selectedPointCount();
+  window.dispatchEvent(new CustomEvent('fumoca:selectionChanged', { detail: { count: total, changed: inside.length } }));
+  window.dispatchEvent(new CustomEvent('fumoca:carveStep', { detail: { n: S._carve.n, count: total } }));
+  setStatus(`Cut out, angle ${S._carve.n}: ${fmt(total)} splats kept. Turn the view and draw round it again, or press Done.`, 'ok');
+}
+window.FumocaCarve = {
+  start() { S._carve = { n: 0 }; setMode('lasso'); setStatus('Cut out: draw round the object (lasso or box). Then turn the view and draw round it again — 2 or 3 angles.', 'ok'); },
+  stop() { const n = S._carve?.n || 0; S._carve = null; return n; },
+  get active() { return !!S._carve; },
+};
 function selectByBox(x0, y0, x1, y1, options = {}) {
   if (!S.positions || !S.alive) return;
+  if (S._carve && !options.through) { const l = Math.min(x0, x1), r = Math.max(x0, x1), t = Math.min(y0, y1), b = Math.max(y0, y1); _carveWith((x, y) => x >= l && x <= r && y >= t && y <= b); return; }
   const left = Math.min(x0, x1), right = Math.max(x0, x1);
   const top = Math.min(y0, y1), bottom = Math.max(y0, y1);
   let indices;
@@ -4288,6 +4321,7 @@ function selectByLasso(pts, options = {}) {
     }
     return inside;
   }
+  if (S._carve) { _carveWith(inPoly); return; }
   const indices = selectVisibleRegion(inPoly);
   applyVisibleSelection(indices, { ...options, label: 'lasso select' });
 }
@@ -9054,7 +9088,7 @@ if (!window._fumocaBooted) {
   import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
-  import('./js/modules/piece-grow.js?v=20261217-list5')
+  import('./js/modules/piece-grow.js?v=20261217-carve01')
     .then((m) => m.mountPieceGrow(document.getElementById('tab-select')))
     .then(() => import('./js/modules/scene-library.js?v=20261217-lib01'))
     .then((m) => m.mountSceneLibrary(document.getElementById('tab-select')))

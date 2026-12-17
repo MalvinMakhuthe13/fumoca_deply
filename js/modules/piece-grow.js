@@ -172,6 +172,8 @@ export function mountPieceGrow(host) {
         <button type="button" class="ac-btn lime full" id="growGo">🧲 Grow to the whole piece</button>
         <button type="button" class="ac-btn full" id="growPart">🚪 Make it a part</button>
       </div>
+      <div class="hint" style="margin-top:8px">Big things, or the same colour as around them (a silver car on a grey road)? <b>Cut it out from 2–3 angles</b>: draw round it, turn the view, draw round it again — only what's inside every outline stays.</div>
+      <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn full" id="growCarve" style="flex:2">✂️ Cut out from angles</button><button type="button" class="ac-btn full" id="growCarveDone" style="flex:1" disabled>Done</button></div>
       <button type="button" class="ac-btn lime full" id="growSplit" style="margin-top:6px;width:100%" title="The cap and the table become two separate things: the table is filled where the cap hid it, the cap can be picked up and moved">✂️ Separate it from the table &amp; fill under it</button>
       <div class="hint" id="growInfo"></div>
     </div>`;
@@ -195,6 +197,17 @@ export function mountPieceGrow(host) {
     window.rebuildGeometry?.();
     info(`${m.toLocaleString()} splats selected (was ${sel.toLocaleString()}). Spilled onto the table? Undo, lower “Corner sharpness” or the colour slider. Too little? Raise them.`);
   });
+  q('#growCarve').addEventListener('click', () => {
+    if (!window.FumocaCarve) return;
+    window.FumocaCarve.start(); q('#growCarveDone').disabled = false; q('#growCarve').classList.add('lime');
+    info('Draw round the object with the lasso (or a box). Turn the view, draw round it again. 2–3 angles, then Done.');
+  });
+  q('#growCarveDone').addEventListener('click', () => {
+    const n = window.FumocaCarve?.stop() || 0; q('#growCarveDone').disabled = true; q('#growCarve').classList.remove('lime');
+    let k = 0; const S = window.S; for (let i = 0; i < (S?.selected?.length || 0); i++) k += S.selected[i];
+    info(n ? `Cut out from ${n} angle${n > 1 ? 's' : ''}: ${k.toLocaleString()} splats. Now ✂️ Separate it (the ground it stands on is left behind).` : 'Nothing drawn.');
+  });
+  window.addEventListener('fumoca:carveStep', (e) => info(`Angle ${e.detail.n}: ${e.detail.count.toLocaleString()} splats kept. Turn the view and draw round it again, or press Done.`));
   q('#growSplit').addEventListener('click', async () => {
     const S = window.S; if (!S?.selected) return;
     const idx = []; for (let i = 0; i < S.selected.length; i++) if (S.selected[i] && S.alive[i]) idx.push(i);
