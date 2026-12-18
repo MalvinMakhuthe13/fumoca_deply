@@ -674,7 +674,8 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
   const sp = spacingOf(S, around) || rad / 40;
   // fit the surface the selection is ON (a logo sits on the outer fabric, a hole's edge
   // on the surface), not whatever layer is most common around it (a cap's lining)
-  const fitPts = (sel.length >= 30 ? sel : [...sel, ...around]).map(i => P(S, i));
+  // Fit the underlying material surface from the unselected neighbourhood. A logo, decal or raised sticker can sit above the fabric; fitting the selected points would fit the defect itself and leave its splats behind.
+  const fitPts = around.map(i => P(S, i));
   const surf = fitSurface(fitPts, Math.max(sp * 1.5, rad * 0.02), { seed: 11 });
   if (!surf) throw new Error('Could not find the surface around the selection.');
   // the outer side: the surface normal points at the camera
@@ -729,7 +730,8 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const plan = given || planSurfaceFill(S, sel, { ring, viewDir });
   const { surf, band, cellOf, mask, sp } = plan;
   // the target area: every outer-surface splat in the (slightly grown) masked cells
-  const target = band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; });
+  // Always remove the exact captured target splats, even when a raised logo/decal sits outside the fitted fabric shell. Also remove outer-surface splats in the grown mask to clear its halo.
+  const target = [...new Set([...band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; }), ...sel.filter(i => S.alive[i])])];
   const tc = centroid(S, target.length ? target : sel);
   const [tu, tv] = surf.uv(tc), tBase = surf.at(tu, tv);
   let tN = surf.normalAt(tu, tv); if (viewDir && dot(tN, viewDir) > 0) tN = tN.map(x => -x);
@@ -737,21 +739,29 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const dists = target.map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
   const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
   // the source surface around `from`, as large as the target
-  const grid = buildGrid(S, ext / 4);
-  const A = surfacePatch(S, grid, from, ext * 1.25, sp);
+  const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
+  const sourceLive = sourceSet ? sourceSelection.filter(i => S.alive[i]) : [];
+  const sourceRadius = sourceLive.length ? Math.max(...sourceLive.map(i => Math.hypot(...sub(P(S, i), from)))) : ext * 1.25;
+  const grid = buildGrid(S, Math.max(ext / 4, sp * 2));
+  const A = surfacePatch(S, grid, from, Math.max(ext * 1.25, sourceRadius * 1.15), sp);
   if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
   const [au, av] = A.surf.uv(from), aBase = A.surf.at(au, av);
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
   // only the source's outer layer
   const aTol = Math.max(sp * 3, A.surf.residual * 3);
-  const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
   const srcIdx = A.idx.filter(i => { if (sourceSet && !sourceSet.has(i)) return false; const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
+  if (srcIdx.length < 6) throw new Error('The captured source does not contain enough splats on one clean surface. Select a slightly larger fabric area.');
+  // Match the selected source footprint to the target footprint. A raw rigid copy
+  // only works when both selections happen to have the same physical size.
+  const srcDists = srcIdx.map(i => Math.hypot(...sub(P(S, i), aBase))).sort((a, b) => a - b);
+  const srcExtent = Math.max(srcDists[Math.floor(srcDists.length * 0.95)] || 0, sp * 3);
+  const fitScale = Math.max(0.5, Math.min(2, ext / srcExtent));
   // source → target: turn the source normal onto the target normal, then the chosen turn about it
   const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
   const pos = [], keep = [];
   const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
   for (const i of srcIdx) {
-    const d = rotVec(turn, sub(P(S, i), aBase));
+    const d = rotVec(turn, sub(P(S, i), aBase)).map(v => v * fitScale);
     let p = [tBase[0] + d[0], tBase[1] + d[1], tBase[2] + d[2]];
     // bend onto the target surface (keep the splat's height above its own surface)
     const [su, sv, sw] = A.surf.uv(P(S, i)), lift = sw - A.surf.h(su, sv);
