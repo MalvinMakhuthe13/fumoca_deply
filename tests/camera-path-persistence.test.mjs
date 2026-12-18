@@ -42,3 +42,14 @@ assert.deepEqual(sb.writes.at(-1).meta.camera_states.map(v => v.id), ['v1'], 'ca
 
 await assert.rejects(() => persistMotionStates(stale, [], sb, { key: 'meta; drop' }), /invalid meta field/);
 console.log('Camera path persistence: own field, merged into latest meta, no cross-feature overwrite.');
+
+// trail look + scan build-up options survive saving
+{
+  const { normalizeCameraPath } = await import('../js/modules/camera-path.js');
+  const poses = [{ p: [0, 0, 0], q: [0, 0, 0, 1] }, { p: [1, 0, 0], q: [0, 0, 0, 1] }];
+  const a = normalizeCameraPath({ poses, color: '#FF2D2D', camSize: 3, dots: false, trail: true, build: true });
+  if (a.color !== '#ff2d2d' || a.camSize !== 3 || a.dots !== false || a.trail !== true || a.build !== true) throw new Error('camera path look options lost');
+  const b = normalizeCameraPath({ poses, color: 'red;}', camSize: 99 });
+  if (b.color !== '#c8ff00' || b.camSize !== 8 || b.build !== false) throw new Error('camera path look options not sanitised');
+  console.log('camera path look options: ok');
+}

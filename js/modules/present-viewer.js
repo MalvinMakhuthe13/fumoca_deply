@@ -334,7 +334,7 @@ export function initPresentViewer() {
     // The camera's path: a line, little pyramid cameras, one travelling it; a button to show / fly it.
     if (!cameraPathApplied && data.cameraPath?.show !== false && data.cameraPath?.poses?.length > 1 && window._fumocaPublishedSparkMesh) {
       cameraPathApplied = true;
-      Promise.all([import('three'), import('./camera-path.js')]).then(([THREE, m]) => {
+      Promise.all([import('three'), import('./camera-path.js?v=20261218-trail1')]).then(([THREE, m]) => {
         const view = new m.CameraPathView(THREE, window._fumocaPublishedSparkMesh, data.cameraPath);
         if (!view.d) return;
         window._fumocaCameraPath = view;
