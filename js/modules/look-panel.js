@@ -535,10 +535,10 @@ export function mountLookPanel(container, { onStatus } = {}) {
   q('#vwCapture').addEventListener('click', () => {
     if (!window.camera) return;
     startView = captureView(window.camera, window.controls);
-    syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
-    status('Start view saved — the published page opens exactly here.');
+    syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); window.dispatchEvent(new CustomEvent('fumoca:startViewChange', { detail: { view: startView } }));
+    status('Start view saved — Studio, the published page and recordings start exactly here.');
   });
-  q('#vwClear').addEventListener('click', () => { startView = null; syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); status('Start view: auto-framed.'); });
+  q('#vwClear').addEventListener('click', () => { startView = null; syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); window.dispatchEvent(new CustomEvent('fumoca:startViewChange', { detail: { view: null } })); status('Start view: auto-framed.'); });
 
   q('#vwDevices').addEventListener('click', () => {
     window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
@@ -583,6 +583,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
       q('#vwLockRot').checked = vs.lockRotate; q('#vwPan').checked = vs.allowPan; q('#vwFixed').checked = vs.fixed; q('#vwFit').checked = vs.fitScreens !== false; q('#vwSpin').value = vs.spin;
     } else startView = null;
     syncLabels();
+    window.dispatchEvent(new CustomEvent('fumoca:startViewChange', { detail: { view: startView, loaded: true } }));
   });
 
   syncLabels();
@@ -592,6 +593,9 @@ export function mountLookPanel(container, { onStatus } = {}) {
     setLamp: async (id, to) => { const l = ensureLighting(); if (!l) return false; l.settings = lightState(); const ok = await l.setLamp(id, to); const lamp = lamps.find(x => x.id === id); if (lamp) lamp.on = l.settings.lamps.find(x => x.id === id)?.on ?? lamp.on; renderLamps(); return ok; },
     setMood: (name) => container.querySelector(`[data-mood="${name}"]`)?.click(),
     getView: () => viewState(),
+    // the scene's start view: where Studio, the published page, previews and recordings begin
+    getStartView: () => startView,
+    setStartView: (v) => { startView = v || null; syncLabels(); window.dispatchEvent(new CustomEvent('fumoca:lookChange')); window.dispatchEvent(new CustomEvent('fumoca:startViewChange', { detail: { view: startView } })); },
     get lighting() { return lighting; },
     playLight: () => playAnim(), stopLight: () => stopAnim(true),
     get lightAnimator() { return animator; },
