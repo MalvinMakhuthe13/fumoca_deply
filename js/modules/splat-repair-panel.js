@@ -225,7 +225,27 @@ export function mountRepairPanel(body) {
   });
 
   // ── Patch: copy a clean area over the selection ──
-  let wantPatch = false, lastPatch = null;
+  let wantPatch = false, lastPatch = null, patchPreview = null, patchGhost = null;
+  function clearPatchPreview() {
+    if (patchGhost) { patchGhost.parent?.remove(patchGhost); patchGhost.geometry.dispose(); patchGhost.material.dispose(); patchGhost = null; }
+    patchPreview = null;
+  }
+  function showPatchPreview(sel, from, turnDeg) {
+    const s = S();
+    const preview = patchFromSource(s, sel, from, { viewDir: vdir(), turnDeg, heal: q('#rpHeal').checked, dryRun: true });
+    if (!Number.isFinite(preview.score) || !preview.positions?.length) throw new Error('That source overlaps the selected area or cannot cover it. Choose another clean spot.');
+    clearPatchPreview();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(preview.positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(preview.colors, 3));
+    patchGhost = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.9, depthTest: false }));
+    patchGhost.renderOrder = 999; patchGhost.name = 'fumoca-repair-patch-preview';
+    (s.points?.parent || window.scene)?.add(patchGhost);
+    if (s.points) { patchGhost.position.copy(s.points.position); patchGhost.quaternion.copy(s.points.quaternion); patchGhost.scale.copy(s.points.scale); }
+    patchPreview = { sel: [...sel], from: [...from], turnDeg };
+    status('Patch preview: inspect the copied surface, adjust rotation if needed, then Apply patch.', 'ok');
+  }
+
   const vpEl = document.getElementById('viewport');
   const vdir = () => { const c = window.camera; if (!c) return null; const d = new c.position.constructor(); c.getWorldDirection(d); return [d.x, d.y, d.z]; };
   function setWantPatch(on) {
@@ -259,7 +279,7 @@ export function mountRepairPanel(body) {
     const h = window.FumocaPickSplat?.(ev.clientX, ev.clientY);
     if (!h?.point) { status('Click right on the surface.', 'warn'); return; }
     setWantPatch(false);
-    try { doPatch(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpPatchTurn').value); }
+    try { showPatchPreview(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpPatchTurn').value); }
     catch (e) { status(e.message || String(e), 'warn'); }
   }, true);
   window.addEventListener('keydown', (ev) => { if (wantPatch && ev.key === 'Escape') { setWantPatch(false); status('Patch cancelled.'); } });
@@ -268,16 +288,26 @@ export function mountRepairPanel(body) {
     const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box).', 'warn'); return; }
     const btn = q('#rpPatchAuto'); btn.disabled = true; status('Looking for the best clean spot of the same surface…');
     await new Promise(r => setTimeout(r, 30));
-    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpPatchTurn').value }; doPatch(sel, best.from, +q('#rpPatchTurn').value, 'Patch'); }
+    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpPatchTurn').value }; showPatchPreview(sel, best.from, +q('#rpPatchTurn').value); }
     catch (e) { status(e.message || String(e), 'warn'); }
     finally { btn.disabled = false; }
   });
-  q('#rpPatchTurn').addEventListener('input', (e) => { q('#rpPatchTurnVal').textContent = e.target.value + '°'; });
+  q('#rpPatchTurn').addEventListener('input', (e) => {
+    q('#rpPatchTurnVal').textContent = e.target.value + '°';
+    if (patchPreview) { try { showPatchPreview(patchPreview.sel, patchPreview.from, +e.target.value); } catch (err) { clearPatchPreview(); status(err.message || String(err), 'warn'); } }
+  });
+  q('#rpPatchTurn').addEventListener('change', () => { if (patchPreview) showPatchPreview(patchPreview.sel, patchPreview.from, +q('#rpPatchTurn').value); });
   q('#rpPatchTurn').addEventListener('change', async (e) => {
     if (!lastPatch?.from) return;
     await undo();
     try { doPatch(lastPatch.sel, lastPatch.from, +e.target.value, 'Patch (turned)'); } catch (err) { status(err.message || String(err), 'warn'); }
   });
+  q('#rpPatchApply').addEventListener('click', () => {
+    if (!patchPreview) return;
+    const p = patchPreview; clearPatchPreview();
+    try { doPatch(p.sel, p.from, p.turnDeg, 'Patch'); } catch (err) { status(err.message || String(err), 'warn'); }
+  });
+  q('#rpPatchCancel').addEventListener('click', () => { clearPatchPreview(); status('Patch preview cancelled. The scan is unchanged.'); });
   q('#rpPatchAgain').addEventListener('click', async () => {
     if (!lastPatch?.from) return;
     await undo();
