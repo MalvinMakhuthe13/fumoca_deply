@@ -299,11 +299,6 @@ export function mountRepairPanel(body) {
     if (patchPreview) { try { showPatchPreview(patchPreview.sel, patchPreview.from, +e.target.value); } catch (err) { clearPatchPreview(); status(err.message || String(err), 'warn'); } }
   });
   q('#rpPatchTurn').addEventListener('change', () => { if (patchPreview) showPatchPreview(patchPreview.sel, patchPreview.from, +q('#rpPatchTurn').value); });
-  q('#rpPatchTurn').addEventListener('change', async (e) => {
-    if (!lastPatch?.from) return;
-    await undo();
-    try { doPatch(lastPatch.sel, lastPatch.from, +e.target.value, 'Patch (turned)'); } catch (err) { status(err.message || String(err), 'warn'); }
-  });
   q('#rpPatchApply').addEventListener('click', () => {
     if (!patchPreview) return;
     const p = patchPreview; clearPatchPreview();
