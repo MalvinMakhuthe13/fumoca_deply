@@ -773,7 +773,7 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
     // a good spot: same colour as around the area, no more busy than the surface around it
     // and as dense as what it replaces (thinner shows the inside through)
     const thin = Math.max(0, 1 - keep.length / Math.max(1, target.length));
-    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length };
+    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length, positions: Float32Array.from(pos), colors: Float32Array.from(keep.flatMap(i => [0, 1, 2].map(k => Math.min(1, Math.max(0, S.colors[i * 3 + k] + offset[k]))))) };
   }
   // the overlap must not be the area itself
   const tSet = new Set(target);

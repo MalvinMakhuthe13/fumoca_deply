@@ -106,4 +106,24 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   assert.throws(() => R.fastFill(S), /Select what should go/);
 }
 
+
+// 6. patch dry-run returns a non-destructive, renderable preview of the chosen source
+{
+  const L = [];
+  for (let i = 0; i < 70; i++) for (let j = 0; j < 50; j++) {
+    const x = i / 35 - 1, y = j / 25 - 1;
+    const sticker = Math.hypot(x, y) < 0.2;
+    L.push({ p: [x, y, 0], c: sticker ? [0.95, 0.05, 0.05] : [0.72, 0.72, 0.68] });
+  }
+  const S = makeS(L);
+  for (let i = 0; i < S.alive.length; i++) if (Math.hypot(S.positions[i * 3], S.positions[i * 3 + 1]) < 0.2) S.selected[i] = 1;
+  const beforeAlive = S.alive.slice(), beforeColors = S.colors.slice();
+  const result = R.patchFromSource(S, live(S).filter(i => S.selected[i]), [0.55, 0, 0], { dryRun: true });
+  assert.ok(result.positions instanceof Float32Array && result.positions.length >= 18, 'preview has mapped patch positions');
+  assert.ok(result.colors instanceof Float32Array && result.colors.length === result.positions.length, 'preview has matching copied colours');
+  assert.deepEqual(S.alive, beforeAlive, 'preview does not change live splats');
+  assert.deepEqual(S.colors, beforeColors, 'preview does not change source colours');
+  console.log(`  patch preview: ${result.positions.length / 3} mapped splats, no mutation`);
+}
+
 console.log('splat-repair: all tests passed');

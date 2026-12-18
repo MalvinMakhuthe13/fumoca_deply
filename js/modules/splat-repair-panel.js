@@ -38,9 +38,9 @@ export function mountRepairPanel(body) {
       <button type="button" class="ac-btn" id="rpPatch" style="flex:1">🩹 Patch from… (click one)</button>
     </div>
     <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="rpHeal" checked> Heal: match the copy's light and colour to around it</label>
-    <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Turn the copy</span><span class="ctrl-val" id="rpTurnVal">0°</span></div>
-    <input type="range" id="rpTurn" min="-180" max="180" step="5" value="0" style="width:100%" title="Line the weave, grain or stripes up with the surface around it">
-    <button type="button" class="ac-btn full" id="rpPatchAgain" style="margin-top:4px" disabled>↺ Try another spot</button>
+    <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Turn the copy</span><span class="ctrl-val" id="rpPatchTurnVal">0°</span></div>
+    <input type="range" id="rpPatchTurn" min="-180" max="180" step="5" value="0" style="width:100%" title="Line the weave, grain or stripes up with the surface around it">
+    <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn" id="rpPatchAgain" style="flex:1" disabled>↺ Try another spot</button><button type="button" class="ac-btn lime" id="rpPatchApply" style="flex:1" disabled>✓ Apply patch</button><button type="button" class="ac-btn" id="rpPatchCancel" disabled>Cancel</button></div>
     <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🎨 Content-Aware Fill</span><span class="ctrl-val">DEEP FILL · NO GPU</span></div>
     <div class="hint">For patterns and detail Fast Fill can't copy (brick lines, stitching, labels, wood grain). Select it (or a hole's edge). Fumoca flattens the surface there into a picture made of the splats' own colours, fills it the way Photoshop's Content-Aware Fill does (patch matching, no AI, no GPU), and repaints the splats from it, adding splats only where there is a real hole. It's the surface itself, so it looks right from every side. Nothing else is touched.</div>
     <button type="button" class="ac-btn lime full" id="rpDeep" style="margin-top:4px">🎨 Content-Aware Fill selection</button>
@@ -77,8 +77,8 @@ export function mountRepairPanel(body) {
       <option value="add">Put the copied splats there (replace what's under)</option>
       <option value="addTop">Put the copied splats there (keep what's under)</option>
     </select>
-    <div class="ctrl-row"><span class="ctrl-label">Turn</span><span class="ctrl-val" id="rpTurnVal">0°</span></div>
-    <input type="range" id="rpTurn" min="-180" max="180" value="0" style="width:100%">
+    <div class="ctrl-row"><span class="ctrl-label">Turn</span><span class="ctrl-val" id="rpCopyTurnVal">0°</span></div>
+    <input type="range" id="rpCopyTurn" min="-180" max="180" value="0" style="width:100%">
     <div class="ctrl-row" id="rpPStrRow"><span class="ctrl-label">Strength</span><span class="ctrl-val" id="rpPStrVal">100%</span></div>
     <input type="range" id="rpPStr" min="10" max="100" value="100" style="width:100%">
     <div style="display:flex;gap:6px;margin-top:6px">
@@ -225,7 +225,29 @@ export function mountRepairPanel(body) {
   });
 
   // ── Patch: copy a clean area over the selection ──
-  let wantPatch = false, lastPatch = null;
+  let wantPatch = false, lastPatch = null, patchPreview = null, patchGhost = null;
+  function clearPatchPreview() {
+    if (patchGhost) { patchGhost.parent?.remove(patchGhost); patchGhost.geometry.dispose(); patchGhost.material.dispose(); patchGhost = null; }
+    patchPreview = null;
+    if (body.querySelector('#rpPatchApply')) body.querySelector('#rpPatchApply').disabled = true;
+    if (body.querySelector('#rpPatchCancel')) body.querySelector('#rpPatchCancel').disabled = true;
+  }
+  function showPatchPreview(sel, from, turnDeg) {
+    const s = S();
+    const preview = patchFromSource(s, sel, from, { viewDir: vdir(), turnDeg, heal: q('#rpHeal').checked, dryRun: true });
+    if (!Number.isFinite(preview.score) || !preview.positions?.length) throw new Error('That source overlaps the selected area or cannot cover it. Choose another clean spot.');
+    clearPatchPreview();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(preview.positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(preview.colors, 3));
+    patchGhost = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.9, depthTest: false }));
+    patchGhost.renderOrder = 999; patchGhost.name = 'fumoca-repair-patch-preview';
+    (s.points?.parent || window.scene)?.add(patchGhost);
+    if (s.points) { patchGhost.position.copy(s.points.position); patchGhost.quaternion.copy(s.points.quaternion); patchGhost.scale.copy(s.points.scale); }
+    patchPreview = { sel: [...sel], from: [...from], turnDeg };
+    status('Patch preview: inspect the copied surface, adjust rotation if needed, then Apply patch.', 'ok');
+  }
+
   const vpEl = document.getElementById('viewport');
   const vdir = () => { const c = window.camera; if (!c) return null; const d = new c.position.constructor(); c.getWorldDirection(d); return [d.x, d.y, d.z]; };
   function setWantPatch(on) {
@@ -250,7 +272,7 @@ export function mountRepairPanel(body) {
     if (wantPatch) { setWantPatch(false); return; }
     const s = S(); if (!s?.alive) { status('Load a scan first.', 'warn'); return; }
     const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box), then press Patch from…', 'warn'); return; }
-    lastPatch = { sel, from: null, turnDeg: +q('#rpTurn').value };
+    lastPatch = { sel, from: null, turnDeg: +q('#rpPatchTurn').value };
     setWantPatch(true); status('Now click a clean spot of the same material (as big as the area).');
   });
   vpEl?.addEventListener('pointerdown', (ev) => {
@@ -259,7 +281,7 @@ export function mountRepairPanel(body) {
     const h = window.FumocaPickSplat?.(ev.clientX, ev.clientY);
     if (!h?.point) { status('Click right on the surface.', 'warn'); return; }
     setWantPatch(false);
-    try { doPatch(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpTurn').value); }
+    try { showPatchPreview(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpPatchTurn').value); }
     catch (e) { status(e.message || String(e), 'warn'); }
   }, true);
   window.addEventListener('keydown', (ev) => { if (wantPatch && ev.key === 'Escape') { setWantPatch(false); status('Patch cancelled.'); } });
@@ -268,22 +290,27 @@ export function mountRepairPanel(body) {
     const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box).', 'warn'); return; }
     const btn = q('#rpPatchAuto'); btn.disabled = true; status('Looking for the best clean spot of the same surface…');
     await new Promise(r => setTimeout(r, 30));
-    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpTurn').value }; doPatch(sel, best.from, +q('#rpTurn').value, 'Patch'); }
+    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpPatchTurn').value }; showPatchPreview(sel, best.from, +q('#rpPatchTurn').value); }
     catch (e) { status(e.message || String(e), 'warn'); }
     finally { btn.disabled = false; }
   });
-  q('#rpTurn').addEventListener('input', (e) => { q('#rpTurnVal').textContent = e.target.value + '°'; });
-  q('#rpTurn').addEventListener('change', async (e) => {
-    if (!lastPatch?.from) return;
-    await undo();
-    try { doPatch(lastPatch.sel, lastPatch.from, +e.target.value, 'Patch (turned)'); } catch (err) { status(err.message || String(err), 'warn'); }
+  q('#rpPatchTurn').addEventListener('input', (e) => {
+    q('#rpPatchTurnVal').textContent = e.target.value + '°';
+    if (patchPreview) { try { showPatchPreview(patchPreview.sel, patchPreview.from, +e.target.value); } catch (err) { clearPatchPreview(); status(err.message || String(err), 'warn'); } }
   });
+  q('#rpPatchTurn').addEventListener('change', () => { if (patchPreview) showPatchPreview(patchPreview.sel, patchPreview.from, +q('#rpPatchTurn').value); });
+  q('#rpPatchApply').addEventListener('click', () => {
+    if (!patchPreview) return;
+    const p = patchPreview; clearPatchPreview();
+    try { doPatch(p.sel, p.from, p.turnDeg, 'Patch'); } catch (err) { status(err.message || String(err), 'warn'); }
+  });
+  q('#rpPatchCancel').addEventListener('click', () => { clearPatchPreview(); status('Patch preview cancelled. The scan is unchanged.'); });
   q('#rpPatchAgain').addEventListener('click', async () => {
     if (!lastPatch?.from) return;
     await undo();
     for (const i of lastPatch.sel) if (S().alive[i]) S().selected[i] = 1;
     window.rebuildGeometry?.();
-    setWantPatch(true); status('Click another clean spot.');
+    clearPatchPreview(); setWantPatch(true); status('Click another clean spot.');
   });
   window.FumocaRepairPatch = { patch: (from, turnDeg = 0) => doPatch(selectedIdx(), from, turnDeg), auto: () => q('#rpPatchAuto').click() };
 
@@ -401,7 +428,7 @@ export function mountRepairPanel(body) {
     const sf = surfaceAt(s, p, Math.max(piece.radius * 0.8, piece.sp * 6), surfGrid);
     // sit on the splat under the mouse (the real surface), facing the way the surface faces
     const cam = window.camera?.position, view = cam ? [p[0] - cam.x, p[1] - cam.y, p[2] - cam.z] : null;
-    at = p; placed = placePiece(piece, p, sf?.n || piece.n, +q('#rpTurn').value, view);
+    at = p; placed = placePiece(piece, p, sf?.n || piece.n, +q('#rpCopyTurn').value, view);
     drawGhost(); pasteBtns();
   }
   function endPlacing(msg) {
@@ -427,7 +454,7 @@ export function mountRepairPanel(body) {
     status('Move the mouse over the scan: the copy follows. Drag it into place, Q / E to turn, then ✓ Drop it.');
     pasteBtns();
   });
-  q('#rpTurn').addEventListener('input', () => { q('#rpTurnVal').textContent = q('#rpTurn').value + '°'; if (at) placeAt(at); });
+  q('#rpCopyTurn').addEventListener('input', () => { q('#rpCopyTurnVal').textContent = q('#rpCopyTurn').value + '°'; if (at) placeAt(at); });
   q('#rpPCancel').addEventListener('click', () => endPlacing('Placing cancelled.'));
   function drop() {
     if (!piece || !placed) return;
@@ -466,7 +493,7 @@ export function mountRepairPanel(body) {
       if (e.key === 'Escape') { endPlacing('Placing cancelled.'); return; }
       if (e.key === 'Enter') { e.preventDefault(); drop(); return; }
       const k = e.key.toLowerCase();
-      if (k === 'q' || k === 'e') { e.preventDefault(); e.stopImmediatePropagation(); const t = q('#rpTurn'); t.value = ((+t.value + (k === 'e' ? 15 : -15) + 540) % 360) - 180; t.dispatchEvent(new Event('input')); }
+      if (k === 'q' || k === 'e') { e.preventDefault(); e.stopImmediatePropagation(); const t = q('#rpCopyTurn'); t.value = ((+t.value + (k === 'e' ? 15 : -15) + 540) % 360) - 180; t.dispatchEvent(new Event('input')); }
     }, true);
   }
   pasteBtns();
