@@ -49,6 +49,14 @@ function _showroomUrl(splatId, params = {}) {
   return url.toString();
 }
 
+function _embedExperienceUrl(splatId, params = {}) {
+  const url = new URL(`${FUMOC_BASE}/embed/player.html`);
+  url.searchParams.set('splatId', splatId);
+  url.searchParams.set('minimal', '1');
+  Object.entries(params).forEach(([k, value]) => url.searchParams.set(k, value));
+  return url.toString();
+}
+
 function _embedUrl(token) {
   return `${FUMOC_BASE}/embed/viewer.html?token=${token}`;
 }
@@ -422,11 +430,9 @@ function buildSharePanel(record, options = {}) {
       else if (ch === 'email') target = emailShare(record);
       else if (ch === 'native') { nativeShare(record); return; }
       else if (ch === 'embed') {
-        const url = _showroomUrl(record.id);
-        const snippet = `<iframe src="${url}" style="width:100%;height:640px;border:0;border-radius:16px" allow="fullscreen" loading="lazy"></iframe>`;
-        navigator.clipboard?.writeText(snippet).catch(() => {});
-        const mark = chip.querySelector('.fsp-emoji');
-        if (mark) mark.textContent = '✓';
+        const url = _embedExperienceUrl(record.id);
+        const snippet = `<iframe src="${url}" title="${String(record.title || 'FUMOCA 3D experience').replace(/["<>]/g, '')}" style="display:block;width:100%;height:640px;border:0;border-radius:16px" allow="fullscreen; autoplay; xr-spatial-tracking" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+        _copyText(snippet, chip);
         return;
       }
       if (target?.url) window.open(target.url, '_blank', 'noopener');
@@ -493,7 +499,7 @@ const FumocSocialHub = {
   // Utilities
   qrUrl, ogMetaTags, injectOgMeta, nativeShare,
   // URL helpers
-  showroomUrl: _showroomUrl, viewerUrl: _viewerUrl, embedUrl: _embedUrl,
+  showroomUrl: _showroomUrl, viewerUrl: _viewerUrl, embedUrl: _embedUrl, embedExperienceUrl: _embedExperienceUrl,
   // UI
   buildSharePanel,
 };
