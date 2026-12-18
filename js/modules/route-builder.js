@@ -86,6 +86,10 @@ export function mountRouteBuilder(host, before = null) {
     <div class="sec-head"><span class="sec-label">🛣️ Camera route — where it goes, what it sees</span><span class="sec-badge">NEW</span></div>
     <div class="sec-body" style="padding:10px">
       <div class="hint">Stand where the camera should be and aim at what people should see, then add a stop. The route is drawn in the scene: <b style="color:#ffd24a">yellow line</b> = where the camera travels, <b style="color:#ffd24a">numbers</b> = your stops, <b style="color:#22d3ee">blue arrows</b> = what it looks at. The 360° video rides this route; viewers can still look around.</div>
+      <div id="rtOld" hidden style="margin-top:8px;padding:8px;border-radius:8px;background:rgba(255,210,74,.08);border:1px solid rgba(255,210,74,.35);font-size:12px">
+        <div id="rtOldTxt"></div>
+        <div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="ac-btn" id="rtOldRestore" style="flex:1">↩ Restore it</button><button type="button" class="ac-btn" id="rtOldDrop" style="flex:1">✕ Dismiss</button></div>
+      </div>
       <button type="button" class="ac-btn lime full" id="rtAdd" style="margin-top:8px">＋ Add this view as a stop</button>
       <div id="rtList" style="margin-top:8px;display:flex;flex-direction:column;gap:6px"></div>
       <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="rtShow" checked> Show the route in the scene</label>
@@ -167,6 +171,46 @@ export function mountRouteBuilder(host, before = null) {
   q('#rtRide').addEventListener('click', () => { use360(); window.FumocaRecorder360?.startPreview?.(); });
   q('#rtMake').addEventListener('click', () => { use360(); document.getElementById('r360Go')?.click(); note('Filming the route in 360° — progress is in the 360° video section below.'); document.getElementById('r360Go')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
   for (const ev of ['fumoca:4dKeyframeSaved', 'fumoca:4dKeyframesChanged', 'fumoca:4dKeyframeRemoved', 'fumoca:fileLoaded']) window.addEventListener(ev, () => setTimeout(render, 50));
+
+  // ── A freshly opened scan file starts with a clean route ──
+  // Stops are remembered per scan, so reopening a file used to bring its old route straight back.
+  // Now the old route is set aside (kept in this browser) and offered back with one click.
+  // Scenes opened from the saved library (not a local file) keep their route: it's part of the project.
+  const STASH = 'fumoca.routeStash.';
+  let stashKey = null;
+  // after a file opens, the camera-stop system loads that scan's stops and then says "ready": act then
+  let pending = 0;
+  async function freshStart() {
+    const F = F4(); if (!F?.getStates) return;
+    const key = F.getSceneKey?.();
+    if (!key?.startsWith('local:')) return;          // a saved project keeps its route
+    const old = F.getStates().filter(st => st?.camera_state?.position?.length === 3);
+    if (!old.length) { q('#rtOld').hidden = true; return; }
+    try { localStorage.setItem(STASH + key, JSON.stringify(old)); } catch (_) { return; }   // can't keep it safe: leave it be
+    for (let i = F.getStates().length - 1; i >= 0; i--) { try { await F.removeKeyframe(i); } catch (_) {} }
+    stashKey = key;
+    q('#rtOldTxt').innerHTML = `This scan had a route from before (<b>${old.length} stops</b>). It starts fresh — want the old one back?`;
+    q('#rtOld').hidden = false;
+    render();
+  }
+  window.addEventListener('fumoca:fileLoaded', () => { q('#rtOld').hidden = true; stashKey = null; pending = performance.now(); });
+  window.addEventListener('fumoca:4dReady', () => { if (pending && performance.now() - pending < 60000) { pending = 0; freshStart(); } });
+  q('#rtOldDrop').addEventListener('click', () => { q('#rtOld').hidden = true; });
+  q('#rtOldRestore').addEventListener('click', async () => {
+    const F = F4(); let old = [];
+    try { old = JSON.parse(localStorage.getItem(STASH + stashKey) || '[]'); } catch (_) {}
+    if (!old.length) { q('#rtOld').hidden = true; return; }
+    const btn = q('#rtOldRestore'); btn.disabled = true; btn.textContent = '⏳ Restoring…';
+    try {
+      for (const st of old) {
+        await F.captureKeyframe(st.step_label || 'Stop');
+        const i = F.getStates().length - 1;
+        await F.updateKeyframe(i, { camera_state: st.camera_state, time_offset: +st.time_offset || 0, step_label: st.step_label });
+      }
+      note(`Restored ${old.length} stops.`);
+    } catch (err) { note('Could not restore the route: ' + (err.message || err)); }
+    btn.disabled = false; btn.textContent = '↩ Restore it'; q('#rtOld').hidden = true; render();
+  });
   // stops can change elsewhere (the timeline, or a different scan opening with its own route — or none):
   // redraw the list and the route whenever they do, so nothing from the last scan lingers
   let listKey = '';
