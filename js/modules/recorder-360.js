@@ -23,6 +23,20 @@ void main() {
 }`;
 const EQUI_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+/** While riding or filming: guides out of sight (route, camera keyframe guides), put back after. */
+function filmingOn() {
+  if (window._fumocaFilming++) return;
+  const F = window.Fumoca4D;
+  try { window._fumocaFilmGizmos = !!F?.areCameraGizmosVisible?.(); if (window._fumocaFilmGizmos) F.setCameraGizmosVisible(false); } catch (_) {}
+}
+function filmingOff() {
+  window._fumocaFilming = Math.max(0, (window._fumocaFilming || 1) - 1);
+  if (window._fumocaFilming) return;
+  try { if (window._fumocaFilmGizmos) window.Fumoca4D?.setCameraGizmosVisible?.(true); } catch (_) {}
+  window._fumocaFilmGizmos = false;
+}
+window._fumocaFilming = window._fumocaFilming || 0;
+
 function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; }
 
 export async function pickVideoCodec(width, height, fps, bitrate) {
@@ -88,6 +102,7 @@ export async function record360(opts) {
   // what the camera shows: hide Studio's own helpers (grid, gizmos, guides) while filming
   // Studio helpers come out of the scene while filming. Hiding isn't enough:
   // the move/rotate gizmo switches itself back on every frame.
+  filmingOn();
   const hidden = [];
   const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
   scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !hidden.some(h => h.o === o || isAncestor(h.o, o))) hidden.push({ o: o.type === 'TransformControlsGizmo' && o.parent !== scene ? o.parent : o }); });
@@ -144,6 +159,7 @@ export async function record360(opts) {
   } finally {
     try { ve.close(); } catch { /* closed */ }
     for (const h of hidden) if (h.parent && !h.o.parent) h.parent.add(h.o);
+    filmingOff();
     camera.position.copy(saved.p); camera.quaternion.copy(saved.q); if (saved.t && controls?.target) { controls.target.copy(saved.t); controls.update?.(); }
     scene.remove(cubeCam); cubeRT.dispose(); equiRT.dispose(); mat.dispose();
   }
@@ -418,6 +434,7 @@ export function mountRecorder360(host) {
     const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, t: controls?.target?.clone?.(), en: controls?.enabled, mode: window.S?.mode };
     try { if (window.S?.mode && window.S.mode !== 'orbit') window.FumocaStudioHooks?.setMode?.('orbit'); } catch (_) {}
     if (controls) controls.enabled = false;
+    filmingOn();
     // Studio helpers out of the way, as when filming.
     const stash = [];
     scene.traverse(o => { if (o !== scene && o.parent && (o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '')) && !stash.some(h => isAncestor(h.o, o))) stash.push({ o }); });
@@ -475,7 +492,7 @@ export function mountRecorder360(host) {
       cancelAnimationFrame(st.raf);
       canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('pointermove', onMove, true); window.removeEventListener('pointerup', onUp, true);
       canvas.removeEventListener('wheel', onWheel, { capture: true }); window.removeEventListener('keydown', onKey, true);
-      bar.remove(); hint.remove(); restore();
+      bar.remove(); hint.remove(); restore(); filmingOff();
       for (const h of stash) if (h.parent && !h.o.parent) h.parent.add(h.o);
       camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.updateProjectionMatrix();
       if (controls) { if (saved.t) controls.target.copy(saved.t); controls.enabled = saved.en ?? true; controls.update?.(); }

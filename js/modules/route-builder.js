@@ -29,12 +29,14 @@ function draw() {
   const scene = window.scene; if (!scene) return;
   const list = stops();
   const key = shown + '|' + list.map(({ s }) => [s.time_offset, ...s.camera_state.position, ...(s.camera_state.target || [])].map(v => (+v).toFixed(3)).join(',')).join(';');
-  if (key === lastKey && group?.parent) return;
+  // while a 360° ride or recording runs, leave the scene alone (they take the guides out of shot)
+  if (window._fumocaFilming) return;
+  if (key === lastKey && group) return;
   lastKey = key;
   if (group) { group.parent?.remove(group); group.traverse(o => { o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.(); }); }
   group = new THREE.Group(); group.name = 'fumoca-route-guide';
   // one clean path: the older camera guides (wire cones, their own line and tags) step aside while the route shows
-  try { if (shown && list.length && F4()?.areCameraGizmosVisible?.()) F4().setCameraGizmosVisible(false); } catch (_) {}
+  try { if (list.length && F4()?.areCameraGizmosVisible?.()) F4().setCameraGizmosVisible(false); } catch (_) {}
   if (!shown || !list.length) { scene.add(group); return; }
   const P = list.map(({ s }) => new THREE.Vector3(...s.camera_state.position));
   const box = new THREE.Box3().setFromPoints(P);
@@ -155,7 +157,8 @@ export function mountRouteBuilder(host, before = null) {
     btn.disabled = false; btn.textContent = '＋ Add this view as a stop';
     render();
   });
-  q('#rtShow').addEventListener('change', () => { shown = q('#rtShow').checked; lastKey = ''; if (!shown) { try { F4()?.setCameraGizmosVisible?.(true); } catch (_) {} } draw(); });
+  // hidden = nothing drawn at all (the older camera guides stay off too); the camera still follows the route
+  q('#rtShow').addEventListener('change', () => { shown = q('#rtShow').checked; lastKey = ''; try { F4()?.setCameraGizmosVisible?.(false); } catch (_) {} draw(); });
   const use360 = () => {
     const len = document.getElementById('r360Len'), face = document.getElementById('r360Face');
     if (len) { len.value = 'keys'; len.dispatchEvent(new Event('change')); }
