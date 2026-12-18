@@ -37,7 +37,7 @@ export function makeReel(kind, { seconds = 15, camera, controls, title = '', asp
 
   if (kind === 'story') {
     const view = window.FumocaCameraPath?.view;
-    if (!view?.d || !view.curve) throw new Error('Load or record a camera path first (📂 Load cameras or ⏺ Record my moves).');
+    if (!view?.d || !view.curve) throw new Error('Load or record a camera path first: Video → 3D › 🎥 Camera path › 📂 Load cameras or ⏺ Record my moves.');
     view.external = true;
     const keepLook = { ...view.d };
     view.d.build = true; view.d.glow = true; view.d.thick = true; view.d.dots = true; view.d.trail = true; view.d.animate = true;
@@ -167,17 +167,19 @@ export function drawHud(ctx, h, W, H) {
 
 export function mountReelMaker(host) {
   if (!host) return null;
+  // its own section in Present, next to the cinematic and 360° recorders
   const box = document.createElement('div');
-  box.id = 'reelSec';
-  box.style.cssText = 'margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)';
+  box.className = 'section'; box.id = 'reelSec';
   box.innerHTML = `
-    <div style="font-weight:600;font-size:13px">🎬 Make a reel</div>
-    <div class="hint">The looks from reconstruction videos, made from your scan.</div>
+    <div class="sec-head"><span class="sec-label">✨ Scan reel (point cloud build-up, room reveal)</span><span class="sec-badge">NEW</span></div>
+    <div class="sec-body" style="padding:10px">
+    <div class="hint">The looks from reconstruction videos, made from your scan. Capture story uses the camera path from <b>Video → 3D › 🎥 Camera path</b>.</div>
     <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Style</span>
       <select id="rlKind" style="font-size:12px;max-width:200px">
-        <option value="story">Capture story: point cloud builds up along the camera path, turns into the real scan, fly-through</option>
-        <option value="room">Room reveal: colour spreads from where you're looking, with a glittering edge</option>
+        <option value="story">Capture story</option>
+        <option value="room">Room reveal</option>
       </select></div>
+    <div class="hint" id="rlKindHint"></div>
     <div class="ctrl-row"><span class="ctrl-label">Title</span><input id="rlTitle" type="text" maxlength="40" placeholder="City street" style="font-size:12px;width:150px"></div>
     <div class="ctrl-row"><span class="ctrl-label">Format</span>
       <select id="rlFmt" style="font-size:12px"><option value="shorts">Reels / TikTok 9:16</option><option value="portrait">Instagram 4:5</option><option value="square">Square</option><option value="youtube">YouTube 16:9</option></select></div>
@@ -187,10 +189,15 @@ export function mountReelMaker(host) {
       <button type="button" class="ac-btn cyan full" id="rlPlay">▶ Preview here</button>
       <button type="button" class="ac-btn full" id="rlRec">⏺ Record video</button>
     </div>
-    <div class="hint" id="rlNote" style="margin-top:4px"></div>`;
+    <div class="hint" id="rlNote" style="margin-top:4px"></div>
+    </div>`;
   host.appendChild(box);
   const q = (s) => box.querySelector(s), note = (m) => { q('#rlNote').textContent = m; };
-  const hint = () => { q('#rlNote').textContent = q('#rlKind').value === 'room' ? 'Room reveal spreads out from the point you are looking at — aim the view at the subject first.' : 'Uses the camera path above.'; };
+  const hint = () => {
+    q('#rlKindHint').textContent = q('#rlKind').value === 'room' ? 'A faint ghost of dots, then colour spreads from where you are looking with a glittering edge, then it dissolves.'
+      : 'A point cloud builds up round a glowing camera on the path, turns into the real scan, then flies through.'; q('#rlNote').textContent = q('#rlKind').value === 'room' ? 'Room reveal spreads out from the point you are looking at — aim the view at the subject first.' : (window.FumocaCameraPath?.get?.() ? 'Uses your camera path.' : 'Needs a camera path: Video → 3D › 🎥 Camera path › Load cameras or Record my moves.'); };
+  window.addEventListener('fumoca:cameraPathChange', hint);
+  box.addEventListener('pointerenter', hint);
   q('#rlKind').addEventListener('change', hint); hint();
   q('#rlLen').addEventListener('input', () => { q('#rlLenVal').textContent = q('#rlLen').value + ' s'; });
 
