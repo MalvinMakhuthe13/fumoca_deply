@@ -23,6 +23,20 @@ void main() {
 }`;
 const EQUI_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+/** While riding or filming: guides out of sight (route, camera keyframe guides), put back after. */
+function filmingOn() {
+  if (window._fumocaFilming++) return;
+  const F = window.Fumoca4D;
+  try { window._fumocaFilmGizmos = !!F?.areCameraGizmosVisible?.(); if (window._fumocaFilmGizmos) F.setCameraGizmosVisible(false); } catch (_) {}
+}
+function filmingOff() {
+  window._fumocaFilming = Math.max(0, (window._fumocaFilming || 1) - 1);
+  if (window._fumocaFilming) return;
+  try { if (window._fumocaFilmGizmos) window.Fumoca4D?.setCameraGizmosVisible?.(true); } catch (_) {}
+  window._fumocaFilmGizmos = false;
+}
+if (typeof window !== 'undefined') window._fumocaFilming = window._fumocaFilming || 0;
+
 function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; }
 
 export async function pickVideoCodec(width, height, fps, bitrate) {
@@ -88,6 +102,7 @@ export async function record360(opts) {
   // what the camera shows: hide Studio's own helpers (grid, gizmos, guides) while filming
   // Studio helpers come out of the scene while filming. Hiding isn't enough:
   // the move/rotate gizmo switches itself back on every frame.
+  filmingOn();
   const hidden = [];
   const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
   scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !hidden.some(h => h.o === o || isAncestor(h.o, o))) hidden.push({ o: o.type === 'TransformControlsGizmo' && o.parent !== scene ? o.parent : o }); });
@@ -144,6 +159,7 @@ export async function record360(opts) {
   } finally {
     try { ve.close(); } catch { /* closed */ }
     for (const h of hidden) if (h.parent && !h.o.parent) h.parent.add(h.o);
+    filmingOff();
     camera.position.copy(saved.p); camera.quaternion.copy(saved.q); if (saved.t && controls?.target) { controls.target.copy(saved.t); controls.update?.(); }
     scene.remove(cubeCam); cubeRT.dispose(); equiRT.dispose(); mat.dispose();
   }
@@ -160,35 +176,71 @@ export function mountRecorder360(host) {
   sec.innerHTML = `
     <div class="sec-head"><span class="sec-label">🌐 360° video (YouTube, VR)</span><span class="sec-badge">NEW</span></div>
     <div class="sec-body" style="padding:10px">
-      <div class="hint">Films the scene in every direction at once along your camera keyframes (the timeline below), with your song. Upload it to YouTube or Facebook: viewers drag — or turn their phone / VR headset — to look anywhere while it plays. No keyframes? It drifts in a gentle arc from where you're looking.</div>
+      <div class="hint">A video people can look around in on YouTube, Facebook or a VR headset — they drag, or turn their phone, to look anywhere while it plays. Three steps:</div>
+      <div style="margin-top:8px;font:600 12px system-ui">① The route</div>
+      <div class="hint" id="r360RouteTxt"></div>
+      <div style="margin-top:8px;font:600 12px system-ui">② Check it</div>
+      <button type="button" class="ac-btn cyan full" id="r360Preview" style="margin-top:4px" title="Stand where the 360° camera films and look around — exactly what viewers get">👁 Preview the 360° camera here</button>
+      <div style="margin-top:8px;font:600 12px system-ui">③ Make it</div>
+      <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn lime" id="r360Go" style="flex:2">● Make the 360° video</button><button type="button" class="ac-btn" id="r360Stop" style="flex:1" disabled>Stop</button></div>
+      <div style="height:6px;border-radius:3px;background:var(--surface2);margin-top:8px;overflow:hidden"><div id="r360Bar" style="height:100%;width:0;background:#c8ff00"></div></div>
+      <div class="hint" id="r360Info"></div>
+      <button type="button" class="ac-btn cyan full" id="r360Watch" style="margin-top:6px" disabled title="Look around inside the video you just made">▶ Watch the finished 360° video</button>
+      <button type="button" class="ac-btn full" id="r360Open" style="margin-top:6px" title="Open a 360° video you made before (the .webm or .mp4 you downloaded) and look around in it">📂 Watch a 360° video file</button>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px">⚙ More settings — song, size, facing, spin</summary>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Song / sound (optional)</span></div>
       <div style="display:flex;gap:6px"><button type="button" class="ac-btn" id="r360Audio" style="flex:2">🎵 Choose audio</button><button type="button" class="ac-btn" id="r360AudioX" style="flex:1" disabled>✕</button></div>
       <input type="file" id="r360AudioFile" accept="audio/*,video/mp4" style="display:none">
       <div class="hint" id="r360AudioName"></div>
       <div class="ctrl-row"><span class="ctrl-label">Length</span><span class="ctrl-val" id="r360LenVal"></span></div>
       <select id="r360Len" style="width:100%"><option value="keys">Along my camera keyframes</option><option value="moves">Along my recorded moves (Video → 3D › Camera path)</option><option value="song">As long as the song (orbit if no keyframes)</option><option value="20">20 s orbit</option><option value="60">60 s orbit</option></select>
-      <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Spin the subject</span></div>
-      <select id="r360Spin" style="width:100%" title="Turns the scan itself round while the camera films"><option value="0">No spin</option><option value="0.5">Half a turn</option><option value="1">One full turn</option><option value="2">Two turns</option><option value="-1">One full turn, the other way</option></select>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">The 360° view faces</span></div>
       <select id="r360Face" style="width:100%" title="Where the front of the 360° video looks as the camera travels — viewers start facing this way and can still turn"><option value="camera">Where the camera looks (keyframes / your take)</option><option value="ahead">Ahead — the way it's moving</option><option value="point">A point I choose 🎯</option></select>
       <div style="display:flex;gap:6px;margin-top:4px" id="r360PointRow" hidden><button type="button" class="ac-btn" id="r360PointSet" style="flex:2" title="Aim the view at what the 360° should keep facing, then press">🎯 Face what I'm looking at</button><span class="hint" id="r360PointTxt" style="flex:3;align-self:center">Not set — uses the start view's target</span></div>
+      <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Spin the subject</span></div>
+      <select id="r360Spin" style="width:100%" title="Turns the scan itself round while the camera films"><option value="0">No spin</option><option value="0.5">Half a turn</option><option value="1">One full turn</option><option value="2">Two turns</option><option value="-1">One full turn, the other way</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Size</span></div>
       <select id="r360Size" style="width:100%"><option value="3840">4K — 3840 × 1920 (YouTube's minimum for sharp 360°)</option><option value="5760">5.7K — 5760 × 2880 (sharpest, slow)</option><option value="2560">2.5K — quick preview</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
       <select id="r360Fps" style="width:100%"><option value="30">30 frames a second</option><option value="60">60 (smoother, twice as long to make)</option><option value="24">24 (film)</option></select>
       <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="r360Level" checked> Keep the horizon level (recommended for VR)</label>
+      </details>
+      <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px">🔴 Drive it yourself instead (record a take)</summary>
       <button type="button" class="ac-btn rose full" id="r360Live" style="margin-top:8px" title="You drive: walk through the scene, look around, rotate and flip the subject. Studio notes it all as you go and then films it smoothly in 360°.">🔴 Record a take — I drive the 360° camera</button>
       <div class="hint" id="r360LiveHint">Starts at your start view (📍 Start here in the camera bar). Move through the scene, look around, rotate or flip the whole subject — your view stays smooth. Press Stop and Studio films it in 360° at full quality. (Spin, if set, plays while you drive.)</div>
-      <button type="button" class="ac-btn cyan full" id="r360Preview" style="margin-top:8px" title="Stand where the 360° camera films and look around — exactly what viewers get">👁 Preview the 360° camera here</button>
-      <div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="ac-btn lime" id="r360Go" style="flex:2">● Make the 360° video</button><button type="button" class="ac-btn" id="r360Stop" style="flex:1" disabled>Stop</button></div>
-      <div style="height:6px;border-radius:3px;background:var(--surface2);margin-top:8px;overflow:hidden"><div id="r360Bar" style="height:100%;width:0;background:#c8ff00"></div></div>
-      <div class="hint" id="r360Info"></div>
-      <button type="button" class="ac-btn cyan full" id="r360Watch" style="margin-top:6px" disabled title="Look around inside the video you just made">▶ Watch the finished 360° video</button>
-      <button type="button" class="ac-btn full" id="r360Open" style="margin-top:6px" title="Open a 360° video you made before (the .webm or .mp4 you downloaded) and look around in it">📂 Watch a 360° video file</button>
+      </details>
       <input type="file" id="r360OpenFile" accept="video/*,.webm,.mp4" style="display:none">
     </div>`;
   host.appendChild(sec);
   const q = (s) => sec.querySelector(s), info = (m) => { q('#r360Info').textContent = m; };
+  // ① the route, in words
+  function routeText() {
+    const n = (window.Fumoca4D?.getStates?.() || []).filter(st => st?.camera_state?.position?.length === 3).length, sp = span();
+    q('#r360RouteTxt').innerHTML = n >= 2 && sp
+      ? `Uses your <b>🛣️ Camera route</b> above: <b>${n} stops, ${(sp.end - sp.start).toFixed(1)} s</b>. Change it there.`
+      : `No route yet — add stops in <b>🛣️ Camera route</b> just above (stand, aim, ＋). Without a route it drifts in a gentle arc from your start view.`;
+  }
+  for (const ev of ['fumoca:4dKeyframeSaved', 'fumoca:4dKeyframesChanged', 'fumoca:4dKeyframeRemoved', 'fumoca:fileLoaded']) window.addEventListener(ev, () => setTimeout(routeText, 60));
+  sec.addEventListener('pointerenter', routeText);
+  // while filming: a clear screen over the view (it jumps around as each frame is filmed)
+  let film = null;
+  function filmShow() {
+    const host = (window._fumocaStudioRenderer?.renderer || window.renderer)?.domElement?.parentElement; if (!host || film) return;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    film = document.createElement('div'); film.id = 'r360FilmScreen';
+    film.style.cssText = 'position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(5,7,11,.82);color:#e8ecf2;font:14px system-ui;text-align:center;padding:20px';
+    film.innerHTML = '<div style="font:700 20px system-ui">🎬 Filming your 360° video</div><div data-f="pct" style="font:600 34px system-ui;color:#c8ff00">0%</div><div style="width:min(420px,80%);height:8px;border-radius:4px;background:#ffffff1a;overflow:hidden"><div data-f="bar" style="height:100%;width:0;background:#c8ff00"></div></div><div data-f="txt" style="opacity:.8"></div><div style="opacity:.55;font-size:12px;max-width:420px">Each frame is filmed in every direction at full quality, so this takes a while on big scans. It opens to watch when it\'s done.</div><button type="button" class="ac-btn" data-f="stop" style="padding:6px 16px">Stop</button>';
+    film.querySelector('[data-f="stop"]').addEventListener('click', () => q('#r360Stop').click());
+    host.appendChild(film);
+  }
+  function filmProgress(d, n, left) {
+    if (!film) filmShow(); if (!film) return;
+    const pct = Math.round(d / n * 100);
+    film.querySelector('[data-f="pct"]').textContent = pct + '%';
+    film.querySelector('[data-f="bar"]').style.width = pct + '%';
+    film.querySelector('[data-f="txt"]').textContent = `Frame ${d} of ${n}` + (left != null ? ` — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left` : '');
+  }
+  function filmHide() { film?.remove(); film = null; }
   let audioFile = null, songSeconds = 0, job = null;
   const span = () => window.Fumoca4D?.timelineSpan?.() || null;
   function lenText() {
@@ -306,9 +358,9 @@ export function mountRecorder360(host) {
     q('#r360Go').disabled = true; q('#r360Stop').disabled = false;
     const t0 = performance.now();
     try {
-      info('Preparing…');
+      info('Preparing…'); filmShow();
       const r = await record360({ renderer, scene, camera, controls, seconds, fps, width, audioFile, path, level: q('#r360Level').checked, signal: job,
-        onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); info(`Frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left. Keep this tab open.`); } });
+        onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left. Keep this tab open.`); } });
       const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = `fumoca-360-${r.width}x${r.height}.webm`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       q('#r360Watch').disabled = false;
       watch(r.blob, `Your 360° video · ${r.width}×${r.height}`);
@@ -316,7 +368,7 @@ export function mountRecorder360(host) {
       window.dispatchEvent(new CustomEvent('fumoca:360Done', { detail: { size: r.blob.size, width: r.width, frames: r.frames } }));
       window._fumocaLast360 = r;
     } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not make it: ' + (e.message || e)); }
-    finally { restore(); job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
+    finally { filmHide(); restore(); job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
   });
   // ── Recorded take: you drive, then it films smoothly ──
   // While you work Studio only notes where your camera is and how the subject is posed (next to
@@ -358,15 +410,16 @@ export function mountRecorder360(host) {
       job = { cancelled: false }; q('#r360Go').disabled = true; q('#r360Stop').disabled = false; q('#r360Preview').disabled = true;
       const t0 = performance.now();
       try {
-        info('Filming your take in 360°…');
+        info('Filming your take in 360°…'); filmShow();
         const r = await record360({ renderer, scene, camera, controls, seconds, fps, width, audioFile, path: facing, level: q('#r360Level').checked, signal: job,
-          onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); info(`Filming your take: frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left.`); } });
+          onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Filming your take: frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left.`); } });
         const dl = document.createElement('a'); dl.href = URL.createObjectURL(r.blob); dl.download = `fumoca-360-take-${r.width}x${r.height}.webm`; dl.click(); setTimeout(() => URL.revokeObjectURL(dl.href), 10000);
         window._fumocaLast360 = r; q('#r360Watch').disabled = false;
         watch(r.blob, `Your 360° take · ${r.width}×${r.height}`);
         info(`Done: ${r.seconds.toFixed(1)} s of 360° video, ${r.width}×${r.height}, ${(r.blob.size / 1e6).toFixed(1)} MB — downloaded.`);
       } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not film the take: ' + (e.message || e)); }
       finally {
+        filmHide();
         const m = mesh(); if (m) { base.decompose(m.position, m.quaternion, m.scale); m.updateMatrixWorld(true); }
         job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; q('#r360Preview').disabled = false;
       }
@@ -418,6 +471,7 @@ export function mountRecorder360(host) {
     const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, t: controls?.target?.clone?.(), en: controls?.enabled, mode: window.S?.mode };
     try { if (window.S?.mode && window.S.mode !== 'orbit') window.FumocaStudioHooks?.setMode?.('orbit'); } catch (_) {}
     if (controls) controls.enabled = false;
+    filmingOn();
     // Studio helpers out of the way, as when filming.
     const stash = [];
     scene.traverse(o => { if (o !== scene && o.parent && (o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '')) && !stash.some(h => isAncestor(h.o, o))) stash.push({ o }); });
@@ -475,7 +529,7 @@ export function mountRecorder360(host) {
       cancelAnimationFrame(st.raf);
       canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('pointermove', onMove, true); window.removeEventListener('pointerup', onUp, true);
       canvas.removeEventListener('wheel', onWheel, { capture: true }); window.removeEventListener('keydown', onKey, true);
-      bar.remove(); hint.remove(); restore();
+      bar.remove(); hint.remove(); restore(); filmingOff();
       for (const h of stash) if (h.parent && !h.o.parent) h.parent.add(h.o);
       camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.updateProjectionMatrix();
       if (controls) { if (saved.t) controls.target.copy(saved.t); controls.enabled = saved.en ?? true; controls.update?.(); }
@@ -502,7 +556,7 @@ export function mountRecorder360(host) {
   q('#r360Open').addEventListener('click', () => q('#r360OpenFile').click());
   q('#r360OpenFile').addEventListener('change', () => { const f = q('#r360OpenFile').files?.[0]; if (f) watch(f, f.name); q('#r360OpenFile').value = ''; });
   q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`); });
-  lenText();
+  lenText(); routeText();
   window.FumocaRecorder360 = { record: record360, watch, startPreview: () => startPreview(), stopPreview: () => stopPreview() };
   return sec;
 }
