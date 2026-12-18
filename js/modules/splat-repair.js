@@ -741,7 +741,7 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // the source surface around `from`, as large as the target
   const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
   const sourceLive = sourceSet ? sourceSelection.filter(i => S.alive[i]) : [];
-  const sourceRadius = sourceLive.length ? Math.max(...sourceLive.map(i => Math.hypot(...sub(P(S, i), from)))) : ext * 1.25;
+  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext * 1.25;
   const grid = buildGrid(S, Math.max(ext / 4, sp * 2));
   const A = surfacePatch(S, grid, from, Math.max(ext * 1.25, sourceRadius * 1.15), sp);
   if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
