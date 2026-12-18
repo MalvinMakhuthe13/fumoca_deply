@@ -129,6 +129,11 @@ a{color:inherit;text-decoration:none}
 #error h1{font-size:18px;font-weight:700}
 #error p{font-size:14px;color:var(--muted);max-width:280px}
 
+/* YouTube-style embed: only the interactive 3D stage, no FUMOCA social chrome. */
+body.minimal-embed #top,
+body.minimal-embed #bottom,
+body.minimal-embed #hint { display:none !important; }
+body.minimal-embed #stage { position:absolute;inset:0;width:100%;height:100%; }
 /* Compact mode (short iframes) */
 @media (max-height:420px){
   #bottom .caption{display:none}
@@ -144,6 +149,12 @@ a{color:inherit;text-decoration:none}
 </style>
 </head>
 <body>
+<script>
+  if (new URLSearchParams(location.search).get('minimal') === '1') {
+    document.body.classList.add('minimal-embed');
+    document.documentElement.classList.add('fumoca-minimal-embed');
+  }
+</script>
 <div id="app">
   <header id="top">
     <div class="avatar" id="avatar">F</div>

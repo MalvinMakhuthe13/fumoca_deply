@@ -2106,13 +2106,25 @@ document.addEventListener('pointerdown', () => {
 
 <script type="module">
 // v80: Share button wiring
-document.getElementById('fmenuEmbedRow')?.addEventListener('click', () => {
+document.getElementById('fmenuEmbedRow')?.addEventListener('click', async () => {
   window._fumocaCloseMenu?.();
   const params = new URLSearchParams(location.search);
   const id = params.get('nifId') || params.get('splatId') || params.get('id') || window._fumocaCurrentRecord?.id || '';
-  const url = location.origin + '/showroom?splatId=' + encodeURIComponent(id);
-  const snippet = '<iframe src="' + url + '" style="width:100%;height:640px;border:0;border-radius:16px" allow="fullscreen" loading="lazy"></iframe>';
-  navigator.clipboard?.writeText(snippet);
+  if (!id) {
+    window.alert('Load a published FUMOCA experience before embedding it.');
+    return;
+  }
+  const url = new URL('/embed/player.html', location.origin);
+  url.searchParams.set('splatId', id);
+  url.searchParams.set('minimal', '1');
+  const title = String(window._fumocaCurrentRecord?.title || 'FUMOCA 3D experience').replace(/["<>]/g, '');
+  const snippet = '<iframe src="' + url.toString() + '" title="' + title + '" style="display:block;width:100%;height:640px;border:0;border-radius:16px" allow="fullscreen; autoplay; xr-spatial-tracking" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+  try {
+    await navigator.clipboard.writeText(snippet);
+    window.alert('FUMOCA embed code copied. Paste it into your website HTML.');
+  } catch (_) {
+    window.prompt('Copy your FUMOCA embed code:', snippet);
+  }
 });
 document.getElementById('fumocShareBtn')?.addEventListener('click', async () => {
   const record = window._fumocaCurrentRecord;
