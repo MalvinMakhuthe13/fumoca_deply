@@ -6949,7 +6949,8 @@ function _showTeaserModal(blobUrl, uploadedUrl) {
 }
 
 // ─── TOPBAR BUTTONS ──────────────────────────────────────────────────────────
-$('openBtn').addEventListener('click', () => $('fileInput').click());
+// clear the picker first, so choosing the same file again really opens it again
+$('openBtn').addEventListener('click', () => { $('fileInput').value = ''; $('fileInput').click(); });
 $('fileInput').addEventListener('change', async e => { const f = e.target.files?.[0]; if (f) await loadFile(f).catch(err => setStatus(err.message, 'warn')); });
 window.addEventListener('fumoca:openReconstructedSplat', async (event) => {
   const { bytes, filename } = event.detail || {};
@@ -7977,7 +7978,7 @@ window.addEventListener('keydown', e => {
 ['dragenter', 'dragover'].forEach(t => window.addEventListener(t, e => { e.preventDefault(); document.body.classList.add('drag-on'); }));
 ['dragleave', 'drop'].forEach(t => window.addEventListener(t, e => { e.preventDefault(); document.body.classList.remove('drag-on'); }));
 window.addEventListener('drop', async e => { const f = e.dataTransfer?.files?.[0]; if (f) await loadFile(f).catch(err => setStatus(err.message, 'warn')); });
-$('dropZone').addEventListener('click', () => $('fileInput').click());
+$('dropZone').addEventListener('click', () => { $('fileInput').value = ''; $('fileInput').click(); });
 
 // ─── MOBILE PANEL TOGGLES ────────────────────────────────────────────────────
 function closeMobilePanels(){
@@ -9227,7 +9228,7 @@ import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartV
 import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-dl2')).then((m) => {
       const r360 = m.mountRecorder360(document.getElementById('tab-present'));
       // the camera route (stops, drawn in the scene) sits right above the 360° video it drives
-      return import('./js/modules/route-builder.js?v=20261218-route3').then((r) => r.mountRouteBuilder(document.getElementById('tab-present'), r360)).catch((e) => console.warn('[Studio] route', e));
+      return import('./js/modules/route-builder.js?v=20261218-route5').then((r) => r.mountRouteBuilder(document.getElementById('tab-present'), r360)).catch((e) => console.warn('[Studio] route', e));
     })
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-clean1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
