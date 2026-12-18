@@ -6330,8 +6330,13 @@ function onResize() {
 let _lastViewportRender = 0;
 function animate(now = performance.now()) {
   requestAnimationFrame(animate);
+  // something full-screen is on top (the 360° player): don't draw the scan behind it
+  if (window._fumocaViewPaused) return;
   const nPts = S.alive?.length || 0;
-  const frameInterval = nPts > 600000 ? 48 : nPts > 350000 ? 33 : nPts > 150000 ? 22 : 16;
+  // Big scans used to be held to ~20 fps here. With smooth view on (lighter splats / fewer pixels
+  // while moving) every frame is drawn; without it, the old caps keep weak computers responsive.
+  const smooth = window.FumocaSmoothView?.on;
+  const frameInterval = smooth ? 0 : nPts > 600000 ? 48 : nPts > 350000 ? 33 : nPts > 150000 ? 22 : 16;
   if (now - _lastViewportRender < frameInterval) return;
   _lastViewportRender = now;
   controls.update();
@@ -9218,8 +9223,8 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartView()).then(() => import('./js/modules/smooth-view.js?v=20261218-smooth4')).then((m) => m.mountSmoothView()).catch((e) => console.warn('[Studio] start view / smooth view', e));
-import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-steps1')).then((m) => {
+import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartView()).then(() => import('./js/modules/smooth-view.js?v=20261218-smooth5')).then((m) => m.mountSmoothView()).catch((e) => console.warn('[Studio] start view / smooth view', e));
+import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-dl1')).then((m) => {
       const r360 = m.mountRecorder360(document.getElementById('tab-present'));
       // the camera route (stops, drawn in the scene) sits right above the 360° video it drives
       return import('./js/modules/route-builder.js?v=20261218-route2').then((r) => r.mountRouteBuilder(document.getElementById('tab-present'), r360)).catch((e) => console.warn('[Studio] route', e));

@@ -53,7 +53,7 @@ const STYLE = `
  * Open the player. `src` is a URL, a Blob/File, or a `{ blob }` result from record360().
  * Returns a handle with close().
  */
-export function open360Player(src, { title = '360° video', onClose = null } = {}) {
+export function open360Player(src, { title = '360° video', onClose = null, fileName = null } = {}) {
   if (!document.getElementById('f360-style')) { const st = document.createElement('style'); st.id = 'f360-style'; st.textContent = STYLE; document.head.appendChild(st); }
   const blob = src?.blob || (src instanceof Blob ? src : null);
   const url = blob ? URL.createObjectURL(blob) : String(src);
@@ -63,7 +63,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
   root.className = 'f360'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', title);
   root.innerHTML = `
     <canvas tabindex="0" aria-label="360° view — drag or use the arrow keys to look around"></canvas>
-    <div class="f360-top"><div class="f360-compass" title="Which way you're facing"><i></i></div><b></b><button type="button" data-a="full" title="Full screen (F)">⛶</button><button type="button" data-a="close" title="Close (Esc)">✕ Close</button></div>
+    <div class="f360-top"><div class="f360-compass" title="Which way you're facing"><i></i></div><b></b><button type="button" data-a="dl" title="Save this video to your computer" hidden>⬇ Download</button><button type="button" data-a="full" title="Full screen (F)">⛶</button><button type="button" data-a="close" title="Close (Esc)">✕ Close</button></div>
     <div class="f360-hint">Drag to look around · scroll to zoom · arrow keys work too</div>
     <div class="f360-bar">
       <button type="button" data-a="play" title="Play / pause (space)">⏸</button>
@@ -76,7 +76,17 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
     </div>`;
   root.querySelector('b').textContent = title;
   document.body.appendChild(root);
+  // nothing else should compete for the computer while you watch: pause Studio's own drawing
+  window._fumocaViewPaused = (window._fumocaViewPaused || 0) + 1;
   const $ = (s) => root.querySelector(s), btn = (a) => root.querySelector(`[data-a="${a}"]`);
+  if (blob) {
+    btn('dl').hidden = false;
+    btn('dl').addEventListener('click', () => {
+      const a = document.createElement('a'); a.href = url;
+      a.download = fileName || blob.name || ('fumoca-360-video' + (/mp4/.test(blob.type) ? '.mp4' : '.webm'));
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+  }
   const canvas = $('canvas');
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -181,6 +191,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
   ro?.observe(canvas); window.addEventListener('resize', resize); resize();
 
   let raf = 0, last = performance.now();
+  const stall = { t: -1, since: performance.now(), shown: false };
   const frame = (now) => {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -190,6 +201,15 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
     if (!drag && !gyro) { lon += vLon * dt * 3; lat += vLat * dt * 3; vLon *= 0.9; vLat *= 0.9; }
     if (spin) lon += 0.18 * dt;
     clampLat(); look();
+    // stuck? (playing, but the picture hasn't moved for a while) — say so instead of sitting at 0:00
+    if (media && !media.paused) {
+      if (media.currentTime !== stall.t) { stall.t = media.currentTime; stall.since = now; if (stall.shown) { $('.f360-hint').style.opacity = '0'; stall.shown = false; } }
+      else if (now - stall.since > 5000 && !stall.shown) {
+        stall.shown = true; const h = $('.f360-hint');
+        h.textContent = media.videoWidth > 3000 ? 'This computer is struggling to play a 4K 360° video here. It will play on YouTube — or make a 2.5K copy to check it (360° › More settings › Size).' : 'The video is still loading — one moment…';
+        h.style.opacity = '1';
+      }
+    } else stall.since = now;
     if (media && media.duration) { $('.f360-time').textContent = `${fmt(media.currentTime)} / ${fmt(media.duration)}`; if (document.activeElement !== btn('seek')) btn('seek').value = Math.round(media.currentTime / media.duration * 1000); }
     renderer.render(scene, camera);
   };
@@ -205,6 +225,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
     texture.dispose(); material.dispose(); renderer.dispose();
     if (document.fullscreenElement === root) document.exitFullscreen?.();
     root.remove();
+    window._fumocaViewPaused = Math.max(0, (window._fumocaViewPaused || 1) - 1);
     if (blob) setTimeout(() => URL.revokeObjectURL(url), 1000);
     onClose?.();
   }
