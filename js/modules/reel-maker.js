@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three';
 import { SplatFx } from './splat-fx.js?v=20261218-fx1';
-import { recordCinematic, FORMATS } from './cinematic-recorder.js?v=20261218-start1';
+import { recordCinematic, FORMATS } from './cinematic-recorder.js?v=20261218-clean1';
 
 const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
