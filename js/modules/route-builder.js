@@ -167,7 +167,15 @@ export function mountRouteBuilder(host, before = null) {
   q('#rtRide').addEventListener('click', () => { use360(); window.FumocaRecorder360?.startPreview?.(); });
   q('#rtMake').addEventListener('click', () => { use360(); document.getElementById('r360Go')?.click(); note('Filming the route in 360° — progress is in the 360° video section below.'); document.getElementById('r360Go')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
   for (const ev of ['fumoca:4dKeyframeSaved', 'fumoca:4dKeyframesChanged', 'fumoca:4dKeyframeRemoved', 'fumoca:fileLoaded']) window.addEventListener(ev, () => setTimeout(render, 50));
-  setInterval(() => { if (document.visibilityState === 'visible') draw(); }, 1000);   // timeline edits elsewhere
+  // stops can change elsewhere (the timeline, or a different scan opening with its own route — or none):
+  // redraw the list and the route whenever they do, so nothing from the last scan lingers
+  let listKey = '';
+  const stopKey = () => (F4()?.getSceneKey?.() || '') + '|' + stops().map(({ s }) => s.id + '@' + s.time_offset + ':' + (s.step_label || '')).join(',');
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    const k = stopKey();
+    if (k !== listKey) { listKey = k; render(); window.dispatchEvent(new CustomEvent('fumoca:routeChanged')); } else draw();
+  }, 700);
   render();
   window.FumocaRoute = { render, draw, setShown: (v) => { q('#rtShow').checked = !!v; shown = !!v; lastKey = ''; draw(); } };
   return sec;
