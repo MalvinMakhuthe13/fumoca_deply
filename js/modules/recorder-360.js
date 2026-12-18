@@ -184,6 +184,8 @@ export function mountRecorder360(host) {
       <div style="height:6px;border-radius:3px;background:var(--surface2);margin-top:8px;overflow:hidden"><div id="r360Bar" style="height:100%;width:0;background:#c8ff00"></div></div>
       <div class="hint" id="r360Info"></div>
       <button type="button" class="ac-btn cyan full" id="r360Watch" style="margin-top:6px" disabled title="Look around inside the video you just made">▶ Watch the finished 360° video</button>
+      <button type="button" class="ac-btn full" id="r360Open" style="margin-top:6px" title="Open a 360° video you made before (the .webm or .mp4 you downloaded) and look around in it">📂 Watch a 360° video file</button>
+      <input type="file" id="r360OpenFile" accept="video/*,.webm,.mp4" style="display:none">
     </div>`;
   host.appendChild(sec);
   const q = (s) => sec.querySelector(s), info = (m) => { q('#r360Info').textContent = m; };
@@ -497,6 +499,8 @@ export function mountRecorder360(host) {
     try { const { open360Player } = await import('./player-360.js?v=20261218-clean1'); open360Player(fileOrBlob, { title }); }
     catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
   }
+  q('#r360Open').addEventListener('click', () => q('#r360OpenFile').click());
+  q('#r360OpenFile').addEventListener('change', () => { const f = q('#r360OpenFile').files?.[0]; if (f) watch(f, f.name); q('#r360OpenFile').value = ''; });
   q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`); });
   lenText();
   window.FumocaRecorder360 = { record: record360, watch, startPreview: () => startPreview(), stopPreview: () => stopPreview() };
