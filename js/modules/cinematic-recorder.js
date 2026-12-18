@@ -101,7 +101,8 @@ function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a)
 
 export async function recordCinematic(opts) {
   const { renderer, scene, camera, controls = null, format = 'youtube', lens = 'keys', move = 'none', look = {}, beatZoom = false, beatFlash = false,
-    speed = 1, fadeIn = 0.6, fadeOut = 0.8, seconds = 20, fps = 30, path = null, audioFile = null, onProgress = null, signal = {}, still = null } = opts;
+    speed = 1, fadeIn = 0.6, fadeOut = 0.8, seconds = 20, fps = 30, path = null, audioFile = null, onProgress = null, signal = {}, still = null,
+    keepPath = false, overlay = null } = opts;
   const F = FORMATS[format] || FORMATS.youtube, W = F.w, H = F.h, aspect = W / H;
   const grade = GRADES[look.grade] || GRADES.none;
   // the song: its beats drive punches and flashes
@@ -133,7 +134,7 @@ export async function recordCinematic(opts) {
   // Studio helpers come out of the scene while filming. Hiding isn't enough:
   // the move/rotate gizmo switches itself back on every frame.
   const hidden = [];
-  const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
+  const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || (keepPath ? /gizmo|helper|guide|marker/i : /gizmo|helper|guide|marker|fumoca-camera-path/i).test(o.name || '');
   scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !hidden.some(h => h.o === o || isAncestor(h.o, o))) hidden.push({ o: o.type === 'TransformControlsGizmo' && o.parent !== scene ? o.parent : o }); });
   for (const h of hidden) { h.parent = h.o.parent; h.parent?.remove(h.o); }
   const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, aspect: camera.aspect, t: controls?.target?.clone?.() };
@@ -141,7 +142,7 @@ export async function recordCinematic(opts) {
   const target = new THREE.Vector3(), start = { p: null, t: null };
   // the lens: a fixed focal length, or the keyframes' own
   const lensFov = lens === 'keys' ? null : lens === 'fisheye' ? 118 : focalToFov(+lens, aspect);
-  let result = null;
+  let result = null, oc = null, octx = null;
   try {
     for (let f = 0; f < frames; f++) {
       if (signal.cancelled) throw new Error('Cancelled.');
@@ -183,7 +184,13 @@ export async function recordCinematic(opts) {
       renderer.readRenderTargetPixels(outRT, 0, 0, W, H, pixels);
       renderer.setRenderTarget(prev);
       if (still) { result = new ImageData(new Uint8ClampedArray(pixels), W, H); break; }
-      const frame = new VideoFrame(pixels, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) });
+      let frame;
+      if (overlay) {   // titles and counters drawn on top of the picture
+        if (!oc) { oc = new OffscreenCanvas(W, H); octx = oc.getContext('2d'); }
+        octx.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length), W, H), 0, 0);
+        overlay(octx, t, W, H);
+        frame = new VideoFrame(oc, { timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) });
+      } else frame = new VideoFrame(pixels, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) });
       ve.encode(frame, { keyFrame: f % (fps * 2) === 0 }); frame.close();
       while (ve.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 5));
       onProgress?.(f + 1, frames);

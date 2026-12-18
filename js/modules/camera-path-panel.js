@@ -1,6 +1,6 @@
 /** Studio: "🎥 Camera path" — show where the camera went, with a moving pyramid camera. */
 import * as THREE from 'three';
-import { normalizeCameraPath, parseCameraFile, CameraPathView } from './camera-path.js?v=20261218-trail1';
+import { normalizeCameraPath, parseCameraFile, CameraPathView } from './camera-path.js?v=20261218-fx1';
 
 export function mountCameraPath(host) {
   if (!host) return null;
@@ -20,6 +20,10 @@ export function mountCameraPath(host) {
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpAnim" checked> A camera travels the path</label>
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpFr" checked> Little cameras along it</label>
         <label style="display:flex;gap:6px;align-items:center;font-size:12px" title="Each part of the scan appears once a camera on the path has seen it, so the scan grows as the camera travels"><input type="checkbox" id="cpBuild" checked> <b>The scan builds up as the camera travels</b></label>
+        <div class="ctrl-row" style="margin-top:2px"><span class="ctrl-label">Scan look</span>
+          <select id="cpLook" style="font-size:12px"><option value="splat">Real scan</option><option value="points">Point cloud (white dots)</option></select></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpGlow" checked> New parts glow orange as they appear</label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpThick" checked> Thick path</label>
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpDots" checked> A dot at every camera position</label>
         <label style="display:flex;gap:6px;align-items:center;font-size:12px"><input type="checkbox" id="cpTrail" checked> Glowing trail behind the camera</label>
         <div class="ctrl-row" style="margin-top:4px"><span class="ctrl-label">Colour</span><span style="display:flex;gap:6px" id="cpCols">
@@ -54,7 +58,7 @@ export function mountCameraPath(host) {
   }
   const save = () => window.dispatchEvent(new CustomEvent('fumoca:cameraPathChange'));
   const ui = () => ({ animate: q('#cpAnim').checked, frustums: q('#cpFr').checked, speed: +q('#cpSpd').value, show: q('#cpPub').checked,
-    dots: q('#cpDots').checked, build: q('#cpBuild').checked, trail: q('#cpTrail').checked, color: q('#cpColor').value, camSize: +q('#cpSize').value });
+    dots: q('#cpDots').checked, build: q('#cpBuild').checked, look: q('#cpLook').value, glow: q('#cpGlow').checked, thick: q('#cpThick').checked, trail: q('#cpTrail').checked, color: q('#cpColor').value, camSize: +q('#cpSize').value });
   const marks = () => {
     q('#cpSpdVal').textContent = (+q('#cpSpd').value).toFixed(1) + '×'; q('#cpSizeVal').textContent = (+q('#cpSize').value).toFixed(1) + '×';
     sec.querySelectorAll('[data-cpcol]').forEach(b => { b.style.borderColor = b.dataset.cpcol === q('#cpColor').value ? (b.dataset.cpcol === '#ffffff' ? '#22d3ee' : '#fff') : 'transparent'; });
@@ -93,7 +97,7 @@ export function mountCameraPath(host) {
       if (rec.poses.length >= 1500) q('#cpRec').click();
     }, 100);
   });
-  ['#cpAnim', '#cpFr', '#cpPub', '#cpDots', '#cpTrail', '#cpBuild'].forEach(id => q(id).addEventListener('change', opts));
+  ['#cpAnim', '#cpFr', '#cpPub', '#cpDots', '#cpTrail', '#cpBuild', '#cpLook', '#cpGlow', '#cpThick'].forEach(id => q(id).addEventListener('change', opts));
   q('#cpSpd').addEventListener('input', opts); q('#cpSize').addEventListener('input', opts); q('#cpColor').addEventListener('input', opts);
   sec.querySelectorAll('[data-cpcol]').forEach(b => b.addEventListener('click', () => { q('#cpColor').value = b.dataset.cpcol; opts(); }));
   marks();
@@ -105,7 +109,7 @@ export function mountCameraPath(host) {
     const fresh = prev && cur && prev !== cur && !window._fumocaSceneFromUrl;
     data = fresh ? null : normalizeCameraPath(window._fumocaCurrentRecord?.meta?.present?.cameraPath);
     if (data) { q('#cpAnim').checked = data.animate; q('#cpFr').checked = data.frustums; q('#cpSpd').value = data.speed; q('#cpPub').checked = data.show;
-      q('#cpDots').checked = data.dots; q('#cpBuild').checked = data.build; q('#cpTrail').checked = data.trail; q('#cpColor').value = data.color; q('#cpSize').value = data.camSize; marks(); }
+      q('#cpDots').checked = data.dots; q('#cpBuild').checked = data.build; q('#cpLook').value = data.look; q('#cpGlow').checked = data.glow; q('#cpThick').checked = data.thick; q('#cpTrail').checked = data.trail; q('#cpColor').value = data.color; q('#cpSize').value = data.camSize; marks(); }
     show();
   }, 500));
   const api = { get: () => data, view: null, load: (poses) => { data = normalizeCameraPath({ poses, ...ui() }); show(); save(); } };
