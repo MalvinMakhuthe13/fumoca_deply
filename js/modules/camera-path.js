@@ -11,10 +11,12 @@
  *
  * Saved as meta.present.cameraPath: { poses: [{ p:[3], q:[4] }], show, animate, frustums, speed,
  *   color ('#rrggbb'), camSize (travelling camera size ×, 0.5–8), dots, trail,
+ *   look ('splat' | 'points': drawn as a point cloud), glow (new splats flash orange), thick (a tube, not a hairline),
  *   build (the scan builds up as the camera travels: each splat appears once a
  *   camera on the path has had it in view) }
  * Poses in the scan's own space (camera looks down its −Z, OpenGL style).
  */
+import { SplatFx } from './splat-fx.js?v=20261218-fx1';
 const fin = (v) => Number.isFinite(+v);
 
 export function normalizeCameraPath(c) {
@@ -28,6 +30,7 @@ export function normalizeCameraPath(c) {
     color: typeof c.color === 'string' && /^#[0-9a-f]{6}$/i.test(c.color) ? c.color.toLowerCase() : '#c8ff00',
     camSize: fin(c.camSize) ? Math.min(8, Math.max(0.5, +c.camSize)) : 1,
     dots: c.dots !== false, trail: c.trail !== false, build: !!c.build,
+    look: c.look === 'points' ? 'points' : 'splat', glow: c.glow !== false, thick: c.thick !== false,
   };
 }
 
@@ -105,31 +108,24 @@ export class CameraPathView {
     m.renderOrder = 51;
     return m;
   }
-  /** For every splat, the path camera that sees it from closest (index into poses; Infinity = none), so the
-   *  scan grows around the camera as it passes. */
+  /** For every splat, the path camera that sees it from closest (as 0..1 along the path; 1 = none), so the
+   *  scan grows around the camera as it passes. A coarse depth check per camera keeps far sides hidden. */
   _buildPrepare() {
-    const ps = this.parent?.packedSplats, d = this.d;
-    if (!ps?.packedArray || !ps.numSplats || !d) return null;
-    const n = ps.numSplats, P = d.poses, every = Math.max(1, Math.ceil(P.length / (n > 400000 ? 50 : n > 150000 ? 90 : 160)));   // keeps the one-off work to a second or two on big scans
-    const cx = new Float32Array(n), cy = new Float32Array(n), cz = new Float32Array(n);
-    ps.forEachSplat((i, c) => { cx[i] = c.x; cy[i] = c.y; cz[i] = c.z; });
-    const first = new Float32Array(n).fill(Infinity), best = new Float32Array(n).fill(Infinity);   // each splat belongs to the closest camera that sees it
+    const fx = new SplatFx(this.parent), d = this.d;
+    if (!fx.ok || !d) return null;
+    const n = fx.n, P = d.poses, every = Math.max(1, Math.ceil(P.length / (n > 400000 ? 50 : n > 150000 ? 90 : 160)));   // keeps the one-off work to a second or two on big scans
+    const { x: cx, y: cy, z: cz } = fx.centres();
+    const first = new Float32Array(n).fill(Infinity), best = new Float32Array(n).fill(Infinity);
     const GW = 96, GH = 72, zbuf = new Float32Array(GW * GH);
-    const raw = new Uint8Array(ps.packedArray.buffer, ps.packedArray.byteOffset, n * 16);
-    const solid = new Uint8Array(n); for (let i = 0; i < n; i++) solid[i] = raw[i * 16 + 3] > 40 ? 1 : 0;   // faint haze doesn't hide what's behind it
-    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < n; i++) { const v = [cx[i], cy[i], cz[i]]; for (let a = 0; a < 3; a++) { if (v[a] < lo[a]) lo[a] = v[a]; if (v[a] > hi[a]) hi[a] = v[a]; } }
-    const slack = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.012;
+    const solid = new Uint8Array(n); for (let i = 0; i < n; i++) solid[i] = fx.orig[i * 8 + 3] > 40 ? 1 : 0;   // faint haze doesn't hide what's behind it
+    const slack = fx.span * 0.012;
     const tx = Math.tan(34 * Math.PI / 180), ty = Math.tan(27 * Math.PI / 180);   // a phone camera's view, a little generous
     for (let k = 0; k < P.length; k += every) {
       const [px, py, pz] = P[k].p, [qx, qy, qz, qw] = P[k].q;
-      // world → camera: rotate by the inverse quaternion (rows of the rotation matrix)
       const xx = qx * qx, yy = qy * qy, zz = qz * qz, xy = qx * qy, xz = qx * qz, yz = qy * qz, wx = qw * qx, wy = qw * qy, wz = qw * qz;
       const r00 = 1 - 2 * (yy + zz), r01 = 2 * (xy - wz), r02 = 2 * (xz + wy);
       const r10 = 2 * (xy + wz), r11 = 1 - 2 * (xx + zz), r12 = 2 * (yz - wx);
       const r20 = 2 * (xz - wy), r21 = 2 * (yz + wx), r22 = 1 - 2 * (xx + yy);
-      // pass 1: nearest solid splat per cell of a coarse screen grid; pass 2: a splat counts as
-      // seen only if it is at (or just behind) that nearest surface, so far sides wait their turn
       zbuf.fill(Infinity);
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < n; i++) {
@@ -144,31 +140,20 @@ export class CameraPathView {
         }
       }
     }
-    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => first[a] - first[b]);
-    const bytes = new Uint8Array(ps.packedArray.buffer, ps.packedArray.byteOffset, n * 16);
-    const alpha = new Uint8Array(n); for (let i = 0; i < n; i++) alpha[i] = bytes[i * 16 + 3];
-    return { ps, arr: ps.packedArray, n, first, order: Uint32Array.from(order), alpha, bytes, cursor: -1 };
+    const last = Math.max(1, P.length - 1), keys = new Float32Array(n);
+    for (let i = 0; i < n; i++) keys[i] = first[i] === Infinity ? 1 : first[i] / last;
+    fx.keys = keys;
+    return fx;
   }
-  _buildShow(fIndex) {
-    let b = this.build;
-    if (b && (b.ps !== this.parent?.packedSplats || b.arr !== b.ps.packedArray || b.n !== b.ps.numSplats)) b = this.build = null;   // scan was edited: start over
-    if (!b) { b = this.build = this._buildPrepare(); if (!b) return; }
-    const { bytes, order, first, alpha } = b;
-    let changed = false;
-    if (fIndex < b.lastF || b.cursor < 0) {   // (re)start: hide everything
-      for (let i = 0; i < b.n; i++) bytes[i * 16 + 3] = 0;
-      b.cursor = 0; changed = true;
-    }
-    while (b.cursor < b.n && first[order[b.cursor]] <= fIndex) { const i = order[b.cursor++]; bytes[i * 16 + 3] = alpha[i]; changed = true; }
-    b.lastF = fIndex;
-    if (changed) { b.ps.needsUpdate = true; this.parent.updateVersion?.(); }
+  /** Draw the scan for path progress u (0..1); u > 1 shows everything. Options from the saved look. */
+  buildFrame(u, extra = {}) {
+    let fx = this.fx;
+    if (fx && !fx.valid()) fx = this.fx = null;   // the scan was edited: start over
+    if (!fx) { fx = this.fx = this._buildPrepare(); if (!fx) return -1; }
+    const d = this.d || {};
+    return fx.apply({ p: u, points: d.look === 'points' ? 1 : 0, hot: d.glow ? [255, 150, 40] : null, hotSpan: 0.07, time: performance.now() / 1000, ...extra });
   }
-  _buildRestore() {
-    const b = this.build; this.build = null;
-    if (!b || b.ps !== this.parent?.packedSplats || b.arr !== b.ps.packedArray) return;
-    for (let i = 0; i < b.n; i++) b.bytes[i * 16 + 3] = b.alpha[i];
-    b.ps.needsUpdate = true; this.parent.updateVersion?.();
-  }
+  _buildRestore() { const fx = this.fx; this.fx = null; fx?.restore(); }
   /** The travelling camera: see-through frustum faces, bright edges, a body and a lens ring. */
   _bigCamera(size, color) {
     const T = this.T, g = new T.Group(), w = size * 0.6, h = size * 0.4, d = size;
@@ -199,18 +184,21 @@ export class CameraPathView {
     this.curve = new T.CatmullRomCurve3(P, false, 'centripetal');
     const pts = this.curve.getPoints(Math.min(2000, P.length * 8));
     const col = new T.Color(d.color);
-    const line = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: col, transparent: true, opacity: d.trail && d.animate ? 0.45 : 0.9, depthTest: false }));
-    line.renderOrder = 50; this.group.add(line);
-    if (d.trail && d.animate) {   // the stretch already travelled glows brighter
-      const tg = new T.BufferGeometry().setFromPoints(pts);
-      this.trail = new T.Line(tg, new T.LineBasicMaterial({ color: col.clone().lerp(new T.Color(0xffffff), 0.35), transparent: true, opacity: 1, depthTest: false }));
-      this.trail.renderOrder = 51; this.trailN = pts.length; tg.setDrawRange(0, 0); this.group.add(this.trail);
+    const segs = Math.min(1500, P.length * 6), rad = this.size * 0.07;
+    const mk = (g, c, o, ro) => { const m = g.isTubeGeometry ? new T.Mesh(g, new T.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthTest: false, depthWrite: false })) : new T.Line(g, new T.LineBasicMaterial({ color: c, transparent: true, opacity: o, depthTest: false })); m.renderOrder = ro; return m; };
+    const pathGeo = () => d.thick ? new T.TubeGeometry(this.curve, segs, rad, 6, false) : new T.BufferGeometry().setFromPoints(pts);
+    const travelled = d.trail && d.animate;
+    this.group.add(mk(pathGeo(), col, travelled ? 0.35 : 0.9, 50));
+    if (travelled) {   // the stretch already travelled is solid and bright
+      const tg = pathGeo();
+      this.trail = mk(tg, col.clone().lerp(new T.Color(0xffffff), 0.15), 1, 51);
+      this.trailN = tg.index ? tg.index.count : pts.length; tg.setDrawRange(0, 0); this.group.add(this.trail);
     }
     if (d.dots) {   // a dot at every camera position
       const c = document.createElement('canvas'); c.width = c.height = 32;
       const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(16, 16, 14, 0, Math.PI * 2); x.fill();
       const tex = new T.CanvasTexture(c);
-      const dots = new T.Points(new T.BufferGeometry().setFromPoints(P), new T.PointsMaterial({ color: col, size: this.size * 0.22, map: tex, alphaTest: 0.4, transparent: true, depthTest: false, sizeAttenuation: true }));
+      const dots = new T.Points(new T.BufferGeometry().setFromPoints(P), new T.PointsMaterial({ color: d.thick ? 0xffffff : col, size: this.size * (d.thick ? 0.16 : 0.22), map: tex, alphaTest: 0.4, transparent: true, depthTest: false, sizeAttenuation: true }));
       dots.renderOrder = 51; this.group.add(dots);
     }
     if (d.frustums) {
@@ -237,16 +225,20 @@ export class CameraPathView {
     return { p, q };
   }
   _tick(now) {
-    if (!this.mover || !this.d) return;
+    if (!this.mover || !this.d || this.external) return;
     const dur = Math.max(this.d.build ? 8 : 4, this.qs.length * 0.12) / this.d.speed * 1000;
-    const u = ((now - this.t0) % dur) / dur, { p, q } = this.poseAt(u);
-    this.mover.position.copy(p); this.mover.quaternion.copy(q);
-    if (this.trail) this.trail.geometry.setDrawRange(0, Math.max(0, Math.round(u * this.trailN)));
-    if (this.d.build && this.group.visible) {
-      // the whole scan shows for the last stretch, then it starts again
-      const n = this.qs.length, f = u > 0.9 ? Infinity : (u / 0.9) * (n - 1);
-      try { this._buildShow(f); } catch (_) { this.d.build = false; this._buildRestore(); }
-    } else if (this.build) this._buildRestore();
+    const u = ((now - this.t0) % dur) / dur;
+    this.showAt(u, this.d.build && this.group.visible ? (u > 0.9 ? 1.2 : u / 0.9) : null);
+  }
+  /** Put the travelling camera at u (0..1) and, if build is a number, the scan's build-up at that progress. */
+  showAt(u, build = null, extra = {}) {
+    if (!this.d) return -1;
+    if (this.mover) { const { p, q } = this.poseAt(u); this.mover.position.copy(p); this.mover.quaternion.copy(q); }
+    if (this.trail) { const g = this.trail.geometry, c = Math.round(Math.min(1, u) * this.trailN); g.setDrawRange(0, g.index ? c - (c % 3) : c); }
+    if (build != null) {
+      try { return this.buildFrame(build, extra); } catch (e) { console.warn('[camera path] build-up off:', e); this.d.build = false; this._buildRestore(); }
+    } else if (this.fx) this._buildRestore();
+    return -1;
   }
   setVisible(on) { this.group.visible = !!on; if (!on) this._buildRestore(); }
   /** Fly the real camera along the path (seconds). */
