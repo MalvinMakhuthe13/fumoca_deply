@@ -40,7 +40,7 @@ export function mountRepairPanel(body) {
     <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="rpHeal" checked> Heal: match the copy's light and colour to around it</label>
     <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Turn the copy</span><span class="ctrl-val" id="rpPatchTurnVal">0°</span></div>
     <input type="range" id="rpPatchTurn" min="-180" max="180" step="5" value="0" style="width:100%" title="Line the weave, grain or stripes up with the surface around it">
-    <button type="button" class="ac-btn full" id="rpPatchAgain" style="margin-top:4px" disabled>↺ Try another spot</button>
+    <div style="display:flex;gap:6px;margin-top:4px"><button type="button" class="ac-btn" id="rpPatchAgain" style="flex:1" disabled>↺ Try another spot</button><button type="button" class="ac-btn lime" id="rpPatchApply" style="flex:1" disabled>✓ Apply patch</button><button type="button" class="ac-btn" id="rpPatchCancel" disabled>Cancel</button></div>
     <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🎨 Content-Aware Fill</span><span class="ctrl-val">DEEP FILL · NO GPU</span></div>
     <div class="hint">For patterns and detail Fast Fill can't copy (brick lines, stitching, labels, wood grain). Select it (or a hole's edge). Fumoca flattens the surface there into a picture made of the splats' own colours, fills it the way Photoshop's Content-Aware Fill does (patch matching, no AI, no GPU), and repaints the splats from it, adding splats only where there is a real hole. It's the surface itself, so it looks right from every side. Nothing else is touched.</div>
     <button type="button" class="ac-btn lime full" id="rpDeep" style="margin-top:4px">🎨 Content-Aware Fill selection</button>
@@ -229,6 +229,8 @@ export function mountRepairPanel(body) {
   function clearPatchPreview() {
     if (patchGhost) { patchGhost.parent?.remove(patchGhost); patchGhost.geometry.dispose(); patchGhost.material.dispose(); patchGhost = null; }
     patchPreview = null;
+    if (body.querySelector('#rpPatchApply')) body.querySelector('#rpPatchApply').disabled = true;
+    if (body.querySelector('#rpPatchCancel')) body.querySelector('#rpPatchCancel').disabled = true;
   }
   function showPatchPreview(sel, from, turnDeg) {
     const s = S();
@@ -313,7 +315,7 @@ export function mountRepairPanel(body) {
     await undo();
     for (const i of lastPatch.sel) if (S().alive[i]) S().selected[i] = 1;
     window.rebuildGeometry?.();
-    setWantPatch(true); status('Click another clean spot.');
+    clearPatchPreview(); setWantPatch(true); status('Click another clean spot.');
   });
   window.FumocaRepairPatch = { patch: (from, turnDeg = 0) => doPatch(selectedIdx(), from, turnDeg), auto: () => q('#rpPatchAuto').click() };
 
