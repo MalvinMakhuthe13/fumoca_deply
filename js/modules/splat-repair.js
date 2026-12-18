@@ -724,7 +724,7 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
  * the surface and turned by `turnDeg` about the surface normal.
  * Returns { removed, copied }.
  */
-export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, ring = 0.6, heal = true, plan: given = null, dryRun = false } = {}) {
+export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, ring = 0.6, heal = true, plan: given = null, dryRun = false, sourceSelection = null } = {}) {
   if (!sel?.length) throw new Error('Select what should go first.');
   const plan = given || planSurfaceFill(S, sel, { ring, viewDir });
   const { surf, band, cellOf, mask, sp } = plan;
@@ -744,7 +744,8 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
   // only the source's outer layer
   const aTol = Math.max(sp * 3, A.surf.residual * 3);
-  const srcIdx = A.idx.filter(i => { const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
+  const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
+  const srcIdx = A.idx.filter(i => { if (sourceSet && !sourceSet.has(i)) return false; const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
   // source → target: turn the source normal onto the target normal, then the chosen turn about it
   const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
   const pos = [], keep = [];
