@@ -9206,7 +9206,7 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/recorder-360.js?v=20261218-p360d').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
+import('./js/modules/recorder-360.js?v=20261218-spin1').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-reel1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     // scan reels: point cloud build-up along the camera path, room reveal — next to the other video makers
@@ -9241,7 +9241,7 @@ import('./js/modules/recorder-360.js?v=20261218-p360d').then((m) => m.mountRecor
       .then(() => import('./js/modules/video-match-panel.js?v=20261216-list01'))
       .then((m) => m.mountVideoMatch(handoffRoot))
       .catch((e) => console.warn('[Studio] video match', e))
-      .then(() => import('./js/modules/camera-path-panel.js?v=20261218-fx1'))
+      .then(() => import('./js/modules/camera-path-panel.js?v=20261218-fx2'))
       .then((m) => m.mountCameraPath(handoffRoot))
       .catch((e) => console.warn('[Studio] camera path', e));
   }

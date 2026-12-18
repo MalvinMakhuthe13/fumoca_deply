@@ -154,7 +154,9 @@ export function mountRecorder360(host) {
       <input type="file" id="r360AudioFile" accept="audio/*,video/mp4" style="display:none">
       <div class="hint" id="r360AudioName"></div>
       <div class="ctrl-row"><span class="ctrl-label">Length</span><span class="ctrl-val" id="r360LenVal"></span></div>
-      <select id="r360Len" style="width:100%"><option value="keys">Along my camera keyframes</option><option value="song">As long as the song (orbit if no keyframes)</option><option value="20">20 s orbit</option><option value="60">60 s orbit</option></select>
+      <select id="r360Len" style="width:100%"><option value="keys">Along my camera keyframes</option><option value="moves">Along my recorded moves (Video → 3D › Camera path)</option><option value="song">As long as the song (orbit if no keyframes)</option><option value="20">20 s orbit</option><option value="60">60 s orbit</option></select>
+      <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Spin the subject</span></div>
+      <select id="r360Spin" style="width:100%" title="Turns the scan itself round while the camera films"><option value="0">No spin</option><option value="0.5">Half a turn</option><option value="1">One full turn</option><option value="2">Two turns</option><option value="-1">One full turn, the other way</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Size</span></div>
       <select id="r360Size" style="width:100%"><option value="3840">4K — 3840 × 1920 (YouTube's minimum for sharp 360°)</option><option value="5760">5.7K — 5760 × 2880 (sharpest, slow)</option><option value="2560">2.5K — quick preview</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
@@ -172,7 +174,7 @@ export function mountRecorder360(host) {
   const span = () => window.Fumoca4D?.timelineSpan?.() || null;
   function lenText() {
     const s = span(), v = q('#r360Len').value;
-    q('#r360LenVal').textContent = v === 'keys' ? (s ? `${(s.end - s.start).toFixed(1)} s` : 'no keyframes: 20 s gentle arc') : v === 'song' ? (songSeconds ? `${songSeconds.toFixed(1)} s` : 'choose a song') : `${v} s`;
+    const mv = movesPath(); q('#r360LenVal').textContent = v === 'moves' ? (mv ? `${mv.seconds.toFixed(1)} s of your moves` : 'record your moves first: Video → 3D › 🎥 Camera path › ⏺ Record my moves') : v === 'keys' ? (s ? `${(s.end - s.start).toFixed(1)} s` : 'no keyframes: 20 s gentle arc') : v === 'song' ? (songSeconds ? `${songSeconds.toFixed(1)} s` : 'choose a song') : `${v} s`;
   }
   q('#r360Len').addEventListener('change', lenText); sec.addEventListener('pointerenter', lenText);
   q('#r360Audio').addEventListener('click', () => q('#r360AudioFile').click());
@@ -196,17 +198,59 @@ export function mountRecorder360(host) {
       // a gentle arc around where you are (a full circle would leave rooms through their walls)
       return (t) => { const a = a0 + (t / seconds - 0.5) * Math.PI * 0.35; return { position: [c.x + Math.sin(a) * flat, c.y + h, c.z + Math.cos(a) * flat], target: [c.x, c.y, c.z] }; };
     };
-    if (mode === 'keys' && s) { seconds = s.end - s.start; path = (t) => window.Fumoca4D.cameraAt(s.start + t); }
+    if (mode === 'moves') { const mv = movesPath(); if (mv) { path = mv.path; seconds = mv.seconds; } else seconds = 20; }
+    else if (mode === 'keys' && s) { seconds = s.end - s.start; path = (t) => window.Fumoca4D.cameraAt(s.start + t); }
     else if (mode === 'song') { seconds = songSeconds || 20; path = s ? (t) => window.Fumoca4D.cameraAt(s.start + Math.min(t, s.end - s.start)) : null; }
     else seconds = mode === 'keys' ? 20 : +mode;
     if (!path) path = orbit();
+    return withSpin(path, seconds);
+  }
+  /** Your recorded moves (Camera path › Record my moves), replayed at the speed you made them. */
+  function movesPath() {
+    const v = window.FumocaCameraPath?.view, d = v?.d, m = v?.parent;
+    if (!d?.poses?.length || d.poses.length < 2 || !m) return null;
+    const seconds = Math.max(1, (d.poses.length - 1) * 0.1), P = d.poses, n = P.length;
+    // where the scan stood when you made the moves: a spin turns the scan, not your camera
+    m.updateMatrixWorld(true);
+    const MW = m.matrixWorld.clone(), MQ = m.getWorldQuaternion(new THREE.Quaternion());
+    const path = (t) => {
+      const f = Math.min(n - 1.0001, Math.max(0, t / seconds * (n - 1))), i = Math.floor(f), k = f - i;
+      const a = P[i], b = P[Math.min(n - 1, i + 1)];
+      const pos = new THREE.Vector3(...a.p).lerp(new THREE.Vector3(...b.p), k).applyMatrix4(MW);
+      const q = new THREE.Quaternion(...a.q).slerp(new THREE.Quaternion(...b.q), k);
+      const wq = MQ.clone().multiply(q);
+      return { position: pos.toArray(), target: pos.clone().add(new THREE.Vector3(0, 0, -1).applyQuaternion(wq)).toArray() };
+    };
     return { path, seconds };
+  }
+  /** Turn the scan itself about its centre while filming; restore() puts it back exactly. */
+  function withSpin(path, seconds) {
+    const turns = +(q('#r360Spin')?.value || 0);
+    const m = window.scene?.getObjectByName?.('fumoca-spark-splat');
+    if (!turns || !m) return { path, seconds, restore: () => {} };
+    m.updateMatrixWorld(true);
+    const p0 = m.position.clone(), q0 = m.quaternion.clone();
+    const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
+    const up = new THREE.Vector3(0, 1, 0), qa = new THREE.Quaternion();
+    const spin = (t) => {
+      const ease = t / seconds;   // steady turn, like a turntable
+      qa.setFromAxisAngle(up, ease * turns * Math.PI * 2);
+      m.quaternion.copy(qa).multiply(q0);
+      m.position.copy(p0).sub(c).applyQuaternion(qa).add(c);
+      m.updateMatrixWorld(true);
+    };
+    let restored = false;
+    return {
+      seconds,
+      path: (t) => { spin(Math.min(seconds, Math.max(0, t))); return path(t); },
+      restore: () => { if (restored) return; restored = true; m.position.copy(p0); m.quaternion.copy(q0); m.updateMatrixWorld(true); },
+    };
   }
   q('#r360Go').addEventListener('click', async () => {
     const renderer = window._fumocaStudioRenderer?.renderer || window.renderer, scene = window.scene, camera = window.camera, controls = window.controls;
     if (!renderer?.render || !scene || !camera) return info('Open a scan first.');
     if (preview) stopPreview();
-    const { path, seconds } = makePath(camera, controls);
+    const { path, seconds, restore } = makePath(camera, controls);
     const fps = +q('#r360Fps').value, width = +q('#r360Size').value;
     job = { cancelled: false };
     q('#r360Go').disabled = true; q('#r360Stop').disabled = false;
@@ -222,7 +266,7 @@ export function mountRecorder360(host) {
       window.dispatchEvent(new CustomEvent('fumoca:360Done', { detail: { size: r.blob.size, width: r.width, frames: r.frames } }));
       window._fumocaLast360 = r;
     } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not make it: ' + (e.message || e)); }
-    finally { job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
+    finally { restore(); job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
   });
   // ── Live 360° preview ────────────────────────────────────────────────
   // A 360° video is what you'd see standing at the camera and looking any way
@@ -232,7 +276,7 @@ export function mountRecorder360(host) {
   function startPreview() {
     const scene = window.scene, camera = window.camera, controls = window.controls, canvas = (window._fumocaStudioRenderer?.renderer || window.renderer)?.domElement;
     if (!scene || !camera || !canvas) return info('Open a scan first.');
-    const { path, seconds } = makePath(camera, controls);
+    const { path, seconds, restore } = makePath(camera, controls);
     const saved = { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov, t: controls?.target?.clone?.(), en: controls?.enabled, mode: window.S?.mode };
     try { if (window.S?.mode && window.S.mode !== 'orbit') window.FumocaStudioHooks?.setMode?.('orbit'); } catch (_) {}
     if (controls) controls.enabled = false;
@@ -293,7 +337,7 @@ export function mountRecorder360(host) {
       cancelAnimationFrame(st.raf);
       canvas.removeEventListener('pointerdown', onDown, true); canvas.removeEventListener('pointermove', onMove, true); window.removeEventListener('pointerup', onUp, true);
       canvas.removeEventListener('wheel', onWheel, { capture: true }); window.removeEventListener('keydown', onKey, true);
-      bar.remove(); hint.remove();
+      bar.remove(); hint.remove(); restore();
       for (const h of stash) if (h.parent && !h.o.parent) h.parent.add(h.o);
       camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.updateProjectionMatrix();
       if (controls) { if (saved.t) controls.target.copy(saved.t); controls.enabled = saved.en ?? true; controls.update?.(); }

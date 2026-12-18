@@ -1,6 +1,6 @@
 /** Studio: "🎥 Camera path" — show where the camera went, with a moving pyramid camera. */
 import * as THREE from 'three';
-import { normalizeCameraPath, parseCameraFile, CameraPathView } from './camera-path.js?v=20261218-fx1';
+import { normalizeCameraPath, parseCameraFile, CameraPathView } from './camera-path.js?v=20261218-fx2';
 
 export function mountCameraPath(host) {
   if (!host) return null;
