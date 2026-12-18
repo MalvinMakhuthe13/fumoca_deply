@@ -137,4 +137,40 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   console.log(`  dual selection: ${source.length} explicit source splats, preview is non-destructive`);
 }
 
+ 
+// 7. Patch removes the captured raised logo itself and maps a separately selected
+// clean source footprint onto the target instead of leaving the logo underneath.
+{
+  const L = [];
+  for (let i = 0; i < 90; i++) for (let j = 0; j < 60; j++) {
+    const x = i / 45 - 1, y = j / 30 - 1;
+    L.push({ p: [x, y, 0], c: [0.68, 0.69, 0.66] });
+  }
+  const logoStart = L.length;
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 18; j++) {
+    const x = (i / 24 - 0.5) * 0.34, y = (j / 18 - 0.5) * 0.24;
+    L.push({ p: [x, y, 0.025], c: [0.1, 0.8, 0.1] });
+  }
+  const S = makeS(L);
+  const target = [];
+  for (let i = logoStart; i < S.alive.length; i++) { S.selected[i] = 1; target.push(i); }
+  const source = [];
+  for (let i = 0; i < logoStart; i++) {
+    const x = S.positions[i * 3], y = S.positions[i * 3 + 1];
+    if (x > 0.42 && x < 0.78 && Math.abs(y) < 0.2) source.push(i);
+  }
+  assert.ok(source.length > 100, 'clean source area is populated');
+  const from = [0.6, 0, 0];
+  const preview = R.patchFromSource(S, target, from, { dryRun: true, sourceSelection: source });
+  assert.ok(preview.positions.length >= 18, 'raised-logo target produces a real preview');
+  assert.ok(preview.positions.length / 3 >= target.length * 0.5, 'mapped source covers a useful portion of the target');
+  assert.ok(target.every(i => S.alive[i]), 'preview keeps the original target untouched');
+  const applied = R.patchFromSource(S, target, from, { sourceSelection: source });
+  assert.ok(applied.removed >= target.length, 'all captured raised-logo splats are removed, not just fitted surface splats');
+  assert.ok(target.every(i => !S.alive[i]), 'no captured logo splat remains alive');
+  assert.ok(applied.copied > 0, 'clean source splats are copied onto the target');
+  assert.ok(source.every(i => S.alive[i]), 'source fabric remains untouched');
+  console.log(`  raised logo patch: −${applied.removed} +${applied.copied}, captured target fully removed`);
+}
+
 console.log('splat-repair: all tests passed');
