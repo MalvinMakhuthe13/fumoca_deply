@@ -41,9 +41,14 @@ function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a)
 
 export async function pickVideoCodec(width, height, fps, bitrate) {
   if (typeof VideoEncoder === 'undefined') throw new Error('This browser cannot make video files (no WebCodecs). Use Chrome or Edge on a computer.');
-  for (const [codec, id] of [['vp09.00.51.08', 'V_VP9'], ['vp09.00.41.08', 'V_VP9'], ['vp8', 'V_VP8']]) {
-    const cfg = { codec, width, height, bitrate, framerate: fps, latencyMode: 'quality' };
-    try { const r = await VideoEncoder.isConfigSupported(cfg); if (r.supported) return { cfg: r.config, id }; } catch { /* next */ }
+  // Software encoding first: graphics-card (hardware) VP9 encoders can write streams that play
+  // only their first frame in the browser — the video then sits at 0:00. Encoding is not the slow
+  // part here (filming six views a frame is), so the dependable encoder costs little.
+  for (const accel of ['prefer-software', 'no-preference']) {
+    for (const [codec, id] of [['vp09.00.51.08', 'V_VP9'], ['vp09.00.41.08', 'V_VP9'], ['vp8', 'V_VP8']]) {
+      const cfg = { codec, width, height, bitrate, framerate: fps, latencyMode: 'quality', hardwareAcceleration: accel };
+      try { const r = await VideoEncoder.isConfigSupported(cfg); if (r.supported) return { cfg: r.config, id }; } catch { /* next */ }
+    }
   }
   throw new Error(`This computer cannot encode ${width}×${height} video. Try a smaller size.`);
 }
@@ -363,7 +368,7 @@ export function mountRecorder360(host) {
         onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left. Keep this tab open.`); } });
       const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = `fumoca-360-${r.width}x${r.height}.webm`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       q('#r360Watch').disabled = false;
-      watch(r.blob, `Your 360° video · ${r.width}×${r.height}`, `fumoca-360-${r.width}x${r.height}.webm`);
+      r.kind = 'route'; watch(r.blob, `Your 360° video (along your route) · ${r.width}×${r.height}`, `fumoca-360-${r.width}x${r.height}.webm`);
       info(`Done: ${r.seconds.toFixed(1)} s of 360° video (${r.width}×${r.height}${r.audio ? ', with sound' : ''}, ${(r.blob.size / 1e6).toFixed(1)} MB). Upload it to YouTube as it is — it already carries the 360° tag; YouTube shows it as 360° once it has processed (can take an hour).`);
       window.dispatchEvent(new CustomEvent('fumoca:360Done', { detail: { size: r.blob.size, width: r.width, frames: r.frames } }));
       window._fumocaLast360 = r;
@@ -415,7 +420,7 @@ export function mountRecorder360(host) {
           onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Filming your take: frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left.`); } });
         const dl = document.createElement('a'); dl.href = URL.createObjectURL(r.blob); dl.download = `fumoca-360-take-${r.width}x${r.height}.webm`; dl.click(); setTimeout(() => URL.revokeObjectURL(dl.href), 10000);
         window._fumocaLast360 = r; q('#r360Watch').disabled = false;
-        watch(r.blob, `Your 360° take · ${r.width}×${r.height}`, `fumoca-360-take-${r.width}x${r.height}.webm`);
+        r.kind = 'take'; watch(r.blob, `Your 360° take (you drove) · ${r.width}×${r.height}`, `fumoca-360-take-${r.width}x${r.height}.webm`);
         info(`Done: ${r.seconds.toFixed(1)} s of 360° video, ${r.width}×${r.height}, ${(r.blob.size / 1e6).toFixed(1)} MB — downloaded.`);
       } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not film the take: ' + (e.message || e)); }
       finally {
@@ -550,12 +555,12 @@ export function mountRecorder360(host) {
 
   // Watch the finished video in the drag-to-look player.
   async function watch(fileOrBlob, title, fileName = null) {
-    try { const { open360Player } = await import('./player-360.js?v=20261218-dl1'); open360Player(fileOrBlob, { title, fileName }); }
+    try { const { open360Player } = await import('./player-360.js?v=20261218-sw1'); open360Player(fileOrBlob, { title, fileName }); }
     catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
   }
   q('#r360Open').addEventListener('click', () => q('#r360OpenFile').click());
   q('#r360OpenFile').addEventListener('change', () => { const f = q('#r360OpenFile').files?.[0]; if (f) watch(f, f.name); q('#r360OpenFile').value = ''; });
-  q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`, `fumoca-360-${r.width}x${r.height}.webm`); });
+  q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, r.kind === 'take' ? `Your 360° take (you drove) · ${r.width}×${r.height}` : `Your 360° video (along your route) · ${r.width}×${r.height}`, `fumoca-360-${r.kind === 'take' ? 'take-' : ''}${r.width}x${r.height}.webm`); });
   lenText(); routeText();
   window.FumocaRecorder360 = { record: record360, watch, startPreview: () => startPreview(), stopPreview: () => stopPreview() };
   return sec;
