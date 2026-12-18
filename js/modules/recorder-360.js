@@ -220,7 +220,7 @@ export function mountRecorder360(host) {
       ? `Uses your <b>🛣️ Camera route</b> above: <b>${n} stops, ${(sp.end - sp.start).toFixed(1)} s</b>. Change it there.`
       : `No route yet — add stops in <b>🛣️ Camera route</b> just above (stand, aim, ＋). Without a route it drifts in a gentle arc from your start view.`;
   }
-  for (const ev of ['fumoca:4dKeyframeSaved', 'fumoca:4dKeyframesChanged', 'fumoca:4dKeyframeRemoved', 'fumoca:fileLoaded']) window.addEventListener(ev, () => setTimeout(routeText, 60));
+  for (const ev of ['fumoca:4dKeyframeSaved', 'fumoca:4dKeyframesChanged', 'fumoca:4dKeyframeRemoved', 'fumoca:fileLoaded', 'fumoca:routeChanged']) window.addEventListener(ev, () => setTimeout(routeText, 60));
   sec.addEventListener('pointerenter', routeText);
   // while filming: a clear screen over the view (it jumps around as each frame is filmed)
   let film = null;
