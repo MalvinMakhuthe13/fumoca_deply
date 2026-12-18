@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import { writeWebm } from './webm-360.js';
-import { encodeAudio, pickVideoCodec } from './recorder-360.js';
+import { encodeAudio, pickVideoCodec, readTargetPixels } from './recorder-360.js';
 
 export const FORMATS = {
   youtube: { label: 'YouTube 16:9 — 1920 × 1080', w: 1920, h: 1080 },
@@ -182,7 +182,7 @@ export async function recordCinematic(opts) {
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(sceneRT); renderer.clear(); renderer.render(scene, camera);
       renderer.setRenderTarget(outRT); renderer.render(quad, qcam);
-      renderer.readRenderTargetPixels(outRT, 0, 0, W, H, pixels);
+      readTargetPixels(renderer, outRT, W, H, pixels);
       renderer.setRenderTarget(prev);
       if (still) { result = new ImageData(new Uint8ClampedArray(pixels), W, H); break; }
       let frame;
