@@ -2522,6 +2522,8 @@ function beginGizmoGesture() {
     scaleXYZ: S.scaleXYZ ? Float32Array.from(indices.flatMap((i) => [S.scaleXYZ[i*3], S.scaleXYZ[i*3+1], S.scaleXYZ[i*3+2]])) : null,
     rotations: S.rotation ? Float32Array.from(indices.flatMap((i) => [S.rotation[i*4], S.rotation[i*4+1], S.rotation[i*4+2], S.rotation[i*4+3]])) : null,
     centroid: new THREE.Vector3(cx / n, cy / n, cz / n),
+    // every live splat moves together: the photoreal scan can follow the drag as one piece
+    whole: n === S.alive.reduce((c, a) => c + (a ? 1 : 0), 0),
     startPos: transformTarget.position.clone(),
     startQuat: transformTarget.quaternion.clone(),
     startScale: transformTarget.scale.clone(),
@@ -2628,6 +2630,14 @@ function applyGizmoDelta() {
   if (sizeAttr) sizeAttr.needsUpdate = true;
   if (rotationAttr) rotationAttr.needsUpdate = true;
   if (S.points?.geometry) S.points.geometry.boundingSphere = null;
+  // Moving the whole subject: the photoreal scan follows the drag at once (it is rebuilt when you let go)
+  if (snap.whole && window.FumocaSubjectPose) {
+    try {
+      window.FumocaSubjectPose.setGizmoDelta({ centre: startC, move,
+        quaternion: allowRotate ? qDelta : new THREE.Quaternion(),
+        scale: new THREE.Vector3(allowScale ? rx : 1, allowScale ? ry : 1, allowScale ? rz : 1) });
+    } catch (_) {}
+  }
 }
 
 
@@ -2671,6 +2681,7 @@ function _pokePositionAttribute() {
 function endGizmoGesture() {
   // Final absolute apply then bake into renderer buffers
   applyGizmoDelta();
+  if (_gizmoGestureSnap?.whole) { try { window.FumocaSubjectPose?.setGizmoDelta(null); } catch (_) {} }
   window.FumocaGaussianRenderer?.invalidateSort?.();
   const allLiveSelected = S.selected?.every((value, i) => !S.alive[i] || value);
   rebuildGeometry();
@@ -9206,7 +9217,7 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/recorder-360.js?v=20261218-spin1').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
+import('./js/modules/subject-pose.js?v=20261218-live1').then(() => import('./js/modules/recorder-360.js?v=20261218-live1')).then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-reel1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     // scan reels: point cloud build-up along the camera path, room reveal — next to the other video makers

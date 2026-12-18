@@ -140,6 +140,115 @@ export async function record360(opts) {
   return { blob, width: W, height: H, frames, seconds, codec: id, audio: !!audio };
 }
 
+/**
+ * Live take: film what happens in Studio as it happens — your edits, flips, effects — while a
+ * separate 360° camera rides the path. Your own view stays yours to work in. The 360° camera
+ * gets its own Spark sort (a second SparkRenderer swapped in only while it draws), so neither
+ * view disturbs the other. Frames carry their real time, so the video plays at true speed
+ * however many frames the computer manages.
+ * opts: renderer, scene, path(t), seconds (path length; it loops), fps (cap), width, level, spinTurns,
+ *       onTick({ t, frames, fps }). Returns { stop() → Promise<{ blob, width, height, frames, seconds }>, cancel() }.
+ */
+export async function startLive360(opts) {
+  const { renderer, scene, path, seconds = 20, fps = 24, width = 2560, level = true, spinTurns = 0, audioFile = null, onTick = null } = opts;
+  const W = Math.round(width / 2) * 2, H = W / 2, face = Math.min(1536, Math.max(512, Math.round(W / 3.2 / 16) * 16));
+  const bitrate = Math.round(W * H * fps * 0.12);
+  const { cfg, id } = await pickVideoCodec(W, H, fps, bitrate);
+  const { SparkRenderer } = await import('@sparkjsdev/spark');
+  const mainSpark = scene.getObjectByName?.('fumoca-spark-renderer');
+  const spark360 = mainSpark ? new SparkRenderer({ renderer, autoUpdate: false, maxStdDev: mainSpark.maxStdDev, minAlpha: mainSpark.minAlpha, premultipliedAlpha: mainSpark.premultipliedAlpha }) : null;
+  const cubeRT = new THREE.WebGLCubeRenderTarget(face, { type: THREE.UnsignedByteType, generateMipmaps: false });
+  const cubeCam = new THREE.CubeCamera(0.01, 5000, cubeRT);
+  const viewCam = new THREE.PerspectiveCamera(90, 1, 0.01, 5000);
+  const equiRT = new THREE.WebGLRenderTarget(W, H, { type: THREE.UnsignedByteType, depthBuffer: false });
+  const quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const mat = new THREE.ShaderMaterial({ uniforms: { cube: { value: cubeRT.texture } }, vertexShader: EQUI_VERT, fragmentShader: EQUI_FRAG, depthTest: false, depthWrite: false });
+  quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+  const chunks = []; let encErr = null;
+  const ve = new VideoEncoder({ output: (c) => { const d = new Uint8Array(c.byteLength); c.copyTo(d); chunks.push({ data: d, timestampUs: c.timestamp, key: c.type === 'key' }); }, error: (e) => { encErr = e; } });
+  ve.configure(cfg);
+  const isHelper = (o) => o.isGridHelper || o.isAxesHelper || o.type === 'GridHelper' || o.type === 'AxesHelper' || o.isTransformControlsRoot || o.type === 'TransformControlsGizmo' || o.type === 'TransformControlsPlane' || /gizmo|helper|guide|marker|fumoca-camera-path/i.test(o.name || '');
+  const pose3 = window.FumocaSubjectPose, centre = spinTurns ? pose3?.subjectCentre?.() : null;
+  const music = audioFile ? new Audio(URL.createObjectURL(audioFile)) : null;
+  const t0 = performance.now(); let frames = 0, busy = false, running = true, raf = 0, lastT = -1, lastCap = -1e9, keyEvery = fps * 2;
+  const target = new THREE.Vector3(), fwd = new THREE.Vector3();
+  const sortCam = new THREE.PerspectiveCamera(90, 1, 0.01, 5000); let sorting = null, sorted = false;
+  music?.play().catch(() => {});
+  async function capture(now) {
+    busy = true;
+    try {
+      const t = (now - t0) / 1000;
+      if (centre) pose3.setSpin((t / seconds) * spinTurns * Math.PI * 2, frames === 0 ? centre : null);
+      const pose = path ? path(t % seconds) : null;
+      if (pose?.position) {
+        viewCam.position.set(...pose.position);
+        if (pose.target) { target.set(...pose.target); viewCam.lookAt(target); }
+      }
+      viewCam.updateMatrixWorld(true);
+      cubeCam.position.copy(viewCam.position);
+      viewCam.getWorldDirection(fwd);
+      if (level) cubeCam.rotation.set(0, Math.atan2(-fwd.x, -fwd.z), 0); else cubeCam.quaternion.copy(viewCam.quaternion);
+      cubeCam.updateMatrixWorld(true);
+      // splat order for the 360° camera's spot: re-sorted in the background as it moves;
+      // only the first frame waits (the camera moves slowly, so the last sort is near enough)
+      if (spark360) {
+        if (!sorting) { sortCam.copy(viewCam); sortCam.updateMatrixWorld(true); sorting = spark360.update({ scene, camera: sortCam }).catch(() => {}).finally(() => { sorting = null; sorted = true; }); }
+        if (!sorted) await sorting;
+      }
+      if (!running) return;
+      // Studio's helpers out of shot for these six views only
+      const out = [];
+      scene.traverse(o => { if (o !== scene && o.parent && isHelper(o) && !out.some(h => isAncestor(h.o, o))) out.push({ o, p: o.parent }); });
+      for (const h of out) h.p.remove(h.o);
+      scene.add(cubeCam);
+      const prevOverride = SparkRenderer.sparkOverride;
+      try {
+        if (spark360) SparkRenderer.sparkOverride = spark360;
+        cubeCam.update(renderer, scene);
+      } finally {
+        SparkRenderer.sparkOverride = prevOverride;
+        scene.remove(cubeCam);
+        for (const h of out) if (!h.o.parent) h.p.add(h.o);
+      }
+      const prev = renderer.getRenderTarget();
+      renderer.setRenderTarget(equiRT); renderer.render(quadScene, quadCam); renderer.setRenderTarget(prev);
+      const px = new Uint8Array(W * H * 4);
+      if (renderer.readRenderTargetPixelsAsync) await renderer.readRenderTargetPixelsAsync(equiRT, 0, 0, W, H, px);
+      else renderer.readRenderTargetPixels(equiRT, 0, 0, W, H, px);
+      if (encErr) throw encErr;
+      const ts = Math.max(lastT + 1, Math.round(t * 1e6));
+      const frame = new VideoFrame(px, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: ts });
+      ve.encode(frame, { keyFrame: frames % keyEvery === 0 }); frame.close();
+      lastT = ts; frames++;
+      onTick?.({ t, frames, fps: frames / Math.max(0.001, t) });
+    } catch (e) { encErr = encErr || e; }
+    finally { busy = false; }
+  }
+  const loop = (now) => {
+    if (!running) return;
+    raf = requestAnimationFrame(loop);
+    if (busy || now - lastCap < 1000 / fps || ve.encodeQueueSize > 6) return;
+    lastCap = now; capture(now);
+  };
+  raf = requestAnimationFrame(loop);
+  async function finish(keep) {
+    running = false; cancelAnimationFrame(raf);
+    while (busy) await new Promise(r => setTimeout(r, 10));
+    if (sorting) await sorting;
+    if (centre) pose3.setSpin(null);
+    music?.pause();
+    const secs = Math.max(0.1, lastT / 1e6 + 1 / fps);
+    try { if (keep) await ve.flush(); } finally { try { ve.close(); } catch { /* closed */ } cubeRT.dispose(); equiRT.dispose(); mat.dispose(); spark360?.dispose?.(); }
+    if (!keep) return null;
+    if (encErr) throw encErr;
+    if (!frames) throw new Error('No frames were filmed.');
+    const audio = audioFile ? await encodeAudio(audioFile, secs) : null;
+    const blob = writeWebm({ video: { codec: id, width: W, height: H, chunks }, audio, spherical: true, durationMs: secs * 1000 });
+    return { blob, width: W, height: H, frames, seconds: secs, codec: id, audio: !!audio };
+  }
+  return { stop: () => finish(true), cancel: () => finish(false) };
+}
+
 // ── Studio panel ──
 export function mountRecorder360(host) {
   if (!host) return null;
@@ -162,6 +271,8 @@ export function mountRecorder360(host) {
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
       <select id="r360Fps" style="width:100%"><option value="30">30 frames a second</option><option value="60">60 (smoother, twice as long to make)</option><option value="24">24 (film)</option></select>
       <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="r360Level" checked> Keep the horizon level (recommended for VR)</label>
+      <button type="button" class="ac-btn rose full" id="r360Live" style="margin-top:8px" title="Films everything you do in Studio — flips, edits, effects — live, while the 360° camera rides its path">🔴 Live 360° take — record what I do</button>
+      <div class="hint" id="r360LiveHint">Work as normal while it films: rotate, flip, edit, change the look. The 360° camera follows the path above (and the spin, if set). Press Stop when you're done.</div>
       <button type="button" class="ac-btn cyan full" id="r360Preview" style="margin-top:8px" title="Stand where the 360° camera films and look around — exactly what viewers get">👁 Preview the 360° camera here</button>
       <div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="ac-btn lime" id="r360Go" style="flex:2">● Make the 360° video</button><button type="button" class="ac-btn" id="r360Stop" style="flex:1" disabled>Stop</button></div>
       <div style="height:6px;border-radius:3px;background:var(--surface2);margin-top:8px;overflow:hidden"><div id="r360Bar" style="height:100%;width:0;background:#c8ff00"></div></div>
@@ -268,6 +379,46 @@ export function mountRecorder360(host) {
     } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not make it: ' + (e.message || e)); }
     finally { restore(); job = null; q('#r360Go').disabled = false; q('#r360Stop').disabled = true; }
   });
+  // ── Live take ──
+  let live = null;
+  q('#r360Live').addEventListener('click', async () => {
+    if (live) {   // stop
+      const L = live; live = null;
+      q('#r360Live').disabled = true; L.badge.textContent = '⏳ Finishing the video…';
+      try {
+        const r = await L.take.stop();
+        L.restore();
+        const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = `fumoca-360-live-${r.width}x${r.height}.webm`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        window._fumocaLast360 = r; q('#r360Watch').disabled = false;
+        info(`Live take done: ${r.seconds.toFixed(1)} s, ${r.frames} frames (${(r.frames / r.seconds).toFixed(1)} a second), ${(r.blob.size / 1e6).toFixed(1)} MB. Downloaded — ▶ Watch it below.`);
+      } catch (e) { info('Could not finish the take: ' + (e.message || e)); }
+      finally { L.badge.remove(); q('#r360Live').disabled = false; q('#r360Live').textContent = '🔴 Live 360° take — record what I do'; q('#r360Live').classList.add('rose'); q('#r360Go').disabled = false; q('#r360Preview').disabled = false; }
+      return;
+    }
+    const renderer = window._fumocaStudioRenderer?.renderer || window.renderer, scene = window.scene, camera = window.camera, controls = window.controls;
+    if (!renderer?.render || !scene || !camera) return info('Open a scan first.');
+    if (preview) stopPreview();
+    if (typeof VideoEncoder === 'undefined') return info('This browser can’t make videos — use Chrome or Edge.');
+    // the path only (the spin is applied live, on top of whatever you do)
+    const spinSel = q('#r360Spin'), turns = +(spinSel?.value || 0);
+    if (spinSel) spinSel.value = '0';
+    const { path, seconds } = makePath(camera, controls);
+    if (spinSel) spinSel.value = String(turns);
+    const width = Math.min(+q('#r360Size').value, 3840), fps = Math.min(30, +q('#r360Fps').value);
+    let take;
+    try { take = await startLive360({ renderer, scene, path, seconds, fps, width, level: q('#r360Level').checked, spinTurns: turns, audioFile,
+      onTick: ({ t, frames, fps: f }) => { if (live) live.badge.textContent = `🔴 REC 360° ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')} · ${f.toFixed(0)} fps — Stop in the 360° panel`; } }); }
+    catch (e) { return info('Could not start: ' + (e.message || e)); }
+    const host = renderer.domElement.parentElement; if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    const badge = document.createElement('div'); badge.id = 'r360LiveBadge';
+    badge.style.cssText = 'position:absolute;left:12px;top:12px;z-index:45;padding:6px 12px;border-radius:999px;background:rgba(160,0,20,.85);color:#fff;font:600 12px system-ui;pointer-events:none;box-shadow:0 4px 18px #0007';
+    badge.textContent = '🔴 REC 360° 0:00'; host.appendChild(badge);
+    live = { take, badge, restore: () => {} };
+    q('#r360Live').textContent = '■ Stop the live take'; q('#r360Live').classList.remove('rose');
+    q('#r360Go').disabled = true; q('#r360Preview').disabled = true;
+    info(`Filming live at up to ${fps} frames a second, ${width}×${width / 2}. Keep this tab in front while it films.`);
+  });
+
   // ── Live 360° preview ────────────────────────────────────────────────
   // A 360° video is what you'd see standing at the camera and looking any way
   // you like. So the preview puts Studio's camera on the path and lets you look
