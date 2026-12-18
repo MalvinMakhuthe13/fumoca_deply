@@ -47,6 +47,10 @@ try {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.abort());      // offline: only our own files
   await page.goto(`http://127.0.0.1:${port}/edit.html`);
   await page.waitForFunction(() => window.S && document.getElementById('rpFill'), null, { timeout: 60000 });
+  const repairIds = await page.evaluate(() => ['rpPatchTurn','rpPatchTurnVal','rpCopyTurn','rpCopyTurnVal'].map(id => [id, document.querySelectorAll('#'+id).length]));
+  assert.ok(repairIds.every(([, count]) => count === 1), 'patch and copy controls have unique IDs: ' + JSON.stringify(repairIds));
+  assert.equal(await page.locator('#rpPatchApply').count(), 1, 'patch preview has an apply action');
+  assert.equal(await page.locator('#rpPatchCancel').count(), 1, 'patch preview has a cancel action');
   await page.setInputFiles('#fileInput', file);
   await page.waitForFunction((count) => window.S?.alive?.length === count, n, { timeout: 60000 });
 
