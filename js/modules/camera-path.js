@@ -228,7 +228,10 @@ export class CameraPathView {
     if (!this.mover || !this.d || this.external) return;
     const dur = Math.max(this.d.build ? 8 : 4, this.qs.length * 0.12) / this.d.speed * 1000;
     const u = ((now - this.t0) % dur) / dur;
-    this.showAt(u, this.d.build && this.group.visible ? (u > 0.9 ? 1.2 : u / 0.9) : null);
+    // only while the path is actually on show: recorders take it out of the scene while filming,
+    // and the scan must look normal in their footage
+    let shown = this.group.visible; for (let o = this.group; shown && o; o = o.parent) { if (!o.visible) shown = false; if (!o.parent && !o.isScene) shown = false; }
+    this.showAt(u, this.d.build && shown ? (u > 0.9 ? 1.2 : u / 0.9) : null);
   }
   /** Put the travelling camera at u (0..1) and, if build is a number, the scan's build-up at that progress. */
   showAt(u, build = null, extra = {}) {
