@@ -83,7 +83,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
 
   let media, texture;
   if (isImage) {
@@ -133,7 +133,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
       if (k === ' ' && media) { e.preventDefault(); togglePlay(); return; }
       if (k === 'm' && media) { toggleMute(); return; }
       if (k === 'f') { full(); return; }
-      if (k === 'r') { lon = lat = 0; camera.fov = 75; camera.updateProjectionMatrix(); return; }
+      if (k === 'r') { lon = lat = 0; camera.fov = 60; camera.updateProjectionMatrix(); return; }
       if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(k)) { e.preventDefault(); keys.add(k); spin = false; hideHint(); }
     } else keys.delete(k);
   };
@@ -152,7 +152,7 @@ export function open360Player(src, { title = '360° video', onClose = null } = {
   btn('play').addEventListener('click', togglePlay);
   btn('mute').addEventListener('click', toggleMute);
   btn('full').addEventListener('click', full);
-  btn('reset').addEventListener('click', () => { lon = lat = 0; camera.fov = 75; camera.updateProjectionMatrix(); });
+  btn('reset').addEventListener('click', () => { lon = lat = 0; camera.fov = 60; camera.updateProjectionMatrix(); });
   btn('spin').addEventListener('click', () => { spin = !spin; btn('spin').classList.toggle('on', spin); });
   btn('close').addEventListener('click', () => close());
 

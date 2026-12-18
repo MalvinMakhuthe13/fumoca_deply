@@ -221,14 +221,14 @@ export function mountCinematic(host) {
     <div class="sec-body" style="padding:10px">
       <div class="hint">Film your scene like a music video or a car review: choose the format, the lens, a camera move, the look, and time it to your song — zooms and flashes land on the beat. Follows your camera keyframes (timeline below), or drifts in a gentle arc from where you're looking.</div>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Format</span></div><select id="cnFormat" style="width:100%">${opt(FORMATS)}</select>
-      <div class="ctrl-row"><span class="ctrl-label">Lens</span></div><select id="cnLens" style="width:100%">${opt(LENSES)}</select>
+      <div class="ctrl-row"><span class="ctrl-label">Lens</span></div><select id="cnLens" style="width:100%">${['35', '50', '24', 'keys', '85', '135', '14', 'fisheye'].map(k => `<option value="${k}"${k === '35' ? ' selected' : ''}>${LENSES[k]}${k === '35' ? ' (clean, no stretch)' : ''}</option>`).join('')}</select>
       <div class="ctrl-row"><span class="ctrl-label">Camera move (on top of the path)</span></div>
       <select id="cnMove" style="width:100%"><option value="none">Just the path</option><option value="pushIn">Slow push in</option><option value="dollyZoom">Dolly zoom (Vertigo: the room stretches)</option><option value="handheld">Handheld (a little life)</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Look</span></div><select id="cnGrade" style="width:100%">${opt(GRADES)}</select>
-      <div class="ctrl-row"><span class="ctrl-label">Film grain</span><span class="ctrl-val" id="cnGrainV">30%</span></div><input type="range" id="cnGrain" min="0" max="100" value="30" style="width:100%">
-      <div class="ctrl-row"><span class="ctrl-label">Vignette</span><span class="ctrl-val" id="cnVigV">40%</span></div><input type="range" id="cnVig" min="0" max="100" value="40" style="width:100%">
-      <div class="ctrl-row"><span class="ctrl-label">Glow</span><span class="ctrl-val" id="cnGlowV">20%</span></div><input type="range" id="cnGlow" min="0" max="100" value="20" style="width:100%">
-      <div class="ctrl-row"><span class="ctrl-label">Colour fringe (lens edge)</span><span class="ctrl-val" id="cnFrV">20%</span></div><input type="range" id="cnFr" min="0" max="100" value="20" style="width:100%">
+      <div class="ctrl-row"><span class="ctrl-label">Film grain</span><span class="ctrl-val" id="cnGrainV">0%</span></div><input type="range" id="cnGrain" min="0" max="100" value="0" style="width:100%">
+      <div class="ctrl-row"><span class="ctrl-label">Vignette</span><span class="ctrl-val" id="cnVigV">0%</span></div><input type="range" id="cnVig" min="0" max="100" value="0" style="width:100%">
+      <div class="ctrl-row"><span class="ctrl-label">Glow</span><span class="ctrl-val" id="cnGlowV">0%</span></div><input type="range" id="cnGlow" min="0" max="100" value="0" style="width:100%">
+      <div class="ctrl-row"><span class="ctrl-label">Colour fringe (lens edge)</span><span class="ctrl-val" id="cnFrV">0%</span></div><input type="range" id="cnFr" min="0" max="100" value="0" style="width:100%">
       <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="cnLetter"> Cinema bars (2.39:1)</label>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Song (optional)</span></div>
       <div style="display:flex;gap:6px"><button type="button" class="ac-btn" id="cnAudio" style="flex:2">🎵 Choose audio</button><button type="button" class="ac-btn" id="cnAudioX" style="flex:1" disabled>✕</button></div>

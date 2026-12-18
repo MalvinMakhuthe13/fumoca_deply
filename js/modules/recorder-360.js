@@ -169,6 +169,9 @@ export function mountRecorder360(host) {
       <select id="r360Len" style="width:100%"><option value="keys">Along my camera keyframes</option><option value="moves">Along my recorded moves (Video → 3D › Camera path)</option><option value="song">As long as the song (orbit if no keyframes)</option><option value="20">20 s orbit</option><option value="60">60 s orbit</option></select>
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Spin the subject</span></div>
       <select id="r360Spin" style="width:100%" title="Turns the scan itself round while the camera films"><option value="0">No spin</option><option value="0.5">Half a turn</option><option value="1">One full turn</option><option value="2">Two turns</option><option value="-1">One full turn, the other way</option></select>
+      <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">The 360° view faces</span></div>
+      <select id="r360Face" style="width:100%" title="Where the front of the 360° video looks as the camera travels — viewers start facing this way and can still turn"><option value="camera">Where the camera looks (keyframes / your take)</option><option value="ahead">Ahead — the way it's moving</option><option value="point">A point I choose 🎯</option></select>
+      <div style="display:flex;gap:6px;margin-top:4px" id="r360PointRow" hidden><button type="button" class="ac-btn" id="r360PointSet" style="flex:2" title="Aim the view at what the 360° should keep facing, then press">🎯 Face what I'm looking at</button><span class="hint" id="r360PointTxt" style="flex:3;align-self:center">Not set — uses the start view's target</span></div>
       <div class="ctrl-row"><span class="ctrl-label">Size</span></div>
       <select id="r360Size" style="width:100%"><option value="3840">4K — 3840 × 1920 (YouTube's minimum for sharp 360°)</option><option value="5760">5.7K — 5760 × 2880 (sharpest, slow)</option><option value="2560">2.5K — quick preview</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
@@ -220,8 +223,36 @@ export function mountRecorder360(host) {
     else if (mode === 'song') { seconds = songSeconds || 20; path = s ? (t) => window.Fumoca4D.cameraAt(s.start + Math.min(t, s.end - s.start)) : null; }
     else seconds = mode === 'keys' ? 20 : +mode;
     if (!path) path = orbit();
-    return withSpin(path, seconds);
+    return withSpin(withFace(path, seconds), seconds);
   }
+  /** Where the 360° video's front faces along the way: the camera's own look, ahead, or one point. */
+  let facePoint = null;
+  function withFace(path, seconds) {
+    const mode = q('#r360Face')?.value || 'camera';
+    if (mode === 'camera') return path;
+    if (mode === 'point') {
+      const sv = window.FumocaStartView?.get?.();
+      const pt = facePoint || (sv ? sv.target : (window.controls?.target ? window.controls.target.toArray() : [0, 0, 0]));
+      return (t) => { const p = path(t); return { ...p, target: [...pt] }; };
+    }
+    // ahead: look the way the camera is travelling (held while it pauses)
+    let last = null;
+    return (t) => {
+      const dt = Math.max(0.05, seconds / 400);
+      // the moment just after first: a take's path also poses the subject, so "now" must come last
+      const b = new THREE.Vector3(...path(Math.min(seconds, t + dt)).position), p = path(t), a = new THREE.Vector3(...p.position);
+      let d = b.sub(a); d.y *= 0.25;
+      if (d.lengthSq() < 1e-10) d = last ? last.clone() : (p.target ? new THREE.Vector3(...p.target).sub(a) : new THREE.Vector3(0, 0, -1));
+      d.normalize(); last = d.clone();
+      return { ...p, target: a.clone().add(d).toArray() };
+    };
+  }
+  q('#r360Face').addEventListener('change', () => { q('#r360PointRow').hidden = q('#r360Face').value !== 'point'; });
+  q('#r360PointSet').addEventListener('click', () => {
+    const c = window.controls; if (!c?.target) return;
+    facePoint = c.target.toArray();
+    q('#r360PointTxt').textContent = `Set — faces (${facePoint.map(v => v.toFixed(1)).join(', ')})`;
+  });
   /** Your recorded moves (Camera path › Record my moves), replayed at the speed you made them. */
   function movesPath() {
     const v = window.FumocaCameraPath?.view, d = v?.d, m = v?.parent;
@@ -320,12 +351,13 @@ export function mountRecorder360(host) {
         const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(rot);
         return { position: pos.toArray(), target: pos.clone().add(fwd).toArray() };
       };
+      const facing = withFace(path, seconds);
       const fps = +q('#r360Fps').value, width = +q('#r360Size').value;
       job = { cancelled: false }; q('#r360Go').disabled = true; q('#r360Stop').disabled = false; q('#r360Preview').disabled = true;
       const t0 = performance.now();
       try {
         info('Filming your take in 360°…');
-        const r = await record360({ renderer, scene, camera, controls, seconds, fps, width, audioFile, path, level: q('#r360Level').checked, signal: job,
+        const r = await record360({ renderer, scene, camera, controls, seconds, fps, width, audioFile, path: facing, level: q('#r360Level').checked, signal: job,
           onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); info(`Filming your take: frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left.`); } });
         const dl = document.createElement('a'); dl.href = URL.createObjectURL(r.blob); dl.download = `fumoca-360-take-${r.width}x${r.height}.webm`; dl.click(); setTimeout(() => URL.revokeObjectURL(dl.href), 10000);
         window._fumocaLast360 = r; q('#r360Watch').disabled = false;
@@ -398,7 +430,7 @@ export function mountRecorder360(host) {
     hint.textContent = 'This is what viewers see — drag to look around, scroll to zoom. Press ▶ to ride the camera path.';
     const host = canvas.parentElement; if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     host.appendChild(bar); host.appendChild(hint);
-    const st = { t: 0, playing: true, lon: 0, lat: 0, fov: 75, last: performance.now(), raf: 0, drag: null };
+    const st = { t: 0, playing: true, lon: 0, lat: 0, fov: 60, last: performance.now(), raf: 0, drag: null };
     const B = (a) => bar.querySelector(`[data-a="${a}"]`);
     const level = () => q('#r360Level').checked;
     const fwd = new THREE.Vector3();
@@ -433,7 +465,7 @@ export function mountRecorder360(host) {
     canvas.addEventListener('wheel', onWheel, { capture: true, passive: false }); window.addEventListener('keydown', onKey, true);
     B('play').addEventListener('click', togglePlay);
     B('seek').addEventListener('input', () => { st.t = B('seek').value / 1000 * seconds; });
-    B('front').addEventListener('click', () => { st.lon = st.lat = 0; st.fov = 75; });
+    B('front').addEventListener('click', () => { st.lon = st.lat = 0; st.fov = 60; });
     B('exit').addEventListener('click', () => stopPreview());
     setTimeout(() => { hint.style.opacity = '0'; }, 5000);
     st.raf = requestAnimationFrame(frame);
@@ -462,7 +494,7 @@ export function mountRecorder360(host) {
 
   // Watch the finished video in the drag-to-look player.
   async function watch(fileOrBlob, title) {
-    try { const { open360Player } = await import('./player-360.js?v=20261218-p360b'); open360Player(fileOrBlob, { title }); }
+    try { const { open360Player } = await import('./player-360.js?v=20261218-clean1'); open360Player(fileOrBlob, { title }); }
     catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
   }
   q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`); });
