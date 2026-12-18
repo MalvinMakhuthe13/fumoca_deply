@@ -43,7 +43,8 @@ export function mountSmoothView() {
   const tick = (now) => {
     requestAnimationFrame(tick);
     const dt = now - last; last = now;
-    if (!on || document.hidden || window._fumocaRecording) { setLevel(0); return; }
+    // never while a video is being filmed or previewed: recordings must look exactly like the scan
+    if (!on || document.hidden || window._fumocaFilming || window._fumocaRecording) { setLevel(0); return; }
     const m = camera.matrixWorld.elements;
     let moved = false; for (let i = 0; i < 16; i++) if (Math.abs(m[i] - prevM[i]) > 1e-9) { moved = true; break; }
     prevM.set(m);

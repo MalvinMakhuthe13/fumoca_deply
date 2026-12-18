@@ -143,6 +143,7 @@ export async function recordCinematic(opts) {
   // the lens: a fixed focal length, or the keyframes' own
   const lensFov = lens === 'keys' ? null : lens === 'fisheye' ? 118 : focalToFov(+lens, aspect);
   let result = null, oc = null, octx = null;
+  window._fumocaFilming = (window._fumocaFilming || 0) + 1;   // smooth view and guides stand down while filming
   try {
     for (let f = 0; f < frames; f++) {
       if (signal.cancelled) throw new Error('Cancelled.');
@@ -198,6 +199,7 @@ export async function recordCinematic(opts) {
     }
     if (ve) await ve.flush();
   } finally {
+    window._fumocaFilming = Math.max(0, (window._fumocaFilming || 1) - 1);
     try { ve?.close(); } catch { /* closed */ }
     for (const h of hidden) if (h.parent && !h.o.parent) h.parent.add(h.o);
     camera.position.copy(saved.p); camera.quaternion.copy(saved.q); camera.fov = saved.fov; camera.aspect = saved.aspect; camera.updateProjectionMatrix();
