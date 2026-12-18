@@ -67,6 +67,6 @@ export function mountSmoothView() {
     const cb = lab.querySelector('input'); cb.checked = on;
     cb.addEventListener('change', () => { on = cb.checked; try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch (_) {} if (!on) setLevel(0); });
   }
-  window.FumocaSmoothView = { get level() { return level; }, get scale() { return level >= 2 ? 0.65 : 1; }, set: (v) => { on = !!v; if (!on) setLevel(0); } };
+  window.FumocaSmoothView = { get on() { return on; }, get level() { return level; }, get scale() { return level >= 2 ? 0.65 : 1; }, set: (v) => { on = !!v; if (!on) setLevel(0); } };
   return window.FumocaSmoothView;
 }

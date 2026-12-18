@@ -200,7 +200,7 @@ export function mountRecorder360(host) {
       <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Spin the subject</span></div>
       <select id="r360Spin" style="width:100%" title="Turns the scan itself round while the camera films"><option value="0">No spin</option><option value="0.5">Half a turn</option><option value="1">One full turn</option><option value="2">Two turns</option><option value="-1">One full turn, the other way</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Size</span></div>
-      <select id="r360Size" style="width:100%"><option value="3840">4K — 3840 × 1920 (YouTube's minimum for sharp 360°)</option><option value="5760">5.7K — 5760 × 2880 (sharpest, slow)</option><option value="2560">2.5K — quick preview</option></select>
+      <select id="r360Size" style="width:100%"><option value="2560" selected>2.5K — quick to make, plays smoothly anywhere (for checking)</option><option value="3840">4K — 3840 × 1920 (the final for YouTube: sharp 360°)</option><option value="5760">5.7K — 5760 × 2880 (sharpest, slow)</option></select>
       <div class="ctrl-row"><span class="ctrl-label">Smoothness</span></div>
       <select id="r360Fps" style="width:100%"><option value="30">30 frames a second</option><option value="60">60 (smoother, twice as long to make)</option><option value="24">24 (film)</option></select>
       <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:6px"><input type="checkbox" id="r360Level" checked> Keep the horizon level (recommended for VR)</label>
@@ -363,7 +363,7 @@ export function mountRecorder360(host) {
         onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left. Keep this tab open.`); } });
       const a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = `fumoca-360-${r.width}x${r.height}.webm`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       q('#r360Watch').disabled = false;
-      watch(r.blob, `Your 360° video · ${r.width}×${r.height}`);
+      watch(r.blob, `Your 360° video · ${r.width}×${r.height}`, `fumoca-360-${r.width}x${r.height}.webm`);
       info(`Done: ${r.seconds.toFixed(1)} s of 360° video (${r.width}×${r.height}${r.audio ? ', with sound' : ''}, ${(r.blob.size / 1e6).toFixed(1)} MB). Upload it to YouTube as it is — it already carries the 360° tag; YouTube shows it as 360° once it has processed (can take an hour).`);
       window.dispatchEvent(new CustomEvent('fumoca:360Done', { detail: { size: r.blob.size, width: r.width, frames: r.frames } }));
       window._fumocaLast360 = r;
@@ -415,7 +415,7 @@ export function mountRecorder360(host) {
           onProgress: (d, n) => { q('#r360Bar').style.width = (d / n * 100).toFixed(1) + '%'; const el = (performance.now() - t0) / 1000, left = el / d * (n - d); filmProgress(d, n, left); info(`Filming your take: frame ${d} of ${n} — about ${left < 90 ? Math.round(left) + ' s' : Math.round(left / 60) + ' min'} left.`); } });
         const dl = document.createElement('a'); dl.href = URL.createObjectURL(r.blob); dl.download = `fumoca-360-take-${r.width}x${r.height}.webm`; dl.click(); setTimeout(() => URL.revokeObjectURL(dl.href), 10000);
         window._fumocaLast360 = r; q('#r360Watch').disabled = false;
-        watch(r.blob, `Your 360° take · ${r.width}×${r.height}`);
+        watch(r.blob, `Your 360° take · ${r.width}×${r.height}`, `fumoca-360-take-${r.width}x${r.height}.webm`);
         info(`Done: ${r.seconds.toFixed(1)} s of 360° video, ${r.width}×${r.height}, ${(r.blob.size / 1e6).toFixed(1)} MB — downloaded.`);
       } catch (e) { info(e.message === 'Cancelled.' ? 'Stopped.' : 'Could not film the take: ' + (e.message || e)); }
       finally {
@@ -549,13 +549,13 @@ export function mountRecorder360(host) {
   document.addEventListener('click', (e) => { if (preview && e.target.closest?.('.ptab') && !e.target.closest('[data-tab="present"]')) stopPreview(); }, true);
 
   // Watch the finished video in the drag-to-look player.
-  async function watch(fileOrBlob, title) {
-    try { const { open360Player } = await import('./player-360.js?v=20261218-clean1'); open360Player(fileOrBlob, { title }); }
+  async function watch(fileOrBlob, title, fileName = null) {
+    try { const { open360Player } = await import('./player-360.js?v=20261218-dl1'); open360Player(fileOrBlob, { title, fileName }); }
     catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
   }
   q('#r360Open').addEventListener('click', () => q('#r360OpenFile').click());
   q('#r360OpenFile').addEventListener('change', () => { const f = q('#r360OpenFile').files?.[0]; if (f) watch(f, f.name); q('#r360OpenFile').value = ''; });
-  q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`); });
+  q('#r360Watch').addEventListener('click', () => { const r = window._fumocaLast360; if (r?.blob) watch(r.blob, `Your 360° video · ${r.width}×${r.height}`, `fumoca-360-${r.width}x${r.height}.webm`); });
   lenText(); routeText();
   window.FumocaRecorder360 = { record: record360, watch, startPreview: () => startPreview(), stopPreview: () => stopPreview() };
   return sec;
