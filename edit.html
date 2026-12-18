@@ -9218,7 +9218,7 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/start-view.js?v=20261218-start1').then((m) => m.mountStartView()).catch((e) => console.warn('[Studio] start view', e));
+import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartView()).catch((e) => console.warn('[Studio] start view', e));
 import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-face1')).then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-clean1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))

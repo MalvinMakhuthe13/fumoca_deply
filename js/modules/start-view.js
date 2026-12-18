@@ -1,8 +1,9 @@
 /**
  * The scene's start view, everywhere: one place to set where things begin.
  *
- *   📍 Start here — saves where you are looking now as the start view
- *   ⌂            — glides back to it
+ *   📍 Start here  — saves where you are looking now as the start view
+ *   ⌂ Start view  — glides back to it
+ * (both in the Viewport tools box, under Front / Side / Top / Fit)
  *
  * Used by: Studio (opens a saved scene there), the published page (already did),
  * the 360° preview, 360° and cinematic videos without keyframes, recorded takes
@@ -46,17 +47,22 @@ export function goToStartView({ animate = 0 } = {}) {
 }
 
 export function mountStartView() {
-  const bar = document.getElementById('directorOverlayAdd')?.parentElement;
-  if (bar && !document.getElementById('startViewSet')) {
-    const mk = (id, text, title) => { const b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = text; b.title = title; b.style.cssText = 'padding:5px 9px'; return b; };
+  // in the Viewport tools box (always on screen), under Front / Side / Top / Fit
+  const axis = document.getElementById('hudFitView')?.parentElement;
+  if (axis && !document.getElementById('startViewSet')) {
+    const row = document.createElement('div');
+    row.className = 'hud-axis'; row.setAttribute('aria-label', 'Start view');
+    const mk = (id, text, title) => { const b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = text; b.title = title; return b; };
     const setB = mk('startViewSet', '📍 Start here', 'Make this view the start: Studio opens here, the published page opens here, and previews and recordings begin here');
-    const goB = mk('startViewGo', '⌂', 'Back to the start view');
-    setB.style.color = '#ffd24a';
-    bar.insertBefore(goB, bar.firstChild); bar.insertBefore(setB, bar.firstChild);
+    const goB = mk('startViewGo', '⌂ Start view', 'Glide back to the start view');
+    setB.style.cssText = 'flex:3;color:#ffd24a'; goB.style.cssText = 'flex:2';
+    row.style.cssText = 'display:flex;gap:4px;margin-top:6px';
+    row.append(setB, goB);
+    axis.after(row);
     const flash = (msg) => { const old = setB.textContent; setB.textContent = msg; setTimeout(() => { setB.textContent = old; }, 1600); };
     setB.addEventListener('click', () => { if (saveStartView()) { flash('✓ Start set'); window.FumocaStudioHooks?.setStatus?.('Start view saved — Studio, the published page, previews and recordings start here. Save to keep it.', 'ok'); } });
     goB.addEventListener('click', () => { goToStartView({ animate: 700 }).then(ok => { if (!ok) window.FumocaStudioHooks?.setStatus?.('No start view yet — frame the view you want and press 📍 Start here.', 'warn'); }); });
-    const sync = () => { goB.disabled = !getStartView(); goB.style.opacity = getStartView() ? '1' : '.45'; };
+    const sync = () => { goB.style.opacity = getStartView() ? '1' : '.45'; };
     window.addEventListener('fumoca:startViewChange', sync); sync();
   }
   // a saved scene opens at its start view (after Studio's own framing has run)
