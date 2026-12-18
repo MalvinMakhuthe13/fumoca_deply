@@ -79,6 +79,18 @@ export function open360Player(src, { title = '360° video', onClose = null, file
   // nothing else should compete for the computer while you watch: pause Studio's own drawing
   window._fumocaViewPaused = (window._fumocaViewPaused || 0) + 1;
   const $ = (s) => root.querySelector(s), btn = (a) => root.querySelector(`[data-a="${a}"]`);
+  // one click from you always starts it (Chrome may not let a video start on its own)
+  const bigPlay = document.createElement('button');
+  bigPlay.type = 'button'; bigPlay.textContent = '▶ Play';
+  bigPlay.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;font:700 20px system-ui;padding:16px 34px;border-radius:999px;background:#c8ff00;color:#0a0d05;border:0;cursor:pointer;display:none;box-shadow:0 8px 30px #000a';
+  root.appendChild(bigPlay);
+  function showPlay() { bigPlay.style.display = ''; }
+  bigPlay.addEventListener('click', () => {
+    bigPlay.style.display = 'none';
+    if (!media) return;
+    media.muted = false; btn('mute').textContent = '🔊';
+    media.play().catch(() => { media.muted = true; btn('mute').textContent = '🔇'; media.play().catch(() => {}); });
+  });
   if (blob) {
     btn('dl').hidden = false;
     btn('dl').addEventListener('click', () => {
@@ -103,8 +115,11 @@ export function open360Player(src, { title = '360° video', onClose = null, file
     media = document.createElement('video');
     Object.assign(media, { src: url, loop: true, playsInline: true, crossOrigin: 'anonymous', preload: 'auto' });
     media.setAttribute('playsinline', '');
+    // on the page and (barely) visible: Chrome holds back muted videos that aren't showing anywhere
+    media.style.cssText = 'position:absolute;left:0;bottom:0;width:4px;height:4px;opacity:0.02;pointer-events:none';
+    root.appendChild(media);
     texture = new THREE.VideoTexture(media);
-    media.play().catch(() => { media.muted = true; btn('mute').textContent = '🔇'; media.play().catch(() => { btn('play').textContent = '▶'; }); });
+    media.play().catch(() => { media.muted = true; btn('mute').textContent = '🔇'; media.play().catch(() => { btn('play').textContent = '▶'; showPlay(); }); });
   }
   texture.colorSpace = THREE.SRGBColorSpace; texture.minFilter = THREE.LinearFilter; texture.generateMipmaps = false;
   const material = new THREE.ShaderMaterial({ uniforms: { map: { value: texture } }, vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false });
@@ -156,6 +171,7 @@ export function open360Player(src, { title = '360° video', onClose = null, file
   function full() { if (document.fullscreenElement) document.exitFullscreen?.(); else root.requestFullscreen?.(); }
   if (media) {
     media.addEventListener('play', () => { btn('play').textContent = '⏸'; });
+    media.addEventListener('playing', () => { bigPlay.style.display = 'none'; });
     media.addEventListener('pause', () => { btn('play').textContent = '▶'; });
     btn('seek').addEventListener('input', () => { if (media.duration) media.currentTime = btn('seek').value / 1000 * media.duration; });
   }
@@ -213,6 +229,7 @@ export function open360Player(src, { title = '360° video', onClose = null, file
         stall.shown = true; const h = $('.f360-hint');
         h.textContent = media.videoWidth > 3000 ? 'This computer is struggling to play a 4K 360° video here. It will play on YouTube — or make a 2.5K copy to check it (360° › More settings › Size).' : 'The video is still loading — one moment…';
         h.style.opacity = '1';
+        showPlay();
       }
     } else stall.since = now;
     if (media && media.duration) { $('.f360-time').textContent = `${fmt(media.currentTime)} / ${fmt(media.duration)}`; if (document.activeElement !== btn('seek')) btn('seek').value = Math.round(media.currentTime / media.duration * 1000); }

@@ -37,6 +37,16 @@ function filmingOff() {
 }
 if (typeof window !== 'undefined') window._fumocaFilming = window._fumocaFilming || 0;
 
+/** Read a render target into CPU memory. Spark reads its sort data back through a pixel-pack buffer and
+ *  can leave it bound; a plain read then fails (WebGL INVALID_OPERATION) and the frame comes out black. */
+export function readTargetPixels(renderer, rt, W, H, pixels) {
+  const gl = renderer.getContext(), isGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+  const pbo = isGL2 ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : null;
+  if (pbo) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  try { renderer.readRenderTargetPixels(rt, 0, 0, W, H, pixels); }
+  finally { if (pbo) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo); }
+}
+
 function isAncestor(a, b) { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; }
 
 export async function pickVideoCodec(width, height, fps, bitrate) {
@@ -150,7 +160,7 @@ export async function record360(opts) {
       cubeCam.update(renderer, scene);
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(equiRT); renderer.render(quadScene, quadCam);
-      renderer.readRenderTargetPixels(equiRT, 0, 0, W, H, pixels);
+      readTargetPixels(renderer, equiRT, W, H, pixels);
       renderer.setRenderTarget(prev);
       const frame = new VideoFrame(pixels, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: Math.round(t * 1e6), duration: Math.round(1e6 / fps) });
       ve.encode(frame, { keyFrame: f % (fps * 2) === 0 });
@@ -555,7 +565,7 @@ export function mountRecorder360(host) {
 
   // Watch the finished video in the drag-to-look player.
   async function watch(fileOrBlob, title, fileName = null) {
-    try { const { open360Player } = await import('./player-360.js?v=20261218-sw1'); open360Player(fileOrBlob, { title, fileName }); }
+    try { const { open360Player } = await import('./player-360.js?v=20261218-pbo1'); open360Player(fileOrBlob, { title, fileName }); }
     catch (e) { info('Could not open the 360° player: ' + (e.message || e)); }
   }
   q('#r360Open').addEventListener('click', () => q('#r360OpenFile').click());

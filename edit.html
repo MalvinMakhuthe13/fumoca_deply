@@ -9225,13 +9225,13 @@ if (!window._fumocaBooted) {
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
 import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartView()).then(() => import('./js/modules/smooth-view.js?v=20261218-smooth6')).then((m) => m.mountSmoothView()).catch((e) => console.warn('[Studio] start view / smooth view', e));
-import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-sw1')).then((m) => {
+import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-pbo1')).then((m) => {
       const r360 = m.mountRecorder360(document.getElementById('tab-present'));
       // the camera route (stops, drawn in the scene) sits right above the 360° video it drives
       return import('./js/modules/route-builder.js?v=20261218-route5').then((r) => r.mountRouteBuilder(document.getElementById('tab-present'), r360)).catch((e) => console.warn('[Studio] route', e));
     })
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
-    .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-film2')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
+    .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-pbo1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     // scan reels: point cloud build-up along the camera path, room reveal — next to the other video makers
     .then(() => import('./js/modules/reel-maker.js?v=20261218-start1')).then((m) => m.mountReelMaker(document.getElementById('tab-present')))
     .catch((e) => console.warn('[Studio] 360 / cinematic recorder / reels', e));
