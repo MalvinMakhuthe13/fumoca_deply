@@ -191,7 +191,7 @@ export function open360Player(src, { title = '360° video', onClose = null, file
   ro?.observe(canvas); window.addEventListener('resize', resize); resize();
 
   let raf = 0, last = performance.now();
-  const stall = { t: -1, since: performance.now(), shown: false };
+  const stall = { t: -1, since: performance.now(), shown: false, retried: false };
   const frame = (now) => {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -204,6 +204,11 @@ export function open360Player(src, { title = '360° video', onClose = null, file
     // stuck? (playing, but the picture hasn't moved for a while) — say so instead of sitting at 0:00
     if (media && !media.paused) {
       if (media.currentTime !== stall.t) { stall.t = media.currentTime; stall.since = now; if (stall.shown) { $('.f360-hint').style.opacity = '0'; stall.shown = false; } }
+      else if (now - stall.since > 2500 && !stall.retried) {
+        // stuck at the start: reload the video once and play again (a fresh start often unsticks it)
+        stall.retried = true; stall.since = now;
+        const at = media.currentTime; try { media.load(); media.currentTime = at; media.play().catch(() => { media.muted = true; media.play().catch(() => {}); }); } catch (_) {}
+      }
       else if (now - stall.since > 5000 && !stall.shown) {
         stall.shown = true; const h = $('.f360-hint');
         h.textContent = media.videoWidth > 3000 ? 'This computer is struggling to play a 4K 360° video here. It will play on YouTube — or make a 2.5K copy to check it (360° › More settings › Size).' : 'The video is still loading — one moment…';
