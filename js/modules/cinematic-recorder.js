@@ -269,7 +269,9 @@ export function mountCinematic(host) {
     else if (mode === 'song') seconds = songSeconds || 20;
     else seconds = +mode;
     if (!path) {   // a slow orbit round what you're looking at
-      const c = controls?.target?.clone?.() || new THREE.Vector3(), r = camera.position.distanceTo(c), h = camera.position.y - c.y, a0 = Math.atan2(camera.position.x - c.x, camera.position.z - c.z), flat = Math.sqrt(Math.max(1e-9, r * r - h * h)), total = seconds * sp;
+      // from the scene's start view (📍 Start here) if there is one, else from where you're looking
+      const sv = window.FumocaStartView?.get?.(), cp = sv ? new THREE.Vector3(...sv.position) : camera.position.clone();
+      const c = sv ? new THREE.Vector3(...sv.target) : (controls?.target?.clone?.() || new THREE.Vector3()), r = cp.distanceTo(c), h = cp.y - c.y, a0 = Math.atan2(cp.x - c.x, cp.z - c.z), flat = Math.sqrt(Math.max(1e-9, r * r - h * h)), total = seconds * sp;
       // a gentle arc around where you're looking from (a full circle would leave rooms through their walls)
       path = (pt) => { const a = a0 + (pt / total - 0.5) * Math.PI * 0.35; return { position: [c.x + Math.sin(a) * flat, c.y + h, c.z + Math.cos(a) * flat], target: [c.x, c.y, c.z] }; };
     }

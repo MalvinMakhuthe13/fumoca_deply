@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three';
 import { SplatFx } from './splat-fx.js?v=20261218-fx1';
-import { recordCinematic, FORMATS } from './cinematic-recorder.js?v=20261218-reel1';
+import { recordCinematic, FORMATS } from './cinematic-recorder.js?v=20261218-start1';
 
 const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -112,10 +112,12 @@ export function makeReel(kind, { seconds = 15, camera, controls, title = '', asp
   if (!fx.ok) throw new Error('This scan can’t be revealed (no splats loaded yet).');
   const pathView = window.FumocaCameraPath?.view; const pathWas = pathView?.group?.visible;
   if (pathView) { pathView.external = true; pathView._buildRestore?.(); pathView.group.visible = false; }
-  const tgt = controls?.target?.clone?.() || centre.clone();
+  // the reveal spreads from where the start view looks (📍 Start here), else from where you're looking
+  const sv = window.FumocaStartView?.get?.();
+  const tgt = sv ? new THREE.Vector3(...sv.target) : (controls?.target?.clone?.() || centre.clone());
   const spotLocal = tgt.clone().applyMatrix4(M.clone().invert());
   fx.keysFromSpot([spotLocal.x, spotLocal.y, spotLocal.z]);
-  const start = camera.position.clone(), off = start.clone().sub(tgt);
+  const start = sv ? new THREE.Vector3(...sv.position) : camera.position.clone(), off = start.clone().sub(tgt);
   let count = 0;
   return {
     kind, seconds,

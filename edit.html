@@ -5103,6 +5103,7 @@ for (const [name, fn] of Object.entries({ setStatus, showToast, pushHistory, fmt
 
 window.FumocaStudioHooks = {
   pushHistory: (label) => pushHistory(label),
+  setStatus: (msg, type) => setStatus(msg, type),
   /** The scan as it is now (edits included) for the device preview. */
   /** These splats as a binary PLY (a Blob) — e.g. one object to keep in the library. */
   plyOf: (indices) => _encodeGaussianPly(indices),
@@ -9168,7 +9169,7 @@ if (!window._fumocaBooted) {
   // Lighting, shadow and viewer settings.
   const lookRoot = document.getElementById('tab-look');
   if (lookRoot) {
-    import('./js/modules/look-panel.js?v=20261218-devices04')
+    import('./js/modules/look-panel.js?v=20261218-start1')
       .then((m) => m.mountLookPanel(lookRoot, { onStatus: status }))
       .catch((e) => console.warn('[Studio] look panel', e));
   }
@@ -9217,11 +9218,12 @@ if (!window._fumocaBooted) {
   // Measurements drawn in 3D (Studio + published page + recordings).
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
-import('./js/modules/subject-pose.js?v=20261218-live1').then(() => import('./js/modules/recorder-360.js?v=20261218-live1')).then((m) => m.mountRecorder360(document.getElementById('tab-present')))
+import('./js/modules/start-view.js?v=20261218-start1').then((m) => m.mountStartView()).catch((e) => console.warn('[Studio] start view', e));
+import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-take2')).then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
-    .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-reel1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
+    .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-start1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
     // scan reels: point cloud build-up along the camera path, room reveal — next to the other video makers
-    .then(() => import('./js/modules/reel-maker.js?v=20261218-reel2')).then((m) => m.mountReelMaker(document.getElementById('tab-present')))
+    .then(() => import('./js/modules/reel-maker.js?v=20261218-start1')).then((m) => m.mountReelMaker(document.getElementById('tab-present')))
     .catch((e) => console.warn('[Studio] 360 / cinematic recorder / reels', e));
   import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
