@@ -9209,7 +9209,9 @@ if (!window._fumocaBooted) {
 import('./js/modules/recorder-360.js?v=20261218-p360d').then((m) => m.mountRecorder360(document.getElementById('tab-present')))
     // films like a music video / car review: formats, lenses, moves, looks, the song's beats
     .then(() => import('./js/modules/cinematic-recorder.js?v=20261218-reel1')).then((m) => m.mountCinematic(document.getElementById('tab-present')))
-    .catch((e) => console.warn('[Studio] 360 / cinematic recorder', e));
+    // scan reels: point cloud build-up along the camera path, room reveal — next to the other video makers
+    .then(() => import('./js/modules/reel-maker.js?v=20261218-reel2')).then((m) => m.mountReelMaker(document.getElementById('tab-present')))
+    .catch((e) => console.warn('[Studio] 360 / cinematic recorder / reels', e));
   import('./js/modules/measure-studio.js?v=20261217-err01').catch((e) => console.warn('[Studio] measure', e));
 
   // Colour the selection (tint, temperature, saturation, brightness, black/white point, transparency).
@@ -9241,11 +9243,7 @@ import('./js/modules/recorder-360.js?v=20261218-p360d').then((m) => m.mountRecor
       .catch((e) => console.warn('[Studio] video match', e))
       .then(() => import('./js/modules/camera-path-panel.js?v=20261218-fx1'))
       .then((m) => m.mountCameraPath(handoffRoot))
-      .catch((e) => console.warn('[Studio] camera path', e))
-      // reels: point cloud build-up along the path, room reveal
-      .then(() => import('./js/modules/reel-maker.js?v=20261218-reel1'))
-      .then((m) => m.mountReelMaker(document.querySelector('#cpSec .sec-body')))
-      .catch((e) => console.warn('[Studio] reel maker', e));
+      .catch((e) => console.warn('[Studio] camera path', e));
   }
 
   // Single photo → living photo (no AI). Replaces the old AI-first panel.
