@@ -9219,7 +9219,7 @@ if (!window._fumocaBooted) {
   // 360° video for YouTube / VR, along the camera keyframes, with a song
   import('./js/modules/viewport-fx.js?v=20261217-fx1').then((m) => m.mountViewportFX()).catch((e) => console.warn('[Viewport FX]', e));
 import('./js/modules/start-view.js?v=20261218-start2').then((m) => m.mountStartView()).then(() => import('./js/modules/smooth-view.js?v=20261218-smooth4')).then((m) => m.mountSmoothView()).catch((e) => console.warn('[Studio] start view / smooth view', e));
-import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-film1')).then((m) => {
+import('./js/modules/subject-pose.js?v=20261218-take1').then(() => import('./js/modules/recorder-360.js?v=20261218-steps1')).then((m) => {
       const r360 = m.mountRecorder360(document.getElementById('tab-present'));
       // the camera route (stops, drawn in the scene) sits right above the 360° video it drives
       return import('./js/modules/route-builder.js?v=20261218-route2').then((r) => r.mountRouteBuilder(document.getElementById('tab-present'), r360)).catch((e) => console.warn('[Studio] route', e));
