@@ -432,6 +432,7 @@ function buildSharePanel(record, options = {}) {
       else if (ch === 'embed') {
         const url = _embedExperienceUrl(record.id);
         const snippet = `<iframe src="${url}" title="${String(record.title || 'FUMOCA 3D experience').replace(/["<>]/g, '')}" style="display:block;width:100%;height:640px;border:0;border-radius:16px" allow="fullscreen; autoplay; xr-spatial-tracking" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+        chip._orig = chip.textContent;
         _copyText(snippet, chip);
         return;
       }
