@@ -124,6 +124,17 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   assert.deepEqual(S.alive, beforeAlive, 'preview does not change live splats');
   assert.deepEqual(S.colors, beforeColors, 'preview does not change source colours');
   console.log(`  patch preview: ${result.positions.length / 3} mapped splats, no mutation`);
+  // Explicit source mask: only splats inside the user-captured clean region may be copied.
+  const source = live(S).filter(i => {
+    const x=S.positions[i*3], y=S.positions[i*3+1];
+    return x>0.38 && x<0.78 && Math.abs(y)<0.2;
+  });
+  assert.ok(source.length>20,'fixture has a separately selected clean source area');
+  const explicit = R.patchFromSource(S, live(S).filter(i=>S.selected[i]), [0.58,0,0], { dryRun:true, sourceSelection:source });
+  assert.ok(explicit.positions instanceof Float32Array && explicit.positions.length>=18,'explicit source selection produces preview geometry');
+  assert.deepEqual(S.alive,beforeAlive,'explicit-source preview remains non-destructive');
+  assert.deepEqual(S.colors,beforeColors,'explicit-source preview preserves source colours');
+  console.log(`  dual selection: ${source.length} explicit source splats, preview is non-destructive`);
 }
 
 console.log('splat-repair: all tests passed');
