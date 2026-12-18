@@ -31,12 +31,19 @@ export function mountRepairPanel(body) {
     <div class="ctrl-row"><span class="ctrl-label">Density</span><span class="ctrl-val" id="rpDensVal">1.0×</span></div>
     <input type="range" id="rpDens" min="50" max="200" value="100" style="width:100%">
     <button type="button" class="ac-btn lime full" id="rpFill" style="margin-top:4px">🩹 Fast Fill selection</button>
-    <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🩹 Patch</span><span class="ctrl-val">COPY A CLEAN AREA OVER IT</span></div>
-    <div class="hint">The cleanest way to remove a logo, sticker, stain or scuff. <b>Select it</b> (brush, lasso or box, any shape), press <b>Patch from…</b>, then <b>click a clean spot of the same material</b>. That same shape of real splats is copied over it, bent onto the surface, so colour, shine and weave match exactly.</div>
-    <div style="display:flex;gap:6px;margin-top:4px">
-      <button type="button" class="ac-btn lime" id="rpPatchAuto" style="flex:1" title="Fumoca picks the best clean spot of the same surface">✨ Patch (find a clean spot)</button>
-      <button type="button" class="ac-btn" id="rpPatch" style="flex:1">🩹 Patch from… (click one)</button>
+    <div class="ctrl-row" style="margin-top:12px"><span class="ctrl-label">🩹 Patch — two-area copy & replace</span><span class="ctrl-val">YOU CONTROL BOTH AREAS</span></div>
+    <div class="hint">Select exactly what should disappear, capture it, then select and capture the clean fabric to copy. Both areas support Brush, Lasso and Box. Preview before applying.</div>
+    <div style="padding:8px;border:1px solid rgba(200,255,0,.25);border-radius:9px;margin:6px 0">
+      <b style="font-size:11px;color:#c8ff00">1 · TARGET — REMOVE THIS</b><div id="rpTargetCount" class="hint">No target captured.</div>
+      <button type="button" class="ac-btn lime full" id="rpCaptureTarget">① Capture target selection</button>
     </div>
+    <div style="padding:8px;border:1px solid rgba(80,190,255,.25);border-radius:9px;margin:6px 0">
+      <b style="font-size:11px;color:#7fcfff">2 · SOURCE — COPY THIS CLEAN AREA</b><div id="rpSourceCount" class="hint">No source captured.</div>
+      <div style="display:flex;gap:5px"><button type="button" class="ac-btn" data-rpsource="brush-select" style="flex:1">Brush</button><button type="button" class="ac-btn" data-rpsource="lasso" style="flex:1">Lasso</button><button type="button" class="ac-btn" data-rpsource="box" style="flex:1">Box</button></div>
+      <button type="button" class="ac-btn full" id="rpCaptureSource" style="margin-top:5px">② Capture clean source selection</button>
+    </div>
+    <button type="button" class="ac-btn lime full" id="rpPatchPreviewBtn" disabled>③ Preview replacement</button>
+    <button type="button" class="ac-btn full" id="rpPatchAuto" style="margin-top:4px">Auto-find source instead</button>
     <label style="display:flex;gap:6px;align-items:center;font-size:11px;margin-top:4px"><input type="checkbox" id="rpHeal" checked> Heal: match the copy's light and colour to around it</label>
     <div class="ctrl-row" style="margin-top:6px"><span class="ctrl-label">Turn the copy</span><span class="ctrl-val" id="rpPatchTurnVal">0°</span></div>
     <input type="range" id="rpPatchTurn" min="-180" max="180" step="5" value="0" style="width:100%" title="Line the weave, grain or stripes up with the surface around it">
@@ -99,7 +106,7 @@ export function mountRepairPanel(body) {
     window.FumocaStudioHooks?.setMode?.(b.dataset.rpsel);
     status(b.dataset.rpsel === 'brush-select' ? 'Brush: paint over what should go (Alt paints it back out). Then press a repair.' : b.dataset.rpsel === 'lasso' ? 'Lasso: draw round what should go. Then press a repair.' : 'Box: drag a box over what should go. Then press a repair.', 'ok');
   }));
-  const needsSel = ['#rpFill', '#rpPatchAuto', '#rpPatch', '#rpDeep'];
+  const needsSel = ['#rpFill', '#rpDeep'];
   function refreshSelCount() {
     const s = S(); let n = 0;
     if (s?.selected && s.alive) for (let i = 0; i < s.alive.length; i++) if (s.alive[i] && s.selected[i]) n++;
@@ -224,95 +231,93 @@ export function mountRepairPanel(body) {
     } catch (e) { status(e.message || String(e), 'warn'); }
   });
 
-  // ── Patch: copy a clean area over the selection ──
-  let wantPatch = false, lastPatch = null, patchPreview = null, patchGhost = null;
-  function clearPatchPreview() {
-    if (patchGhost) { patchGhost.parent?.remove(patchGhost); patchGhost.geometry.dispose(); patchGhost.material.dispose(); patchGhost = null; }
-    patchPreview = null;
-    if (body.querySelector('#rpPatchApply')) body.querySelector('#rpPatchApply').disabled = true;
-    if (body.querySelector('#rpPatchCancel')) body.querySelector('#rpPatchCancel').disabled = true;
-  }
-  function showPatchPreview(sel, from, turnDeg) {
-    const s = S();
-    const preview = patchFromSource(s, sel, from, { viewDir: vdir(), turnDeg, heal: q('#rpHeal').checked, dryRun: true });
-    if (!Number.isFinite(preview.score) || !preview.positions?.length) throw new Error('That source overlaps the selected area or cannot cover it. Choose another clean spot.');
-    clearPatchPreview();
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(preview.positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(preview.colors, 3));
-    patchGhost = new THREE.Points(geometry, new THREE.PointsMaterial({ size: 4, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.9, depthTest: false }));
-    patchGhost.renderOrder = 999; patchGhost.name = 'fumoca-repair-patch-preview';
-    (s.points?.parent || window.scene)?.add(patchGhost);
-    if (s.points) { patchGhost.position.copy(s.points.position); patchGhost.quaternion.copy(s.points.quaternion); patchGhost.scale.copy(s.points.scale); }
-    patchPreview = { sel: [...sel], from: [...from], turnDeg };
-    status('Patch preview: inspect the copied surface, adjust rotation if needed, then Apply patch.', 'ok');
-  }
-
+  // ── Patch: independently captured target and source selections ──
+  let targetSelection = null, sourceSelection = null, lastPatch = null, patchPreview = null, patchGhost = null;
   const vpEl = document.getElementById('viewport');
-  const vdir = () => { const c = window.camera; if (!c) return null; const d = new c.position.constructor(); c.getWorldDirection(d); return [d.x, d.y, d.z]; };
-  function setWantPatch(on) {
-    wantPatch = on;
-    q('#rpPatch').textContent = on ? 'Click a clean spot… (Esc cancels)' : '🩹 Patch from… (click one)';
-    if (vpEl) vpEl.style.cursor = on ? 'copy' : '';
+  const vdir = () => { const c=window.camera; if(!c)return null; const d=new c.position.constructor(); c.getWorldDirection(d); return [d.x,d.y,d.z]; };
+  function clearPatchPreview() {
+    if(patchGhost){patchGhost.parent?.remove(patchGhost);patchGhost.geometry.dispose();patchGhost.material.dispose();patchGhost=null;}
+    patchPreview=null; q('#rpPatchApply').disabled=true; q('#rpPatchCancel').disabled=true;
   }
-  function doPatch(sel, from, turnDeg, label = 'Patch') {
-    const s = S();
-    window.beginStudioHistory?.(label);
-    try {
-      const t0 = performance.now();
-      const r = patchFromSource(s, sel, from, { viewDir: vdir(), turnDeg, heal: q('#rpHeal').checked });
-      finish();
-      lastPatch = { sel, from, turnDeg };
-      q('#rpPatchAgain').disabled = false;
-      status(`Patched: removed ${r.removed.toLocaleString()} and copied ${r.copied.toLocaleString()} real splats from the clean spot in ${Math.round(performance.now() - t0)} ms. Use “Turn the copy” to line up the weave, or try another spot. Ctrl+Z undoes.`, 'ok');
-    } catch (e) { window.cancelStudioHistory?.(); throw e; }
+  function setSelection(indices) {
+    const s=S(); if(!s?.selected)return; s.selected.fill(0);
+    for(const i of indices||[])if(s.alive[i])s.selected[i]=1;
+    window.dispatchEvent(new CustomEvent('fumoca:selectionChanged')); window.rebuildGeometry?.();
   }
-  const undo = () => new Promise(res => { document.getElementById('undoBtn')?.click(); setTimeout(res, 120); });
-  q('#rpPatch').addEventListener('click', () => {
-    if (wantPatch) { setWantPatch(false); return; }
-    const s = S(); if (!s?.alive) { status('Load a scan first.', 'warn'); return; }
-    const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box), then press Patch from…', 'warn'); return; }
-    lastPatch = { sel, from: null, turnDeg: +q('#rpPatchTurn').value };
-    setWantPatch(true); status('Now click a clean spot of the same material (as big as the area).');
+  function selectedCentre(indices) {
+    const s=S(), c=[0,0,0]; for(const i of indices)for(let k=0;k<3;k++)c[k]+=s.positions[i*3+k];
+    return c.map(v=>v/indices.length);
+  }
+  function capture(which) {
+    const picked=selectedIdx(); if(picked.length<6){status('Select a visible surface area first (at least 6 splats).','warn');return;}
+    if(which==='target'){
+      targetSelection=[...picked]; sourceSelection=null;
+      q('#rpTargetCount').textContent=targetSelection.length.toLocaleString()+' target splats captured.';
+      q('#rpSourceCount').textContent='No source captured yet.'; q('#rpPatchPreviewBtn').disabled=true;
+      setSelection([]); status('Target locked. Now select clean fabric with Brush, Lasso or Box.','ok');
+    }else{
+      if(!targetSelection){status('Capture the target area first.','warn');return;}
+      sourceSelection=[...picked]; q('#rpSourceCount').textContent=sourceSelection.length.toLocaleString()+' source splats captured.';
+      q('#rpPatchPreviewBtn').disabled=false; setSelection(targetSelection);
+      status('Source locked. Preview the replacement.','ok');
+    }
+  }
+  q('#rpCaptureTarget').addEventListener('click',()=>capture('target'));
+  q('#rpCaptureSource').addEventListener('click',()=>capture('source'));
+  body.querySelectorAll('[data-rpsource]').forEach(b=>b.addEventListener('click',()=>{
+    window.FumocaStudioHooks?.setMode?.(b.dataset.rpsource);
+    status('Select the clean source fabric, then capture the source selection.','ok');
+  }));
+  function showPatchPreview(sel, from, turnDeg, source=null) {
+    const s=S(), preview=patchFromSource(s,sel,from,{viewDir:vdir(),turnDeg,heal:q('#rpHeal').checked,dryRun:true,sourceSelection:source});
+    if(!Number.isFinite(preview.score)||!preview.positions?.length)throw new Error('The source selection is too small or unsuitable. Select a larger, clean, flatter fabric area.');
+    clearPatchPreview(); const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.BufferAttribute(preview.positions,3));
+    geometry.setAttribute('color',new THREE.BufferAttribute(preview.colors,3));
+    patchGhost=new THREE.Points(geometry,new THREE.PointsMaterial({size:4,sizeAttenuation:false,vertexColors:true,transparent:true,opacity:.9,depthTest:false}));
+    patchGhost.renderOrder=999;patchGhost.name='fumoca-repair-patch-preview';
+    (s.points?.parent||window.scene)?.add(patchGhost);
+    if(s.points){patchGhost.position.copy(s.points.position);patchGhost.quaternion.copy(s.points.quaternion);patchGhost.scale.copy(s.points.scale);}
+    patchPreview={sel:[...sel],from:[...from],turnDeg,source:source?[...source]:null};
+    q('#rpPatchApply').disabled=false;q('#rpPatchCancel').disabled=false;
+    status('Preview ready. Inspect the replacement, adjust rotation, then apply.','ok');
+  }
+  function doPatch(sel,from,turnDeg,source=null,label='Patch') {
+    const s=S();window.beginStudioHistory?.(label);
+    try{
+      const r=patchFromSource(s,sel,from,{viewDir:vdir(),turnDeg,heal:q('#rpHeal').checked,sourceSelection:source});
+      finish();lastPatch={sel:[...sel],from:[...from],turnDeg,source:source?[...source]:null};
+      q('#rpPatchAgain').disabled=false;
+      status('Applied: removed '+r.removed.toLocaleString()+' target splats and copied '+r.copied.toLocaleString()+' source splats. Ctrl+Z undoes.','ok');
+    }catch(e){window.cancelStudioHistory?.();throw e;}
+  }
+  q('#rpPatchPreviewBtn').addEventListener('click',()=>{
+    try{if(!targetSelection?.length)throw new Error('Capture the target first.');if(!sourceSelection?.length)throw new Error('Capture a clean source first.');
+      showPatchPreview(targetSelection,selectedCentre(sourceSelection),+q('#rpPatchTurn').value,sourceSelection);
+    }catch(e){status(e.message||String(e),'warn');}
   });
-  vpEl?.addEventListener('pointerdown', (ev) => {
-    if (!wantPatch || ev.button !== 0) return;
-    ev.stopPropagation(); ev.preventDefault();
-    const h = window.FumocaPickSplat?.(ev.clientX, ev.clientY);
-    if (!h?.point) { status('Click right on the surface.', 'warn'); return; }
-    setWantPatch(false);
-    try { showPatchPreview(lastPatch.sel, [h.point.x, h.point.y, h.point.z], +q('#rpPatchTurn').value); }
-    catch (e) { status(e.message || String(e), 'warn'); }
-  }, true);
-  window.addEventListener('keydown', (ev) => { if (wantPatch && ev.key === 'Escape') { setWantPatch(false); status('Patch cancelled.'); } });
-  q('#rpPatchAuto').addEventListener('click', async () => {
-    const s = S(); if (!s?.alive) { status('Load a scan first.', 'warn'); return; }
-    const sel = selectedIdx(); if (sel.length < 3) { status('Select what should go first (brush, lasso or box).', 'warn'); return; }
-    const btn = q('#rpPatchAuto'); btn.disabled = true; status('Looking for the best clean spot of the same surface…');
-    await new Promise(r => setTimeout(r, 30));
-    try { const best = findPatchSource(s, sel, { viewDir: vdir() }); lastPatch = { sel, from: best.from, turnDeg: +q('#rpPatchTurn').value }; showPatchPreview(sel, best.from, +q('#rpPatchTurn').value); }
-    catch (e) { status(e.message || String(e), 'warn'); }
-    finally { btn.disabled = false; }
+  q('#rpPatchAuto').addEventListener('click',async()=>{
+    if(!targetSelection?.length){status('Capture the target area first.','warn');return;}
+    const b=q('#rpPatchAuto');b.disabled=true;status('Finding a clean source…');
+    try{const best=findPatchSource(S(),targetSelection,{viewDir:vdir()});showPatchPreview(targetSelection,best.from,+q('#rpPatchTurn').value,null);}
+    catch(e){status(e.message||String(e),'warn');}finally{b.disabled=false;}
   });
-  q('#rpPatchTurn').addEventListener('input', (e) => {
-    q('#rpPatchTurnVal').textContent = e.target.value + '°';
-    if (patchPreview) { try { showPatchPreview(patchPreview.sel, patchPreview.from, +e.target.value); } catch (err) { clearPatchPreview(); status(err.message || String(err), 'warn'); } }
+  q('#rpPatchTurn').addEventListener('input',e=>{
+    q('#rpPatchTurnVal').textContent=e.target.value+'°';
+    if(patchPreview)try{showPatchPreview(patchPreview.sel,patchPreview.from,+e.target.value,patchPreview.source);}catch(err){clearPatchPreview();status(err.message||String(err),'warn');}
   });
-  q('#rpPatchTurn').addEventListener('change', () => { if (patchPreview) showPatchPreview(patchPreview.sel, patchPreview.from, +q('#rpPatchTurn').value); });
-  q('#rpPatchApply').addEventListener('click', () => {
-    if (!patchPreview) return;
-    const p = patchPreview; clearPatchPreview();
-    try { doPatch(p.sel, p.from, p.turnDeg, 'Patch'); } catch (err) { status(err.message || String(err), 'warn'); }
+  q('#rpPatchApply').addEventListener('click',()=>{
+    if(!patchPreview)return;const v=patchPreview;clearPatchPreview();
+    try{doPatch(v.sel,v.from,v.turnDeg,v.source,'Patch');}catch(e){status(e.message||String(e),'warn');}
   });
-  q('#rpPatchCancel').addEventListener('click', () => { clearPatchPreview(); status('Patch preview cancelled. The scan is unchanged.'); });
-  q('#rpPatchAgain').addEventListener('click', async () => {
-    if (!lastPatch?.from) return;
-    await undo();
-    for (const i of lastPatch.sel) if (S().alive[i]) S().selected[i] = 1;
-    window.rebuildGeometry?.();
-    clearPatchPreview(); setWantPatch(true); status('Click another clean spot.');
+  q('#rpPatchCancel').addEventListener('click',()=>{clearPatchPreview();status('Preview cancelled. Scan unchanged.');});
+  q('#rpPatchAgain').addEventListener('click',()=>{
+    if(!lastPatch)return;targetSelection=[...lastPatch.sel];sourceSelection=null;setSelection(targetSelection);
+    q('#rpTargetCount').textContent=targetSelection.length.toLocaleString()+' target splats captured.';
+    q('#rpSourceCount').textContent='Choose and capture another source.';q('#rpPatchPreviewBtn').disabled=true;
+    clearPatchPreview();status('Target restored. Select another clean source area.','ok');
   });
-  window.FumocaRepairPatch = { patch: (from, turnDeg = 0) => doPatch(selectedIdx(), from, turnDeg), auto: () => q('#rpPatchAuto').click() };
+  window.FumocaRepairPatch={patch:(from,turnDeg=0)=>doPatch(selectedIdx(),from,turnDeg),auto:()=>q('#rpPatchAuto').click()};
 
   // ── Clone Stamp ──
   let stamping = false, source = null, offset = null, lastStamp = null, wantSource = false, down = false;
