@@ -793,7 +793,16 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
   // only the source's outer layer
   const aTol = Math.max(sp * 3, A.surf.residual * 3);
-  const srcIdx = A.idx.filter(i => { if (sourceSet && !sourceSet.has(i)) return false; const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
+  // Never let the automatic source neighbourhood include splats that are
+  // themselves part of the target cleanup mask. Exclude them before coverage
+  // scoring instead of rejecting the entire candidate because a broad source
+  // radius happens to touch the target boundary.
+  const targetSourceGuard = new Set(target);
+  const srcIdx = A.idx.filter(i => {
+    if (targetSourceGuard.has(i) || (sourceSet && !sourceSet.has(i))) return false;
+    const [u, v, w] = A.surf.uv(P(S, i));
+    return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5;
+  });
   if (srcIdx.length < 6) throw new Error('The captured source does not contain enough splats on one clean surface. Select a slightly larger fabric area.');
   // Map the captured source footprint in its own fitted surface coordinates
   // directly into the captured target footprint. A rigid 3D rotation followed by
