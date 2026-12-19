@@ -837,7 +837,7 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   for (const i of target) { S.alive[i] = 0; if (S.selected) S.selected[i] = 0; }
   for (const i of sel) if (S.selected) S.selected[i] = 0;
   const oldN = S.alive.length;
-  const copied = appendCopies(S, keep, Float32Array.from(pos), { turn, select: false });
+  const copied = appendCopies(S, keep, Float32Array.from(pos), { select: false });
   if (heal) for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + offset[k]));
   S.attrVersion = (S.attrVersion || 0) + 1;
   return { removed: target.length, copied, healed: offset };
