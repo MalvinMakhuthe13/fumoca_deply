@@ -770,45 +770,39 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const aTol = Math.max(sp * 3, A.surf.residual * 3);
   const srcIdx = A.idx.filter(i => { if (sourceSet && !sourceSet.has(i)) return false; const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
   if (srcIdx.length < 6) throw new Error('The captured source does not contain enough splats on one clean surface. Select a slightly larger fabric area.');
-  // Match the selected source footprint to the target footprint. A raw rigid copy
-  // only works when both selections happen to have the same physical size.
-  const srcDists = srcIdx.map(i => Math.hypot(...sub(P(S, i), aBase))).sort((a, b) => a - b);
-  const srcExtent = Math.max(srcDists[Math.floor(srcDists.length * 0.95)] || 0, sp * 3);
-  const fitScale = Math.max(0.5, Math.min(2, ext / srcExtent));
-  // source → target: turn the source normal onto the target normal, then the chosen turn about it
-  const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
-  // Match the two captured footprints independently along the target surface axes.
-  // A logo target is often tall/narrow while the clean fabric selection is wider;
-  // a single radial scale leaves much of the copy outside the removal mask.
-  const bounds = (points) => {
-    const uv = points.map(p => { const d = sub(p, tBase); return [dot(d, surf.t1), dot(d, surf.t2)]; });
-    return [0, 1].map(k => {
-      const vals = uv.map(v => v[k]);
-      return [Math.min(...vals), Math.max(...vals)];
-    });
-  };
-  const targetBounds = bounds(sel.filter(i => S.alive[i]).map(i => P(S, i)));
-  const rotatedSource = srcIdx.map(i => rotVec(turn, sub(P(S, i), aBase)));
-  const sourceBounds = [0, 1].map(k => {
-    const vals = rotatedSource.map(d => dot(d, k === 0 ? surf.t1 : surf.t2));
-    return [Math.min(...vals), Math.max(...vals)];
-  });
-  const axisScale = [0, 1].map(k => {
-    const targetSpan = targetBounds[k][1] - targetBounds[k][0];
-    const sourceSpan = sourceBounds[k][1] - sourceBounds[k][0];
-    return sourceSpan > 1e-9 ? Math.max(0.25, Math.min(4, targetSpan / sourceSpan)) : fitScale;
-  });
+  // Map the captured source footprint in its own fitted surface coordinates
+  // directly into the captured target footprint. A rigid 3D rotation followed by
+  // a target-plane projection is unstable on curved surfaces: the source and
+  // target tangent frames can differ, pushing every copied point outside the
+  // target mask. Surface-UV mapping preserves the selected texture patch while
+  // bending it onto the target's fitted curved surface.
+  const targetUV = footprint.map(i => surf.uv(P(S, i)));
+  const sourceUV = srcIdx.map(i => A.surf.uv(P(S, i)));
+  const bounds2 = (uv) => [
+    Math.min(...uv.map(p => p[0])), Math.max(...uv.map(p => p[0])),
+    Math.min(...uv.map(p => p[1])), Math.max(...uv.map(p => p[1]))
+  ];
+  const tb = bounds2(targetUV), sb = bounds2(sourceUV);
+  const targetSpanU = Math.max(tb[1] - tb[0], sp * 2);
+  const targetSpanV = Math.max(tb[3] - tb[2], sp * 2);
+  const sourceSpanU = Math.max(sb[1] - sb[0], sp * 2);
+  const sourceSpanV = Math.max(sb[3] - sb[2], sp * 2);
+  const targetCentreU = (tb[0] + tb[1]) * 0.5;
+  const targetCentreV = (tb[2] + tb[3]) * 0.5;
+  const heightScale = Math.max(0.5, Math.min(2, Math.sqrt((targetSpanU * targetSpanV) / (sourceSpanU * sourceSpanV))));
+  const angle = turnDeg * Math.PI / 180, cs = Math.cos(angle), sn = Math.sin(angle);
   const pos = [], keep = [];
   const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
   for (let sourceIndex = 0; sourceIndex < srcIdx.length; sourceIndex++) {
-    const i = srcIdx[sourceIndex], d = rotatedSource[sourceIndex];
-    const du = dot(d, surf.t1) * axisScale[0], dv = dot(d, surf.t2) * axisScale[1], dn = dot(d, tN) * fitScale;
-    const mapped = [0, 1, 2].map(k => surf.t1[k] * du + surf.t2[k] * dv + tN[k] * dn);
-    let p = [tBase[0] + mapped[0], tBase[1] + mapped[1], tBase[2] + mapped[2]];
-    // bend onto the target surface (keep the splat's height above its own surface)
-    const [su, sv, sw] = A.surf.uv(P(S, i)), lift = sw - A.surf.h(su, sv);
-    const [pu, pv2] = surf.uv(p), onT = surf.at(pu, pv2), nT = surf.normalAt(pu, pv2), sgn = dot(nT, tN) < 0 ? -1 : 1;
-    p = [onT[0] + nT[0] * lift * sgn, onT[1] + nT[1] * lift * sgn, onT[2] + nT[2] * lift * sgn];
+    const i = srcIdx[sourceIndex], [su, sv, sw] = sourceUV[sourceIndex];
+    let nu = (su - (sb[0] + sb[1]) * 0.5) / sourceSpanU;
+    let nv = (sv - (sb[2] + sb[3]) * 0.5) / sourceSpanV;
+    const ru = nu * cs - nv * sn, rv = nu * sn + nv * cs;
+    const u = targetCentreU + ru * targetSpanU;
+    const v = targetCentreV + rv * targetSpanV;
+    const onTarget = surf.at(u, v), normal = surf.normalAt(u, v);
+    const lift = (sw - A.surf.h(su, sv)) * heightScale;
+    const p = onTarget.map((value, k) => value + normal[k] * lift);
     if (!inArea(p)) continue;
     keep.push(i); pos.push(...p);
   }
