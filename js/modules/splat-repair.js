@@ -778,10 +778,19 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // bending it onto the target's fitted curved surface.
   const targetUV = footprint.map(i => surf.uv(P(S, i)));
   const sourceUV = srcIdx.map(i => A.surf.uv(P(S, i)));
-  const bounds2 = (uv) => [
-    Math.min(...uv.map(p => p[0])), Math.max(...uv.map(p => p[0])),
-    Math.min(...uv.map(p => p[1])), Math.max(...uv.map(p => p[1]))
-  ];
+  // Iterate instead of spreading into Math.min/Math.max: real scans can
+  // contain hundreds of thousands of selected splats, exceeding the engine's
+  // function-argument limit and aborting Preview before any geometry is shown.
+  const bounds2 = (uv) => {
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (const p of uv) {
+      if (p[0] < minU) minU = p[0];
+      if (p[0] > maxU) maxU = p[0];
+      if (p[1] < minV) minV = p[1];
+      if (p[1] > maxV) maxV = p[1];
+    }
+    return [minU, maxU, minV, maxV];
+  };
   const tb = bounds2(targetUV), sb = bounds2(sourceUV);
   const targetSpanU = Math.max(tb[1] - tb[0], sp * 2);
   const targetSpanV = Math.max(tb[3] - tb[2], sp * 2);
