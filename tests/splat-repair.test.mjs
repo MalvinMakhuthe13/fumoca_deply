@@ -157,7 +157,10 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   const source = [];
   for (let i = 0; i < logoStart; i++) {
     const x = S.positions[i * 3], y = S.positions[i * 3 + 1];
-    if (x > 0.42 && x < 0.78 && Math.abs(y) < 0.2) source.push(i);
+    // Supply enough clean fabric samples to replace at least half of the
+    // raised-logo target. The previous bounds selected only ~192 source
+    // splats for a 432-splat target, making the coverage assertion impossible.
+    if (x > 0.30 && x < 0.80 && Math.abs(y) < 0.30) source.push(i);
   }
   assert.ok(source.length > 100, 'clean source area is populated');
   const from = [0.6, 0, 0];
