@@ -197,8 +197,17 @@ export function appendCopies(S, src, pos, { turn = null, select = true, colorJit
   }
   // a hint of variation so copied texture doesn't read as an obvious repeat
   if (colorJitter && S.colors?.length === (oldN + add) * 3) for (let k = 0; k < add; k++) { const j = (r() - 0.5) * colorJitter; for (let c = 0; c < 3; c++) { const o = (oldN + k) * 3 + c; S.colors[o] = Math.min(1, Math.max(0, S.colors[o] + j)); } }
-  // view-dependent colour (SH) channels
-  if (S.shCoefficients && typeof S.shCoefficients === 'object') {
+  // view-dependent colour (SH) channels. Studio can hold SH either as
+  // named per-channel arrays or as one interleaved typed array with shAttributes.
+  if (TYPED(S.shCoefficients) && S.shAttributes?.length && S.shCoefficients.length === oldN * S.shAttributes.length) {
+    const stride = S.shAttributes.length, arr = S.shCoefficients, out = new arr.constructor((oldN + add) * stride);
+    out.set(arr);
+    for (let k = 0; k < add; k++) {
+      const from = src[k] * stride, to = (oldN + k) * stride;
+      for (let j = 0; j < stride; j++) out[to + j] = arr[from + j];
+    }
+    S.shCoefficients = out;
+  } else if (S.shCoefficients && typeof S.shCoefficients === 'object') {
     const sh = {};
     for (const [name, arr] of Object.entries(S.shCoefficients)) {
       if (!TYPED(arr) || arr.length !== oldN) { sh[name] = arr; continue; }
