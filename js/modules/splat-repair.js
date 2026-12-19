@@ -763,11 +763,34 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const fitScale = Math.max(0.5, Math.min(2, ext / srcExtent));
   // source → target: turn the source normal onto the target normal, then the chosen turn about it
   const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
+  // Match the two captured footprints independently along the target surface axes.
+  // A logo target is often tall/narrow while the clean fabric selection is wider;
+  // a single radial scale leaves much of the copy outside the removal mask.
+  const bounds = (points) => {
+    const uv = points.map(p => { const d = sub(p, tBase); return [dot(d, surf.t1), dot(d, surf.t2)]; });
+    return [0, 1].map(k => {
+      const vals = uv.map(v => v[k]);
+      return [Math.min(...vals), Math.max(...vals)];
+    });
+  };
+  const targetBounds = bounds(sel.filter(i => S.alive[i]).map(i => P(S, i)));
+  const rotatedSource = srcIdx.map(i => rotVec(turn, sub(P(S, i), aBase)));
+  const sourceBounds = [0, 1].map(k => {
+    const vals = rotatedSource.map(d => dot(d, k === 0 ? surf.t1 : surf.t2));
+    return [Math.min(...vals), Math.max(...vals)];
+  });
+  const axisScale = [0, 1].map(k => {
+    const targetSpan = targetBounds[k][1] - targetBounds[k][0];
+    const sourceSpan = sourceBounds[k][1] - sourceBounds[k][0];
+    return sourceSpan > 1e-9 ? Math.max(0.25, Math.min(4, targetSpan / sourceSpan)) : fitScale;
+  });
   const pos = [], keep = [];
   const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
-  for (const i of srcIdx) {
-    const d = rotVec(turn, sub(P(S, i), aBase)).map(v => v * fitScale);
-    let p = [tBase[0] + d[0], tBase[1] + d[1], tBase[2] + d[2]];
+  for (let sourceIndex = 0; sourceIndex < srcIdx.length; sourceIndex++) {
+    const i = srcIdx[sourceIndex], d = rotatedSource[sourceIndex];
+    const du = dot(d, surf.t1) * axisScale[0], dv = dot(d, surf.t2) * axisScale[1], dn = dot(d, tN) * fitScale;
+    const mapped = [0, 1, 2].map(k => surf.t1[k] * du + surf.t2[k] * dv + tN[k] * dn);
+    let p = [tBase[0] + mapped[0], tBase[1] + mapped[1], tBase[2] + mapped[2]];
     // bend onto the target surface (keep the splat's height above its own surface)
     const [su, sv, sw] = A.surf.uv(P(S, i)), lift = sw - A.surf.h(su, sv);
     const [pu, pv2] = surf.uv(p), onT = surf.at(pu, pv2), nT = surf.normalAt(pu, pv2), sgn = dot(nT, tN) < 0 ? -1 : 1;
