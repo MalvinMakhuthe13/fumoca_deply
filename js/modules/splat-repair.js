@@ -927,7 +927,7 @@ export function findPatchSource(S, sel, { viewDir = null } = {}) {
   for (const i of free) { const [u, v] = surf.uv(P(S, i)); const key = gk(Math.floor(u / gc), Math.floor(v / gc)); if (!fgrid.has(key)) fgrid.set(key, i); }
   let best = null;
   const mplan = planSurfaceFill(S, sel, { ring: 0.6, viewDir });
-  for (const k of [1.4, 1.9, 2.5]) for (let a = 0; a < 16; a++) {
+  for (const k of [2.0, 2.5, 3.0, 3.5]) for (let a = 0; a < 16; a++) {
     const ang = a / 16 * Math.PI * 2, u = tu + Math.cos(ang) * ext * k, v = tv + Math.sin(ang) * ext * k;
     const i = fgrid.get(gk(Math.floor(u / gc), Math.floor(v / gc))); if (i == null) continue;
     const from = P(S, i);
