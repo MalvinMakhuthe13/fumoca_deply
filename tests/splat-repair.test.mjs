@@ -10,10 +10,13 @@ function makeS(list) {
     positions: new Float32Array(n * 3), colors: new Float32Array(n * 3), opacity: new Float32Array(n).fill(0.9),
     scale: new Float32Array(n).fill(0.01), scaleXYZ: new Float32Array(n * 3).fill(0.01), rotation: new Float32Array(n * 4),
     alive: new Uint8Array(n).fill(1), selected: new Uint8Array(n), paintColors: new Float32Array(n * 3).fill(-1),
-    shCoefficients: { f_rest_0: new Float32Array(n) }, layers: [{ id: 'L1', mask: new Uint8Array(n).fill(1) }],
+    shCoefficients: { f_dc_0: new Float32Array(n), f_dc_1: new Float32Array(n), f_dc_2: new Float32Array(n), f_rest_0: new Float32Array(n) }, layers: [{ id: 'L1', mask: new Uint8Array(n).fill(1) }],
     documentModel: { gaussianIds: Uint32Array.from({ length: n }, (_, i) => i + 1), nextGaussianId: n + 1 },
   };
-  list.forEach((s, i) => { S.positions.set(s.p, i * 3); S.colors.set(s.c, i * 3); S.rotation[i * 4] = 1; S.shCoefficients.f_rest_0[i] = s.sh ?? 0.25; });
+  list.forEach((s, i) => {
+    S.positions.set(s.p, i * 3); S.colors.set(s.c, i * 3); S.rotation[i * 4] = 1; S.shCoefficients.f_rest_0[i] = s.sh ?? 0.25;
+    for (let k = 0; k < 3; k++) S.shCoefficients[`f_dc_${k}`][i] = (s.c[k] - 0.5) / 0.28209479177387814;
+  });
   return S;
 }
 const live = (S) => { const o = []; for (let i = 0; i < S.alive.length; i++) if (S.alive[i]) o.push(i); return o; };
@@ -207,6 +210,11 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
     if (theta > 0.48 && theta < 0.82 && y > -0.25 && y < 0.25) source.push(i);
   }
   assert.ok(target.length > 250 && source.length > 100, 'curved cap has populated target and source selections');
+  // Make the clean source slightly cooler/darker than the target rim so the
+  // healing path must update both the stored colour and the renderer's SH DC.
+  for (const i of source) { S.colors[i * 3] = 0.48; S.colors[i * 3 + 1] = 0.53; S.colors[i * 3 + 2] = 0.57;
+    for (let k = 0; k < 3; k++) S.shCoefficients[`f_dc_${k}`][i] = (S.colors[i * 3 + k] - 0.5) / 0.28209479177387814;
+  }
   const beforeSource = source.map(i => S.alive[i]);
   const from = source.reduce((p, i) => [p[0] + S.positions[i * 3] / source.length, p[1] + S.positions[i * 3 + 1] / source.length, p[2] + S.positions[i * 3 + 2] / source.length], [0, 0, 0]);
   const preview = R.patchFromSource(S, target, from, { dryRun: true, sourceSelection: source });
@@ -222,7 +230,19 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   let worst = 0;
   for (const i of copied) worst = Math.max(worst, Math.abs(Math.hypot(S.positions[i * 3], S.positions[i * 3 + 2]) - radius));
   assert.ok(worst < 0.025, 'replacement follows the cap curvature: ' + worst);
-  console.log(`  curved cap patch: −${applied.removed} +${applied.copied}, surface error ${worst.toFixed(4)}`);
+  let rotated = 0, shConsistent = 0;
+  for (const i of copied) {
+    const q = S.rotation.subarray(i * 4, i * 4 + 4);
+    near(Math.hypot(...q), 1, 1e-4, 'copied Gaussian orientation stays normalized');
+    if (Math.abs(q[1]) + Math.abs(q[2]) > 0.02) rotated++;
+    for (let k = 0; k < 3; k++) {
+      const decoded = 0.5 + S.shCoefficients[`f_dc_${k}`][i] * 0.28209479177387814;
+      if (Math.abs(decoded - S.colors[i * 3 + k]) < 1e-4) shConsistent++;
+    }
+  }
+  assert.ok(rotated > copied.length * 0.25, 'copied Gaussian orientations turn with the curved target surface');
+  assert.ok(shConsistent >= copied.length * 3 * 0.95, 'healed patch colour is also written into SH DC for the photoreal renderer');
+  console.log(`  curved cap patch: −${applied.removed} +${applied.copied}, surface error ${worst.toFixed(4)}, oriented ${rotated}, SH colour synced`);
 }
 
 console.log('splat-repair: all tests passed');
