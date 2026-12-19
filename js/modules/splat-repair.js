@@ -197,8 +197,17 @@ export function appendCopies(S, src, pos, { turn = null, select = true, colorJit
   }
   // a hint of variation so copied texture doesn't read as an obvious repeat
   if (colorJitter && S.colors?.length === (oldN + add) * 3) for (let k = 0; k < add; k++) { const j = (r() - 0.5) * colorJitter; for (let c = 0; c < 3; c++) { const o = (oldN + k) * 3 + c; S.colors[o] = Math.min(1, Math.max(0, S.colors[o] + j)); } }
-  // view-dependent colour (SH) channels
-  if (S.shCoefficients && typeof S.shCoefficients === 'object') {
+  // view-dependent colour (SH) channels. Studio can hold SH either as
+  // named per-channel arrays or as one interleaved typed array with shAttributes.
+  if (TYPED(S.shCoefficients) && S.shAttributes?.length && S.shCoefficients.length === oldN * S.shAttributes.length) {
+    const stride = S.shAttributes.length, arr = S.shCoefficients, out = new arr.constructor((oldN + add) * stride);
+    out.set(arr);
+    for (let k = 0; k < add; k++) {
+      const from = src[k] * stride, to = (oldN + k) * stride;
+      for (let j = 0; j < stride; j++) out[to + j] = arr[from + j];
+    }
+    S.shCoefficients = out;
+  } else if (S.shCoefficients && typeof S.shCoefficients === 'object') {
     const sh = {};
     for (const [name, arr] of Object.entries(S.shCoefficients)) {
       if (!TYPED(arr) || arr.length !== oldN) { sh[name] = arr; continue; }
@@ -393,9 +402,25 @@ function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c
 function surfacePatch(S, grid, p, r, sp) {
   const near = nearIndices(S, grid, p, r);
   if (near.length < 6) return null;
-  const surf = fitSurface(near.map(i => P(S, i)), Math.max(sp * 1.5, r * 0.04), { curved: false });
-  if (!surf) return null;
-  const keep = near.filter(i => Math.abs(dot(sub(P(S, i), surf.c), surf.n)) < Math.max(sp * 3, r * 0.2));
+  const tol = Math.max(sp * 1.5, r * 0.04);
+  // First isolate the local surface with a robust plane. Fitting a curve to
+  // every nearby point can bend the source frame toward a second surface
+  // (e.g. cap lining, table, or wall) and make valid clone candidates vanish.
+  const plane = fitSurface(near.map(i => P(S, i)), tol, { curved: false });
+  if (!plane) return null;
+  const keep = near.filter(i => Math.abs(dot(sub(P(S, i), plane.c), plane.n)) < Math.max(sp * 3, r * 0.2));
+  if (keep.length < 6) return null;
+  // Refit only the isolated outer-surface samples with a gentle quadratic.
+  // This captures cap/fabric curvature without letting nearby geometry tilt it.
+  const curved = fitSurface(keep.map(i => P(S, i)), tol, { curved: true });
+  let sag = 0;
+  if (curved && curved.inliers >= Math.max(6, keep.length * 0.45)) {
+    for (const i of keep) { const [u, v] = plane.uv(P(S, i)); sag = Math.max(sag, Math.abs(curved.h(...curved.uv(P(S, i)).slice(0, 2)) - plane.h(u, v))); }
+  }
+  // Keep genuinely planar fabric on the stable plane fit. Activate the curve
+  // only when the measured bow is larger than point noise, avoiding a noisy
+  // quadratic fit from changing the source footprint on flat walls/tables.
+  const surf = curved && curved.inliers >= Math.max(6, keep.length * 0.45) && sag > sp * 0.35 && sag < r * 0.25 ? curved : plane;
   return { idx: keep, n: surf.n, c: surf.c, surf };
 }
 
@@ -674,7 +699,8 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
   const sp = spacingOf(S, around) || rad / 40;
   // fit the surface the selection is ON (a logo sits on the outer fabric, a hole's edge
   // on the surface), not whatever layer is most common around it (a cap's lining)
-  const fitPts = (sel.length >= 30 ? sel : [...sel, ...around]).map(i => P(S, i));
+  // Fit the underlying material surface from the unselected neighbourhood. A logo, decal or raised sticker can sit above the fabric; fitting the selected points would fit the defect itself and leave its splats behind.
+  const fitPts = around.map(i => P(S, i));
   const surf = fitSurface(fitPts, Math.max(sp * 1.5, rad * 0.02), { seed: 11 });
   if (!surf) throw new Error('Could not find the surface around the selection.');
   // the outer side: the surface normal points at the camera
@@ -685,6 +711,11 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
   // texture bounds (uv) around the selection, with a margin of real surface for the fill to learn from
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (const i of band) { const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+  // Include the captured target's projection even when its splats sit above the
+  // fitted fabric shell (raised embroidery, decals and thick printed logos).
+  // Otherwise none of those selected points enter the surface band, selCell stays
+  // empty, and the patch mask has zero area: preview produces no replacement.
+  for (const i of sel) { if (!S.alive[i]) continue; const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
   let cell = sp * 0.9;
   if ((u1 - u0) / cell > maxCells || (v1 - v0) / cell > maxCells) cell = Math.max(u1 - u0, v1 - v0) / maxCells;
   const W = Math.max(8, Math.ceil((u1 - u0) / cell)), H = Math.max(8, Math.ceil((v1 - v0) / cell));
@@ -697,6 +728,15 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
     if (selSet.has(i)) { selCell[ci] = 1; continue; }
     const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1;
     acc[ci * 4] += S.colors[i * 3] * a; acc[ci * 4 + 1] += S.colors[i * 3 + 1] * a; acc[ci * 4 + 2] += S.colors[i * 3 + 2] * a; acc[ci * 4 + 3] += a;
+  }
+  // Mark the target by projecting every captured target splat onto the fitted
+  // underlying surface. Raised logo splats may be absent from the surface band,
+  // so relying only on selSet.has(i) in the band loop loses the target footprint.
+  for (const i of sel) {
+    if (!S.alive[i]) continue;
+    const [u, v] = surf.uv(P(S, i));
+    const x = Math.floor((u - u0) / cell), y = Math.floor((v - v0) / cell);
+    if (x >= 0 && y >= 0 && x < W && y < H) selCell[y * W + x] = 1;
   }
   // a selected cell is filled; so is an empty cell the selection encloses (a hole)
   // a logo's soft edge reaches a little past what was selected
@@ -724,39 +764,103 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
  * the surface and turned by `turnDeg` about the surface normal.
  * Returns { removed, copied }.
  */
-export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, ring = 0.6, heal = true, plan: given = null, dryRun = false } = {}) {
+export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, ring = 0.6, heal = true, plan: given = null, dryRun = false, sourceSelection = null } = {}) {
   if (!sel?.length) throw new Error('Select what should go first.');
   const plan = given || planSurfaceFill(S, sel, { ring, viewDir });
   const { surf, band, cellOf, mask, sp } = plan;
   // the target area: every outer-surface splat in the (slightly grown) masked cells
-  const target = band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; });
+  // Always remove the exact captured target splats, even when a raised logo/decal sits outside the fitted fabric shell. Also remove outer-surface splats in the grown mask to clear its halo.
+  const target = [...new Set([...band.filter(i => { const ci = cellOf.get(i); return ci != null && mask[ci]; }), ...sel.filter(i => S.alive[i])])];
   const tc = centroid(S, target.length ? target : sel);
   const [tu, tv] = surf.uv(tc), tBase = surf.at(tu, tv);
   let tN = surf.normalAt(tu, tv); if (viewDir && dot(tN, viewDir) > 0) tN = tN.map(x => -x);
-  // the area's size from where 95 % of it is (a lasso can catch a few stray floaters)
-  const dists = target.map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
+  // Size the replacement from the user's actual target footprint, not the
+  // grown cleanup halo. The halo is intentionally wider for removal, but using
+  // it to size the copied patch can make a valid nearby source look overlapping
+  // and can shrink the copied footprint until the preview is empty.
+  const footprint = sel.filter(i => S.alive[i]);
+  const dists = (footprint.length ? footprint : target)
+    .map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
   const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
   // the source surface around `from`, as large as the target
-  const grid = buildGrid(S, ext / 4);
-  const A = surfacePatch(S, grid, from, ext * 1.25, sp);
+  const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
+  const sourceLive = sourceSet ? sourceSelection.filter(i => S.alive[i]) : [];
+  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext * 1.25;
+  const grid = buildGrid(S, Math.max(ext / 4, sp * 2));
+  const A = surfacePatch(S, grid, from, Math.max(ext * 1.25, sourceRadius * 1.15), sp);
   if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
   const [au, av] = A.surf.uv(from), aBase = A.surf.at(au, av);
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
   // only the source's outer layer
   const aTol = Math.max(sp * 3, A.surf.residual * 3);
-  const srcIdx = A.idx.filter(i => { const [u, v, w] = A.surf.uv(P(S, i)); return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5; });
-  // source → target: turn the source normal onto the target normal, then the chosen turn about it
-  const turnN = turnBetween(aN, tN), spin = axisAngle(tN, turnDeg * Math.PI / 180), turn = qmul(spin, turnN);
-  const pos = [], keep = [];
+  // Never let the automatic source neighbourhood include splats that are
+  // themselves part of the target cleanup mask. Exclude them before coverage
+  // scoring instead of rejecting the entire candidate because a broad source
+  // radius happens to touch the target boundary.
+  const targetSourceGuard = new Set(target);
+  const srcIdx = A.idx.filter(i => {
+    if (targetSourceGuard.has(i) || (sourceSet && !sourceSet.has(i))) return false;
+    const [u, v, w] = A.surf.uv(P(S, i));
+    return Math.abs(w - A.surf.h(u, v)) < aTol * 3.5;
+  });
+  if (srcIdx.length < 6) throw new Error('The captured source does not contain enough splats on one clean surface. Select a slightly larger fabric area.');
+  // Map the captured source footprint in its own fitted surface coordinates
+  // directly into the captured target footprint. A rigid 3D rotation followed by
+  // a target-plane projection is unstable on curved surfaces: the source and
+  // target tangent frames can differ, pushing every copied point outside the
+  // target mask. Surface-UV mapping preserves the selected texture patch while
+  // bending it onto the target's fitted curved surface.
+  const targetUV = footprint.map(i => surf.uv(P(S, i)));
+  const sourceUV = srcIdx.map(i => A.surf.uv(P(S, i)));
+  // Iterate instead of spreading into Math.min/Math.max: real scans can
+  // contain hundreds of thousands of selected splats, exceeding the engine's
+  // function-argument limit and aborting Preview before any geometry is shown.
+  const bounds2 = (uv) => {
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (const p of uv) {
+      if (p[0] < minU) minU = p[0];
+      if (p[0] > maxU) maxU = p[0];
+      if (p[1] < minV) minV = p[1];
+      if (p[1] > maxV) maxV = p[1];
+    }
+    return [minU, maxU, minV, maxV];
+  };
+  const tb = bounds2(targetUV), sb = bounds2(sourceUV);
+  const targetSpanU = Math.max(tb[1] - tb[0], sp * 2);
+  const targetSpanV = Math.max(tb[3] - tb[2], sp * 2);
+  const sourceSpanU = Math.max(sb[1] - sb[0], sp * 2);
+  const sourceSpanV = Math.max(sb[3] - sb[2], sp * 2);
+  const targetCentreU = (tb[0] + tb[1]) * 0.5;
+  const targetCentreV = (tb[2] + tb[3]) * 0.5;
+  const heightScale = Math.max(0.5, Math.min(2, Math.sqrt((targetSpanU * targetSpanV) / (sourceSpanU * sourceSpanV))));
+  const angle = turnDeg * Math.PI / 180, cs = Math.cos(angle), sn = Math.sin(angle);
+  const pos = [], keep = [], turns = [];
   const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
-  for (const i of srcIdx) {
-    const d = rotVec(turn, sub(P(S, i), aBase));
-    let p = [tBase[0] + d[0], tBase[1] + d[1], tBase[2] + d[2]];
-    // bend onto the target surface (keep the splat's height above its own surface)
-    const [su, sv, sw] = A.surf.uv(P(S, i)), lift = sw - A.surf.h(su, sv);
-    const [pu, pv2] = surf.uv(p), onT = surf.at(pu, pv2), nT = surf.normalAt(pu, pv2), sgn = dot(nT, tN) < 0 ? -1 : 1;
-    p = [onT[0] + nT[0] * lift * sgn, onT[1] + nT[1] * lift * sgn, onT[2] + nT[2] * lift * sgn];
+  for (let sourceIndex = 0; sourceIndex < srcIdx.length; sourceIndex++) {
+    const i = srcIdx[sourceIndex], [su, sv, sw] = sourceUV[sourceIndex];
+    let nu = (su - (sb[0] + sb[1]) * 0.5) / sourceSpanU;
+    let nv = (sv - (sb[2] + sb[3]) * 0.5) / sourceSpanV;
+    const ru = nu * cs - nv * sn, rv = nu * sn + nv * cs;
+    const u = targetCentreU + ru * targetSpanU;
+    const v = targetCentreV + rv * targetSpanV;
+    const onTarget = surf.at(u, v), normal0 = surf.normalAt(u, v);
+    const lift = (sw - A.surf.h(su, sv)) * heightScale;
+    const p = onTarget.map((value, k) => value + normal0[k] * lift);
     if (!inArea(p)) continue;
+    // The position is mapped in surface UV, so the Gaussian's covariance must
+    // be mapped through the same local source→target surface frames. Copying
+    // only the centre leaves its ellipsoid facing the source patch; on curved
+    // objects that makes the replacement look detached or float above fabric.
+    let sourceNormal = A.surf.normalAt(su, sv);
+    if (dot(sourceNormal, aN) < 0) sourceNormal = sourceNormal.map(x => -x);
+    let targetNormal = normal0;
+    if (dot(targetNormal, tN) < 0) targetNormal = targetNormal.map(x => -x);
+    const baseTurn = turnBetween(sourceNormal, targetNormal);
+    let sourceTangent = rotVec(baseTurn, A.surf.t1);
+    sourceTangent = norm(sub(sourceTangent, targetNormal.map(x => x * dot(sourceTangent, targetNormal))));
+    let targetTangent = norm(sub(surf.t1, targetNormal.map(x => x * dot(surf.t1, targetNormal))));
+    const twist = Math.atan2(dot(targetNormal, cross(sourceTangent, targetTangent)), dot(sourceTangent, targetTangent));
+    turns.push(qmul(axisAngle(targetNormal, twist + angle), baseTurn));
     keep.push(i); pos.push(...p);
   }
   if (keep.length < 6) throw new Error('The clean spot is too small or too far round a corner: pick a flatter, bigger clean area.');
@@ -764,16 +868,22 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // Compare the plain surface just outside the area with what the copy brings to that same border.
   const rim = band.filter(i => { const ci = cellOf.get(i); if (ci == null || mask[ci]) return false; return Math.hypot(...sub(P(S, i), tBase)) < ext * 1.35; });
   const mean = (idx) => { const m = [0, 0, 0]; for (const i of idx) for (let k = 0; k < 3; k++) m[k] += S.colors[i * 3 + k]; return m.map(v => v / Math.max(1, idx.length)); };
-  const sd = (idx, m) => Math.sqrt(idx.reduce((a, i) => a + [0, 1, 2].reduce((b, k) => b + (S.colors[i * 3 + k] - m[k]) ** 2, 0), 0) / Math.max(1, idx.length * 3));
-  const tMean = mean(rim), sMean = mean(keep);
-  const offset = heal ? tMean.map((v, k) => v - sMean[k]) : [0, 0, 0];
+  const channelStd = (idx, m) => [0, 1, 2].map(k => Math.sqrt(idx.reduce((a, i) => a + (S.colors[i * 3 + k] - m[k]) ** 2, 0) / Math.max(1, idx.length)));
+  const tMean = rim.length >= 6 ? mean(rim) : mean(keep), sMean = mean(keep);
+  const tStd = channelStd(rim.length >= 6 ? rim : keep, tMean), sStd = channelStd(keep, sMean);
+  // Match both colour balance and local contrast. A constant RGB offset fixes
+  // the average but leaves a dark/light source patch visibly different. The
+  // bounded per-channel transfer preserves the source fabric texture without
+  // amplifying noise or clipping the copied detail.
+  const colourGain = heal ? tStd.map((v, k) => Math.max(0.55, Math.min(1.8, v / Math.max(sStd[k], 0.025)))) : [1, 1, 1];
+  const mapColour = (rgb) => rgb.map((v, k) => heal ? Math.max(0, Math.min(1, tMean[k] + (v - sMean[k]) * colourGain[k])) : v);
   if (dryRun) {
     { const tSet0 = new Set(target); if (keep.filter(i => tSet0.has(i)).length > keep.length * 0.02 || Math.hypot(...sub(aBase, tBase)) < ext * 1.1) return { score: Infinity, n: 0 }; }
     const sdev = sd(keep, sMean), rimDev = sd(rim, tMean);
     // a good spot: same colour as around the area, no more busy than the surface around it
     // and as dense as what it replaces (thinner shows the inside through)
     const thin = Math.max(0, 1 - keep.length / Math.max(1, target.length));
-    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length, positions: Float32Array.from(pos), colors: Float32Array.from(keep.flatMap(i => [0, 1, 2].map(k => Math.min(1, Math.max(0, S.colors[i * 3 + k] + offset[k]))))) };
+    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length, positions: Float32Array.from(pos), colors: Float32Array.from(keep.flatMap(i => mapColour([S.colors[i * 3], S.colors[i * 3 + 1], S.colors[i * 3 + 2]]))) };
   }
   // the overlap must not be the area itself
   const tSet = new Set(target);
@@ -781,10 +891,28 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   for (const i of target) { S.alive[i] = 0; if (S.selected) S.selected[i] = 0; }
   for (const i of sel) if (S.selected) S.selected[i] = 0;
   const oldN = S.alive.length;
-  const copied = appendCopies(S, keep, Float32Array.from(pos), { turn, select: false });
-  if (heal) for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + offset[k]));
+  const copied = appendCopies(S, keep, Float32Array.from(pos), { turn: turns, select: false });
+  if (heal) {
+    const C0 = 0.28209479177387814, sh = S.shCoefficients, attrs = S.shAttributes;
+    for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) {
+      const original = S.colors[r * 3 + k];
+      const adjusted = Math.max(0, Math.min(1, tMean[k] + (original - sMean[k]) * colourGain[k]));
+      const delta = adjusted - original;
+      S.colors[r * 3 + k] = adjusted;
+      // The photoreal renderer evaluates SH, not just S.colors. Shift its DC
+      // term by the exact same per-splat correction or the preview and render
+      // disagree and the copied patch retains the source's original colour.
+      const name = `f_dc_${k}`;
+      if (sh && ArrayBuffer.isView(sh) && Array.isArray(attrs)) {
+        const j = attrs.indexOf(name);
+        if (j >= 0) sh[r * attrs.length + j] += delta / C0;
+      } else if (sh?.[name] && ArrayBuffer.isView(sh[name])) {
+        sh[name][r] += delta / C0;
+      }
+    }
+  }
   S.attrVersion = (S.attrVersion || 0) + 1;
-  return { removed: target.length, copied, healed: offset };
+  return { removed: target.length, copied, healed: { mean: tMean.map((v, k) => v - sMean[k]), gain: colourGain } };
 }
 function axisAngle(axis, rad) { const n = Math.hypot(...axis) || 1, s = Math.sin(rad / 2); return [Math.cos(rad / 2), axis[0] / n * s, axis[1] / n * s, axis[2] / n * s]; }
 function qmul(a, b) { return [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]]; }
@@ -804,19 +932,25 @@ export function findPatchSource(S, sel, { viewDir = null } = {}) {
   const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
   // points of the plain surface to try (snap to a real splat near each)
   const free = band.filter(i => { const ci = cellOf.get(i); return ci != null && !mask[ci]; });
-  const fgrid = new Map(), gk = (a, b) => a * 100003 + b, gc = ext / 3;
-  for (const i of free) { const [u, v] = surf.uv(P(S, i)); const key = gk(Math.floor(u / gc), Math.floor(v / gc)); if (!fgrid.has(key)) fgrid.set(key, i); }
+  // Candidate source centres come from actual free surface splats. The old
+  // single-cell lookup often landed on a bin edge or too close to the target,
+  // causing every candidate to overlap and the auto-source search to fail.
+  const candidateBins = new Map();
+  for (const i of free) {
+    const [u, v] = surf.uv(P(S, i)), du = u - tu, dv = v - tv;
+    const distance = Math.hypot(du, dv), ratio = distance / Math.max(ext, 1e-9);
+    if (ratio < 2.8 || ratio > 4.5) continue;
+    const angleBin = Math.floor((Math.atan2(dv, du) + Math.PI) / (Math.PI * 2) * 16) % 16;
+    const radiusBin = Math.round(ratio * 2), key = radiusBin * 16 + angleBin;
+    if (!candidateBins.has(key)) candidateBins.set(key, i);
+  }
   let best = null;
   const mplan = planSurfaceFill(S, sel, { ring: 0.6, viewDir });
-  for (const k of [1.4, 1.9, 2.5]) for (let a = 0; a < 16; a++) {
-    const ang = a / 16 * Math.PI * 2, u = tu + Math.cos(ang) * ext * k, v = tv + Math.sin(ang) * ext * k;
-    const i = fgrid.get(gk(Math.floor(u / gc), Math.floor(v / gc))); if (i == null) continue;
+  for (const i of candidateBins.values()) {
     const from = P(S, i);
-    for (const turnDeg of [0]) {
-      let r; try { r = patchFromSource(S, sel, from, { viewDir, turnDeg, plan: mplan, dryRun: true }); } catch (_) { continue; }
-      if (r.n < target.length * 0.5) continue;
-      if (!best || r.score < best.score) best = { from, turnDeg, score: r.score };
-    }
+    let r; try { r = patchFromSource(S, sel, from, { viewDir, plan: mplan, dryRun: true }); } catch (_) { continue; }
+    if (r.n < target.length * 0.5) continue;
+    if (!best || r.score < best.score) best = { from, turnDeg: 0, score: r.score };
   }
   if (!best) throw new Error('No clean spot of the same surface around it: click one yourself.');
   return best;
