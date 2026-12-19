@@ -280,7 +280,7 @@ export function mountRepairPanel(body) {
     if(s.points){patchGhost.position.copy(s.points.position);patchGhost.quaternion.copy(s.points.quaternion);patchGhost.scale.copy(s.points.scale);}
     patchPreview={sel:[...sel],from:[...from],turnDeg,source:source?[...source]:null};
     q('#rpPatchApply').disabled=false;q('#rpPatchCancel').disabled=false;
-    status('Preview ready. Inspect the replacement, adjust rotation, then apply.','ok');
+    status('Preview ready: '+(preview.positions.length/3).toLocaleString()+' copied splats mapped into '+sel.length.toLocaleString()+' target splats. Inspect the fabric, adjust rotation if needed, then Apply.','ok');
   }
   function doPatch(sel,from,turnDeg,source=null,label='Patch') {
     const s=S();window.beginStudioHistory?.(label);
