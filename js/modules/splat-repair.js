@@ -785,9 +785,9 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // the source surface around `from`, as large as the target
   const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
   const sourceLive = sourceSet ? sourceSelection.filter(i => S.alive[i]) : [];
-  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext;
+  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext * 1.25;
   const grid = buildGrid(S, Math.max(ext / 4, sp * 2));
-  const A = surfacePatch(S, grid, from, Math.max(ext, sourceRadius * 1.15), sp);
+  const A = surfacePatch(S, grid, from, Math.max(ext * 1.25, sourceRadius * 1.15), sp);
   if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
   const [au, av] = A.surf.uv(from), aBase = A.surf.at(au, av);
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
@@ -939,7 +939,7 @@ export function findPatchSource(S, sel, { viewDir = null } = {}) {
   for (const i of free) {
     const [u, v] = surf.uv(P(S, i)), du = u - tu, dv = v - tv;
     const distance = Math.hypot(du, dv), ratio = distance / Math.max(ext, 1e-9);
-    if (ratio < 2.0 || ratio > 4.5) continue;
+    if (ratio < 2.8 || ratio > 4.5) continue;
     const angleBin = Math.floor((Math.atan2(dv, du) + Math.PI) / (Math.PI * 2) * 16) % 16;
     const radiusBin = Math.round(ratio * 2), key = radiusBin * 16 + angleBin;
     if (!candidateBins.has(key)) candidateBins.set(key, i);
