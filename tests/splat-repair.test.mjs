@@ -242,6 +242,10 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   }
   assert.ok(rotated > copied.length * 0.25, 'copied Gaussian orientations turn with the curved target surface');
   assert.ok(shConsistent >= copied.length * 3 * 0.95, 'healed patch colour is also written into SH DC for the photoreal renderer');
+  const copiedMean = [0, 1, 2].map(k => copied.reduce((sum, i) => sum + S.colors[i * 3 + k], 0) / copied.length);
+  assert.ok(copiedMean.every((v, k) => Math.abs(v - [0.68, 0.69, 0.66][k]) < 0.08),
+    'healed curved-cap patch matches the surrounding fabric colour, not the darker source patch: ' + copiedMean.map(v => v.toFixed(3)));
+
   console.log(`  curved cap patch: −${applied.removed} +${applied.copied}, surface error ${worst.toFixed(4)}, oriented ${rotated}, SH colour synced`);
 }
 
