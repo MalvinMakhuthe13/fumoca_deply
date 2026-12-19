@@ -735,8 +735,13 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const tc = centroid(S, target.length ? target : sel);
   const [tu, tv] = surf.uv(tc), tBase = surf.at(tu, tv);
   let tN = surf.normalAt(tu, tv); if (viewDir && dot(tN, viewDir) > 0) tN = tN.map(x => -x);
-  // the area's size from where 95 % of it is (a lasso can catch a few stray floaters)
-  const dists = target.map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
+  // Size the replacement from the user's actual target footprint, not the
+  // grown cleanup halo. The halo is intentionally wider for removal, but using
+  // it to size the copied patch can make a valid nearby source look overlapping
+  // and can shrink the copied footprint until the preview is empty.
+  const footprint = sel.filter(i => S.alive[i]);
+  const dists = (footprint.length ? footprint : target)
+    .map(i => Math.hypot(...sub(P(S, i), tBase))).sort((a, b) => a - b);
   const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
   // the source surface around `from`, as large as the target
   const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
