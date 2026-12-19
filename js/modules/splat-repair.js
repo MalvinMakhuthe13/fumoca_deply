@@ -413,7 +413,14 @@ function surfacePatch(S, grid, p, r, sp) {
   // Refit only the isolated outer-surface samples with a gentle quadratic.
   // This captures cap/fabric curvature without letting nearby geometry tilt it.
   const curved = fitSurface(keep.map(i => P(S, i)), tol, { curved: true });
-  const surf = curved && curved.inliers >= Math.max(6, keep.length * 0.45) ? curved : plane;
+  let sag = 0;
+  if (curved && curved.inliers >= Math.max(6, keep.length * 0.45)) {
+    for (const i of keep) { const [u, v] = plane.uv(P(S, i)); sag = Math.max(sag, Math.abs(curved.h(...curved.uv(P(S, i)).slice(0, 2)) - plane.h(u, v))); }
+  }
+  // Keep genuinely planar fabric on the stable plane fit. Activate the curve
+  // only when the measured bow is larger than point noise, avoiding a noisy
+  // quadratic fit from changing the source footprint on flat walls/tables.
+  const surf = curved && curved.inliers >= Math.max(6, keep.length * 0.45) && sag > sp * 0.35 && sag < r * 0.25 ? curved : plane;
   return { idx: keep, n: surf.n, c: surf.c, surf };
 }
 
