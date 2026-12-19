@@ -686,6 +686,11 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
   // texture bounds (uv) around the selection, with a margin of real surface for the fill to learn from
   let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
   for (const i of band) { const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+  // Include the captured target's projection even when its splats sit above the
+  // fitted fabric shell (raised embroidery, decals and thick printed logos).
+  // Otherwise none of those selected points enter the surface band, selCell stays
+  // empty, and the patch mask has zero area: preview produces no replacement.
+  for (const i of sel) { if (!S.alive[i]) continue; const [u, v] = surf.uv(P(S, i)); if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
   let cell = sp * 0.9;
   if ((u1 - u0) / cell > maxCells || (v1 - v0) / cell > maxCells) cell = Math.max(u1 - u0, v1 - v0) / maxCells;
   const W = Math.max(8, Math.ceil((u1 - u0) / cell)), H = Math.max(8, Math.ceil((v1 - v0) / cell));
@@ -698,6 +703,15 @@ export function planSurfaceFill(S, sel, { ring = 1.5, viewDir = null, maxCells =
     if (selSet.has(i)) { selCell[ci] = 1; continue; }
     const a = S.opacity ? Math.max(0.05, S.opacity[i]) : 1;
     acc[ci * 4] += S.colors[i * 3] * a; acc[ci * 4 + 1] += S.colors[i * 3 + 1] * a; acc[ci * 4 + 2] += S.colors[i * 3 + 2] * a; acc[ci * 4 + 3] += a;
+  }
+  // Mark the target by projecting every captured target splat onto the fitted
+  // underlying surface. Raised logo splats may be absent from the surface band,
+  // so relying only on selSet.has(i) in the band loop loses the target footprint.
+  for (const i of sel) {
+    if (!S.alive[i]) continue;
+    const [u, v] = surf.uv(P(S, i));
+    const x = Math.floor((u - u0) / cell), y = Math.floor((v - v0) / cell);
+    if (x >= 0 && y >= 0 && x < W && y < H) selCell[y * W + x] = 1;
   }
   // a selected cell is filled; so is an empty cell the selection encloses (a hole)
   // a logo's soft edge reaches a little past what was selected
