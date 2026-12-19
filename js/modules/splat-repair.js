@@ -402,7 +402,7 @@ function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c
 function surfacePatch(S, grid, p, r, sp) {
   const near = nearIndices(S, grid, p, r);
   if (near.length < 6) return null;
-  const surf = fitSurface(near.map(i => P(S, i)), Math.max(sp * 1.5, r * 0.04), { curved: false });
+  const surf = fitSurface(near.map(i => P(S, i)), Math.max(sp * 1.5, r * 0.04), { curved: true });
   if (!surf) return null;
   const keep = near.filter(i => Math.abs(dot(sub(P(S, i), surf.c), surf.n)) < Math.max(sp * 3, r * 0.2));
   return { idx: keep, n: surf.n, c: surf.c, surf };
@@ -843,16 +843,22 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // Compare the plain surface just outside the area with what the copy brings to that same border.
   const rim = band.filter(i => { const ci = cellOf.get(i); if (ci == null || mask[ci]) return false; return Math.hypot(...sub(P(S, i), tBase)) < ext * 1.35; });
   const mean = (idx) => { const m = [0, 0, 0]; for (const i of idx) for (let k = 0; k < 3; k++) m[k] += S.colors[i * 3 + k]; return m.map(v => v / Math.max(1, idx.length)); };
-  const sd = (idx, m) => Math.sqrt(idx.reduce((a, i) => a + [0, 1, 2].reduce((b, k) => b + (S.colors[i * 3 + k] - m[k]) ** 2, 0), 0) / Math.max(1, idx.length * 3));
-  const tMean = mean(rim), sMean = mean(keep);
-  const offset = heal ? tMean.map((v, k) => v - sMean[k]) : [0, 0, 0];
+  const channelStd = (idx, m) => [0, 1, 2].map(k => Math.sqrt(idx.reduce((a, i) => a + (S.colors[i * 3 + k] - m[k]) ** 2, 0) / Math.max(1, idx.length)));
+  const tMean = rim.length >= 6 ? mean(rim) : mean(keep), sMean = mean(keep);
+  const tStd = channelStd(rim.length >= 6 ? rim : keep, tMean), sStd = channelStd(keep, sMean);
+  // Match both colour balance and local contrast. A constant RGB offset fixes
+  // the average but leaves a dark/light source patch visibly different. The
+  // bounded per-channel transfer preserves the source fabric texture without
+  // amplifying noise or clipping the copied detail.
+  const colourGain = heal ? tStd.map((v, k) => Math.max(0.55, Math.min(1.8, v / Math.max(sStd[k], 0.025)))) : [1, 1, 1];
+  const mapColour = (rgb) => rgb.map((v, k) => heal ? Math.max(0, Math.min(1, tMean[k] + (v - sMean[k]) * colourGain[k])) : v);
   if (dryRun) {
     { const tSet0 = new Set(target); if (keep.filter(i => tSet0.has(i)).length > keep.length * 0.02 || Math.hypot(...sub(aBase, tBase)) < ext * 1.1) return { score: Infinity, n: 0 }; }
     const sdev = sd(keep, sMean), rimDev = sd(rim, tMean);
     // a good spot: same colour as around the area, no more busy than the surface around it
     // and as dense as what it replaces (thinner shows the inside through)
     const thin = Math.max(0, 1 - keep.length / Math.max(1, target.length));
-    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length, positions: Float32Array.from(pos), colors: Float32Array.from(keep.flatMap(i => [0, 1, 2].map(k => Math.min(1, Math.max(0, S.colors[i * 3 + k] + offset[k]))))) };
+    return { score: Math.hypot(...tMean.map((v, k) => v - sMean[k])) * 2 + Math.max(0, sdev - rimDev * 1.15) * 3 + thin * 0.5, n: keep.length, positions: Float32Array.from(pos), colors: Float32Array.from(keep.flatMap(i => mapColour([S.colors[i * 3], S.colors[i * 3 + 1], S.colors[i * 3 + 2]]))) };
   }
   // the overlap must not be the area itself
   const tSet = new Set(target);
@@ -864,10 +870,13 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   if (heal) {
     const C0 = 0.28209479177387814, sh = S.shCoefficients, attrs = S.shAttributes;
     for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) {
-      const delta = offset[k];
-      S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + delta));
+      const original = S.colors[r * 3 + k];
+      const adjusted = Math.max(0, Math.min(1, tMean[k] + (original - sMean[k]) * colourGain[k]));
+      const delta = adjusted - original;
+      S.colors[r * 3 + k] = adjusted;
       // The photoreal renderer evaluates SH, not just S.colors. Shift its DC
-      // term by the same amount or the live patch keeps the source lighting.
+      // term by the exact same per-splat correction or the preview and render
+      // disagree and the copied patch retains the source's original colour.
       const name = `f_dc_${k}`;
       if (sh && ArrayBuffer.isView(sh) && Array.isArray(attrs)) {
         const j = attrs.indexOf(name);
@@ -878,7 +887,7 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
     }
   }
   S.attrVersion = (S.attrVersion || 0) + 1;
-  return { removed: target.length, copied, healed: offset };
+  return { removed: target.length, copied, healed: { mean: tMean.map((v, k) => v - sMean[k]), gain: colourGain } };
 }
 function axisAngle(axis, rad) { const n = Math.hypot(...axis) || 1, s = Math.sin(rad / 2); return [Math.cos(rad / 2), axis[0] / n * s, axis[1] / n * s, axis[2] / n * s]; }
 function qmul(a, b) { return [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]]; }
