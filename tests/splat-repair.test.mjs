@@ -149,7 +149,9 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   const logoStart = L.length;
   for (let i = 0; i < 24; i++) for (let j = 0; j < 18; j++) {
     const x = (i / 24 - 0.5) * 0.34, y = (j / 18 - 0.5) * 0.24;
-    L.push({ p: [x, y, 0.025], c: [0.1, 0.8, 0.1] });
+    // Deliberately lift the logo beyond the fitted outer-fabric shell so the
+    // regression proves target UV projection, not accidental band inclusion.
+    L.push({ p: [x, y, 0.25], c: [0.1, 0.8, 0.1] });
   }
   const S = makeS(L);
   const target = [];
