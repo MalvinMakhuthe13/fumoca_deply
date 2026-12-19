@@ -785,9 +785,9 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   // the source surface around `from`, as large as the target
   const sourceSet = sourceSelection?.length ? new Set(sourceSelection) : null;
   const sourceLive = sourceSet ? sourceSelection.filter(i => S.alive[i]) : [];
-  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext * 1.25;
+  const sourceRadius = sourceLive.length ? sourceLive.reduce((m, i) => Math.max(m, Math.hypot(...sub(P(S, i), from))), 0) : ext;
   const grid = buildGrid(S, Math.max(ext / 4, sp * 2));
-  const A = surfacePatch(S, grid, from, Math.max(ext * 1.25, sourceRadius * 1.15), sp);
+  const A = surfacePatch(S, grid, from, Math.max(ext, sourceRadius * 1.15), sp);
   if (!A || A.idx.length < 12) throw new Error('Click right on a clean part of the surface to copy from.');
   const [au, av] = A.surf.uv(from), aBase = A.surf.at(au, av);
   let aN = A.surf.normalAt(au, av); if (viewDir && dot(aN, viewDir) > 0) aN = aN.map(x => -x); else if (!viewDir && dot(aN, tN) < 0) aN = aN.map(x => -x);
@@ -923,19 +923,25 @@ export function findPatchSource(S, sel, { viewDir = null } = {}) {
   const ext = Math.max(dists[Math.floor(dists.length * 0.95)] || 0, sp * 3);
   // points of the plain surface to try (snap to a real splat near each)
   const free = band.filter(i => { const ci = cellOf.get(i); return ci != null && !mask[ci]; });
-  const fgrid = new Map(), gk = (a, b) => a * 100003 + b, gc = ext / 3;
-  for (const i of free) { const [u, v] = surf.uv(P(S, i)); const key = gk(Math.floor(u / gc), Math.floor(v / gc)); if (!fgrid.has(key)) fgrid.set(key, i); }
+  // Candidate source centres come from actual free surface splats. The old
+  // single-cell lookup often landed on a bin edge or too close to the target,
+  // causing every candidate to overlap and the auto-source search to fail.
+  const candidateBins = new Map();
+  for (const i of free) {
+    const [u, v] = surf.uv(P(S, i)), du = u - tu, dv = v - tv;
+    const distance = Math.hypot(du, dv), ratio = distance / Math.max(ext, 1e-9);
+    if (ratio < 2.0 || ratio > 4.5) continue;
+    const angleBin = Math.floor((Math.atan2(dv, du) + Math.PI) / (Math.PI * 2) * 16) % 16;
+    const radiusBin = Math.round(ratio * 2), key = radiusBin * 16 + angleBin;
+    if (!candidateBins.has(key)) candidateBins.set(key, i);
+  }
   let best = null;
   const mplan = planSurfaceFill(S, sel, { ring: 0.6, viewDir });
-  for (const k of [2.0, 2.5, 3.0, 3.5]) for (let a = 0; a < 16; a++) {
-    const ang = a / 16 * Math.PI * 2, u = tu + Math.cos(ang) * ext * k, v = tv + Math.sin(ang) * ext * k;
-    const i = fgrid.get(gk(Math.floor(u / gc), Math.floor(v / gc))); if (i == null) continue;
+  for (const i of candidateBins.values()) {
     const from = P(S, i);
-    for (const turnDeg of [0]) {
-      let r; try { r = patchFromSource(S, sel, from, { viewDir, turnDeg, plan: mplan, dryRun: true }); } catch (_) { continue; }
-      if (r.n < target.length * 0.5) continue;
-      if (!best || r.score < best.score) best = { from, turnDeg, score: r.score };
-    }
+    let r; try { r = patchFromSource(S, sel, from, { viewDir, plan: mplan, dryRun: true }); } catch (_) { continue; }
+    if (r.n < target.length * 0.5) continue;
+    if (!best || r.score < best.score) best = { from, turnDeg: 0, score: r.score };
   }
   if (!best) throw new Error('No clean spot of the same surface around it: click one yourself.');
   return best;
