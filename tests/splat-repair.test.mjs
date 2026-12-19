@@ -178,4 +178,51 @@ const rnd = (() => { let s = 99; return () => ((s = (s * 1103515245 + 12345) >>>
   console.log(`  raised logo patch: −${applied.removed} +${applied.copied}, captured target fully removed`);
 }
 
+ 
+// 8. Curved cap panel: remove raised embroidery and map a separately selected
+// clean fabric patch from another part of the same curved surface.
+{
+  const L = [], target = [], source = [];
+  const radius = 0.5, targetStart = 0;
+  for (let i = 0; i < 120; i++) {
+    const theta = -0.95 + i / 119 * 1.9;
+    for (let j = 0; j < 70; j++) {
+      const y = -0.7 + j / 69 * 1.4;
+      L.push({ p: [Math.sin(theta) * radius, y, Math.cos(theta) * radius], c: [0.68, 0.69, 0.66] });
+    }
+  }
+  const fabricCount = L.length;
+  // Raised logo over the front centre of the cap.
+  for (let i = 0; i < 22; i++) for (let j = 0; j < 16; j++) {
+    const theta = -0.16 + i / 21 * 0.32, y = -0.15 + j / 15 * 0.30;
+    const r = radius + 0.055;
+    L.push({ p: [Math.sin(theta) * r, y, Math.cos(theta) * r], c: [0.12, 0.72, 0.08] });
+  }
+  const S = makeS(L);
+  for (let i = fabricCount; i < S.alive.length; i++) { S.selected[i] = 1; target.push(i); }
+  // A clean fabric area to the right of the logo, on the same curved panel.
+  for (let i = 0; i < fabricCount; i++) {
+    const x = S.positions[i * 3], y = S.positions[i * 3 + 1], z = S.positions[i * 3 + 2];
+    const theta = Math.atan2(x, z);
+    if (theta > 0.48 && theta < 0.82 && y > -0.25 && y < 0.25) source.push(i);
+  }
+  assert.ok(target.length > 250 && source.length > 100, 'curved cap has populated target and source selections');
+  const beforeSource = source.map(i => S.alive[i]);
+  const from = source.reduce((p, i) => [p[0] + S.positions[i * 3] / source.length, p[1] + S.positions[i * 3 + 1] / source.length, p[2] + S.positions[i * 3 + 2] / source.length], [0, 0, 0]);
+  const preview = R.patchFromSource(S, target, from, { dryRun: true, sourceSelection: source });
+  assert.ok(preview.positions.length / 3 > target.length * 0.25, 'curved source mapping covers a meaningful part of the raised target');
+  assert.ok(target.every(i => S.alive[i]), 'curved preview leaves the target unchanged');
+  const beforeN = S.alive.length;
+  const applied = R.patchFromSource(S, target, from, { sourceSelection: source });
+  assert.ok(applied.removed >= target.length, 'curved raised logo is fully removed');
+  assert.ok(target.every(i => !S.alive[i]), 'no raised logo splat remains');
+  assert.ok(source.every((i, k) => S.alive[i] === beforeSource[k]), 'source fabric remains untouched');
+  const copied = live(S).filter(i => i >= beforeN);
+  assert.equal(copied.length, applied.copied);
+  let worst = 0;
+  for (const i of copied) worst = Math.max(worst, Math.abs(Math.hypot(S.positions[i * 3], S.positions[i * 3 + 2]) - radius));
+  assert.ok(worst < 0.025, 'replacement follows the cap curvature: ' + worst);
+  console.log(`  curved cap patch: −${applied.removed} +${applied.copied}, surface error ${worst.toFixed(4)}`);
+}
+
 console.log('splat-repair: all tests passed');
