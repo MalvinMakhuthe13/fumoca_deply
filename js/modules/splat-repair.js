@@ -800,7 +800,7 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   const targetCentreV = (tb[2] + tb[3]) * 0.5;
   const heightScale = Math.max(0.5, Math.min(2, Math.sqrt((targetSpanU * targetSpanV) / (sourceSpanU * sourceSpanV))));
   const angle = turnDeg * Math.PI / 180, cs = Math.cos(angle), sn = Math.sin(angle);
-  const pos = [], keep = [];
+  const pos = [], keep = [], turns = [];
   const inArea = (p) => { const [u, v] = surf.uv(p); const x = Math.floor((u - plan.u0) / plan.cell), y = Math.floor((v - plan.v0) / plan.cell); return x >= 0 && y >= 0 && x < plan.W && y < plan.H && mask[y * plan.W + x] === 1; };
   for (let sourceIndex = 0; sourceIndex < srcIdx.length; sourceIndex++) {
     const i = srcIdx[sourceIndex], [su, sv, sw] = sourceUV[sourceIndex];
@@ -809,10 +809,24 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
     const ru = nu * cs - nv * sn, rv = nu * sn + nv * cs;
     const u = targetCentreU + ru * targetSpanU;
     const v = targetCentreV + rv * targetSpanV;
-    const onTarget = surf.at(u, v), normal = surf.normalAt(u, v);
+    const onTarget = surf.at(u, v), normal0 = surf.normalAt(u, v);
     const lift = (sw - A.surf.h(su, sv)) * heightScale;
-    const p = onTarget.map((value, k) => value + normal[k] * lift);
+    const p = onTarget.map((value, k) => value + normal0[k] * lift);
     if (!inArea(p)) continue;
+    // The position is mapped in surface UV, so the Gaussian's covariance must
+    // be mapped through the same local source→target surface frames. Copying
+    // only the centre leaves its ellipsoid facing the source patch; on curved
+    // objects that makes the replacement look detached or float above fabric.
+    let sourceNormal = A.surf.normalAt(su, sv);
+    if (dot(sourceNormal, aN) < 0) sourceNormal = sourceNormal.map(x => -x);
+    let targetNormal = normal0;
+    if (dot(targetNormal, tN) < 0) targetNormal = targetNormal.map(x => -x);
+    const baseTurn = turnBetween(sourceNormal, targetNormal);
+    let sourceTangent = rotVec(baseTurn, A.surf.t1);
+    sourceTangent = norm(sub(sourceTangent, targetNormal.map(x => x * dot(sourceTangent, targetNormal))));
+    let targetTangent = norm(sub(surf.t1, targetNormal.map(x => x * dot(surf.t1, targetNormal))));
+    const twist = Math.atan2(dot(targetNormal, cross(sourceTangent, targetTangent)), dot(sourceTangent, targetTangent));
+    turns.push(qmul(axisAngle(targetNormal, twist + angle), baseTurn));
     keep.push(i); pos.push(...p);
   }
   if (keep.length < 6) throw new Error('The clean spot is too small or too far round a corner: pick a flatter, bigger clean area.');
@@ -837,8 +851,23 @@ export function patchFromSource(S, sel, from, { viewDir = null, turnDeg = 0, rin
   for (const i of target) { S.alive[i] = 0; if (S.selected) S.selected[i] = 0; }
   for (const i of sel) if (S.selected) S.selected[i] = 0;
   const oldN = S.alive.length;
-  const copied = appendCopies(S, keep, Float32Array.from(pos), { select: false });
-  if (heal) for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + offset[k]));
+  const copied = appendCopies(S, keep, Float32Array.from(pos), { turn: turns, select: false });
+  if (heal) {
+    const C0 = 0.28209479177387814, sh = S.shCoefficients, attrs = S.shAttributes;
+    for (let r = oldN; r < S.alive.length; r++) for (let k = 0; k < 3; k++) {
+      const delta = offset[k];
+      S.colors[r * 3 + k] = Math.min(1, Math.max(0, S.colors[r * 3 + k] + delta));
+      // The photoreal renderer evaluates SH, not just S.colors. Shift its DC
+      // term by the same amount or the live patch keeps the source lighting.
+      const name = `f_dc_${k}`;
+      if (sh && ArrayBuffer.isView(sh) && Array.isArray(attrs)) {
+        const j = attrs.indexOf(name);
+        if (j >= 0) sh[r * attrs.length + j] += delta / C0;
+      } else if (sh?.[name] && ArrayBuffer.isView(sh[name])) {
+        sh[name][r] += delta / C0;
+      }
+    }
+  }
   S.attrVersion = (S.attrVersion || 0) + 1;
   return { removed: target.length, copied, healed: offset };
 }
