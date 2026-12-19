@@ -402,9 +402,18 @@ function findPatchOffset(S, surf, onSurf, sel, ringUV, cells, step, rad, grid, c
 function surfacePatch(S, grid, p, r, sp) {
   const near = nearIndices(S, grid, p, r);
   if (near.length < 6) return null;
-  const surf = fitSurface(near.map(i => P(S, i)), Math.max(sp * 1.5, r * 0.04), { curved: true });
-  if (!surf) return null;
-  const keep = near.filter(i => Math.abs(dot(sub(P(S, i), surf.c), surf.n)) < Math.max(sp * 3, r * 0.2));
+  const tol = Math.max(sp * 1.5, r * 0.04);
+  // First isolate the local surface with a robust plane. Fitting a curve to
+  // every nearby point can bend the source frame toward a second surface
+  // (e.g. cap lining, table, or wall) and make valid clone candidates vanish.
+  const plane = fitSurface(near.map(i => P(S, i)), tol, { curved: false });
+  if (!plane) return null;
+  const keep = near.filter(i => Math.abs(dot(sub(P(S, i), plane.c), plane.n)) < Math.max(sp * 3, r * 0.2));
+  if (keep.length < 6) return null;
+  // Refit only the isolated outer-surface samples with a gentle quadratic.
+  // This captures cap/fabric curvature without letting nearby geometry tilt it.
+  const curved = fitSurface(keep.map(i => P(S, i)), tol, { curved: true });
+  const surf = curved && curved.inliers >= Math.max(6, keep.length * 0.45) ? curved : plane;
   return { idx: keep, n: surf.n, c: surf.c, surf };
 }
 
