@@ -193,7 +193,7 @@ export function initPresentViewer() {
     // (needs the camera only — locks hold on every renderer, not just Spark)
     if (!viewApplied && !data.tour?.enabled && window._fumocaViewerCamera && window._fumocaViewerControls) {
       viewApplied = true;
-      Promise.all([import('three'), import('./view-settings.js?v=20261216-list02')]).then(([THREE, m]) => {
+      Promise.all([import('three'), import('./view-settings.js?v=20261221-pan01')]).then(([THREE, m]) => {
         const settings = m.viewSettingsFromUrl(location.search, m.normalizeViewSettings(data.view));
         if (!settings) return;
         window._fumocaViewController?.dispose?.();

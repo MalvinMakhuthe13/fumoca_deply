@@ -1162,7 +1162,7 @@ function mountPanel() {
       alert('Present saved for this asset (text + nav). Use Copy viewer link to keep text on the public page.');
     }
     if (act === 'copy') copyViewerLink();
-    if (act === 'devices') { persist(); import('./device-preview.js?v=20261218-devices04').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => alert('Device preview failed: ' + e.message)); }
+    if (act === 'devices') { persist(); import('./device-preview.js?v=20261221-pan01').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => alert('Device preview failed: ' + e.message)); }
     if (act === 'pick') {
       if (!window.FumocaReviewVideo?.pickFromDevice) {
         alert('Review video is not ready. Hard-refresh the editor, then try again.');

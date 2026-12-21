@@ -62,6 +62,22 @@ await new Promise(r => setTimeout(r, 120));
 assert.ok(cam3.position.distanceTo(p1) < 1e-9, 'paused while dragging');
 spinner.dispose();
 
+// Allow panning works on the published Spark viewer, whose Trackball starts with pan speed 0
+{
+  const tb = { target: new V3(), noZoom: false, noRotate: false, noPan: true, noRoll: false, panSpeed: 0, minDistance: 0, maxDistance: Infinity, update() {} };
+  const c2 = { position: new V3(0, 0, 5), up: new V3(0, 1, 0), fov: 50, lookAt() {}, updateProjectionMatrix() {} };
+  const pv = new ViewController(THREE, c2, tb, { allowPan: true });
+  pv.apply();
+  assert.equal(tb.noPan, false); assert.ok(tb.panSpeed > 0, 'pan actually moves');
+  const tb2 = { ...tb, noPan: true, panSpeed: 0 };
+  pv.getControls = () => tb2; pv.enforce();
+  assert.equal(tb2.noPan, false); assert.ok(tb2.panSpeed > 0, 'a swapped-in Trackball gets pan too');
+  const off = { target: new V3(), noPan: false, panSpeed: 0, update() {} };
+  const offVc = new ViewController(THREE, c2, off, { allowPan: false }); offVc.apply(); offVc.dispose();
+  assert.equal(off.noPan, true); assert.equal(off.panSpeed, 0, 'pan stays off when not allowed');
+  pv.dispose();
+}
+
 // capture
 assert.deepEqual(captureView(cam, orbit).position, [0, 1, 4]);
 console.log('view-settings: all tests passed');

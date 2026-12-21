@@ -5,7 +5,8 @@ const LEGACY_SPLATS_URL = 'https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-spla
 let Gaussiannif_files3D = null;
 const loadLegacySplats = async () => (Gaussiannif_files3D ||= await import(LEGACY_SPLATS_URL));
 import * as THREE from 'three';
-import { boxFitDistance } from './view-settings.js?v=20261216-list02';
+import { boxFitDistance } from './view-settings.js?v=20261221-pan01';
+import { fitClipPlanes } from './clip-planes.js?v=20261221-clip01';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
@@ -2179,10 +2180,28 @@ async function mountPublishedSparkPly(url, opts = {}) {
   // Explicitly remove zoom distance clamps for every newly uploaded splat.
   _plyControls.minDistance = 0;
   _plyControls.maxDistance = Infinity;
-  _plyCamera.near = 0.000001;
-  _plyCamera.far = 1e9;
-  _plyCamera.updateProjectionMatrix();
   _plyControls.target.copy(aim); _plyControls.update();
+  // Near / far follow the scene (see clip-planes.js): a fixed 0.000001 .. 1e9
+  // range made the GPU drop every splat more than ~64 units from the camera,
+  // a dark wall the scan slid into while turning or zooming.
+  const sceneClipCenter = new THREE.Vector3(), sceneClipScale = new THREE.Vector3();
+  const fitScenePlanes = () => {
+    let r = radius, at = center;
+    if (_publishedSparkGroup) {
+      _publishedSparkGroup.updateWorldMatrix(true, false);
+      _publishedSparkGroup.getWorldPosition(sceneClipCenter);
+      _publishedSparkGroup.getWorldScale(sceneClipScale);
+      r = radius * Math.max(1, Math.abs(sceneClipScale.x), Math.abs(sceneClipScale.y), Math.abs(sceneClipScale.z));
+      at = sceneClipCenter;
+    }
+    // extra poster subjects sit beside the main scan: count them in
+    for (const entry of posterSubjectMeshes.values()) {
+      if (!entry?.group || entry.status !== 'ready') continue;
+      r = Math.max(r, at.distanceTo(entry.group.getWorldPosition(new THREE.Vector3())) + (entry.radius || 0) * 2);
+    }
+    fitClipPlanes(_plyCamera, _plyControls?.target || aim, r, at);
+  };
+  fitScenePlanes();
   // fitSphere frames whichever camera is registered, so register this one first;
   // it then widens the shot on tall phone screens instead of cropping the sides.
   window._fumocaViewerCamera = _plyCamera; window._fumocaViewerControls = _plyControls;
@@ -2240,6 +2259,7 @@ async function mountPublishedSparkPly(url, opts = {}) {
         if (motion.speed > 0) applyPosterMotionRotation(THREE, entry.group, motion.phase);
       }
     }
+    fitScenePlanes();
     _plyRenderer.render(_plyScene, _plyCamera);
   };
   loop();

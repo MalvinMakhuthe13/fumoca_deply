@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { SplatLighting, normalizeLighting, DEFAULT_LIGHTING, MOODS, moodSettings } from './splat-lighting.js?v=20261217-grade1';
-import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261216-list02';
+import { ViewController, normalizeViewSettings, captureView, DEFAULT_VIEW } from './view-settings.js?v=20261221-pan01';
 import { LIGHT_MOTIONS, motionFromPreset, normalizeLightMotion, LightAnimator, directionToAngles, raySphere } from './light-motion.js';
 
 const row = (id, label, min, max, step, value, fmt = (v) => v) =>
@@ -542,7 +542,7 @@ export function mountLookPanel(container, { onStatus } = {}) {
 
   q('#vwDevices').addEventListener('click', () => {
     window.dispatchEvent(new CustomEvent('fumoca:lookChange'));
-    import('./device-preview.js?v=20261218-devices04').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => status('Device preview failed: ' + e.message));
+    import('./device-preview.js?v=20261221-pan01').then(m => m.openDevicePreview({ presetId: 'phone', landscape: false, mode: 'visitor', refresh: true })).catch(e => status('Device preview failed: ' + e.message));
   });
   let saved = null;
   q('#vwPreview').addEventListener('click', () => {
