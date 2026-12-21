@@ -109,7 +109,13 @@ function setControlFlags(controls, s) {
   if ('noRotate' in controls) controls.noRotate = !rotateOn;
   if ('noPan' in controls) controls.noPan = !panOn;
   if ('noRoll' in controls) controls.noRoll = !rotateOn;
+  // The published (Spark) viewer starts with pan speed 0, so "Allow panning"
+  // did nothing there: give it the usual speed when the owner turns it on.
+  if (panOn && 'panSpeed' in controls && !(controls.panSpeed > 0)) controls.panSpeed = PAN_SPEED;
 }
+
+/** TrackballControls' own default pan speed. */
+export const PAN_SPEED = 0.3;
 
 export class ViewController {
   constructor(THREE, camera, controls, settings, { domElement = null, getControls = null, getCamera = null } = {}) {
@@ -180,6 +186,7 @@ export class ViewController {
     const zoomOn = !(s.lockZoom || s.fixed), rotateOn = !(s.lockRotate || s.fixed), panOn = s.allowPan && !s.fixed;
     const want = { enableZoom: zoomOn, enableRotate: rotateOn, enablePan: panOn, noZoom: !zoomOn, noRotate: !rotateOn, noPan: !panOn, noRoll: !rotateOn };
     for (const [k, v] of Object.entries(want)) if (k in c && c[k] !== v) { c[k] = v; changed = true; }
+    if (panOn && 'panSpeed' in c && !(c.panSpeed > 0)) { c.panSpeed = PAN_SPEED; changed = true; }
     // The owner's own steps, hotspots and tours may fly closer or farther than
     // the visitor's zoom range: a camera move made while nobody is touching
     // the screen is kept, and the range widens to hold it (otherwise the
