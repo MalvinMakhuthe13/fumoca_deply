@@ -12,11 +12,13 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const moduleSource = await readFile(new URL('../../js/modules/spark-gaussian-view.js', import.meta.url), 'utf8');
-const presetSource = await readFile(new URL('../../js/modules/spark-preset.js', import.meta.url), 'utf8');
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 const stubSpark = `
 export class SparkRenderer { constructor(o){ this.opts=o; this.name=''; } dispose(){} }
@@ -80,20 +82,23 @@ window.sparkMeshes = () => scene.children.filter(c => c.name === 'fumoca-spark-s
 window.visibleSpark = () => window.sparkMeshes().filter(m => m.visible && m.ready && !m.disposed).length;
 </script>
 <script type="module">
-import view from '/spark-gaussian-view.js';
+import view from '/js/modules/spark-gaussian-view.js';
 window.view = view;
 window.ready = true;
 </script>`;
 
-const server = http.createServer((req, res) => {
-  if (req.url === '/' ) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(fixture); return; }
-  if (req.url === '/spark-gaussian-view.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(moduleSource); return; }
-  if (req.url === '/spark-preset.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(presetSource); return; }
-  if (req.url === '/stub-spark.js') {
+const server = http.createServer(async (req, res) => {
+  const url = (req.url || '/').split('?')[0];
+  if (url === '/' ) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(fixture); return; }
+  if (url === '/stub-spark.js') {
     if (globalThis.__breakSpark) { res.writeHead(500); res.end('down'); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(stubSpark); return;
   }
-  res.writeHead(404); res.end();
+  const path = normalize(join(ROOT, url.replace(/^\//, '')));
+  if (!path.startsWith(ROOT) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
+  const type = extname(path) === '.js' ? 'text/javascript' : 'application/octet-stream';
+  res.writeHead(200, { 'content-type': type });
+  res.end(await readFile(path));
 });
 const probe = createServer();
 await new Promise(r => probe.listen(0, '127.0.0.1', r));
