@@ -18,6 +18,7 @@ import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
 import { sparkOptions, enableFullSh, applyLodAfterLoad, sparkPixelRatio, applyQualityMode, currentQualityMode } from './spark-preset.js';
+import { detectVerticalConvention, flipPackedPositionsYDownToYUp } from '../studio/orientation.js';
 import './adaptive-presentation.js';
 import './poster-composer.js?v=20261203-effects01';
 import './poster-viewport.js?v=20261203-effects01';
@@ -729,7 +730,7 @@ function detectMediaKind(url, blobType) {
   if (bt === 'image' || /\.(jpe?g|png|webp|gif|bmp|avif)$/.test(clean)) return 'image';
   if (bt === 'nif' || clean.endsWith('.nif') || clean.endsWith('.knif')) return 'nif';
   if (bt === 'ply' || clean.endsWith('.ply')) return 'ply';
-  if (bt === 'splat' || /\.(splat|ksplat|spz)$/.test(clean)) return 'splat';
+  if (bt === 'splat' || /\.(splat|ksplat|spz|sog)$/.test(clean)) return 'splat';
   if (clean.startsWith('blob:')) return bt || 'splat';
   if (clean.includes('.nif')) return 'nif';
   if (clean.includes('.splat')) return 'splat';
@@ -2082,6 +2083,13 @@ async function mountPublishedSparkPly(url, opts = {}) {
     position = _positionsFromPackedSplats(_publishedSparkMesh);
   }
   if (!position?.count) throw new Error('Published Gaussian source has no positions');
+  // Match Studio: COLMAP/OpenCV Y-down scans are flipped upright for the Y-up camera.
+  if (detectVerticalConvention(position.array, null, position.count) === 'y-down') {
+    flipPackedPositionsYDownToYUp(_publishedSparkMesh);
+    const flipped = position.array;
+    for (let i = 0; i < position.count; i++) { flipped[i * 3 + 1] *= -1; flipped[i * 3 + 2] *= -1; }
+    position.needsUpdate = true;
+  }
   const bounds = new THREE.Box3().setFromBufferAttribute(position);
   const center = bounds.getCenter(new THREE.Vector3());
   const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.01);

@@ -192,7 +192,9 @@ const SparkGaussianView = (() => {
     if (_countFor === _originalBytes) return _count;
     const head = new TextDecoder().decode(_originalBytes.subarray(0, Math.min(_originalBytes.length, 4096)));
     const m = head.match(/^element vertex (\d+)\s*$/m);
-    _countFor = _originalBytes; _count = m ? Number(m[1]) : -1;
+    _countFor = _originalBytes;
+    if (m) _count = Number(m[1]);
+    else _count = _mesh?.packedSplats?.numSplats ?? (window.S?.alive?.length ?? -1);
     return _count;
   }
 
@@ -213,8 +215,43 @@ const SparkGaussianView = (() => {
     return state.alive.length + ':' + (h1 >>> 0) + ':' + (h2 >>> 0) + ':' + (state.attrVersion || 0);
   }
 
+  function _encodeStateAsPly(state) {
+    const idx = [];
+    for (let i = 0; i < state.alive.length; i++) if (state.alive[i]) idx.push(i);
+    const props = ['x', 'y', 'z', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'];
+    const header = new TextEncoder().encode(['ply', 'format binary_little_endian 1.0', `element vertex ${idx.length}`,
+      ...props.map((p) => `property float ${p}`), 'end_header', ''].join('\n'));
+    const stride = props.length * 4;
+    const out = new Uint8Array(header.length + idx.length * stride);
+    out.set(header);
+    const dv = new DataView(out.buffer, header.length);
+    const SH_C0 = 0.28209479177387814;
+    idx.forEach((i, row) => {
+      const o = row * stride;
+      const color = [0, 1, 2].map((c) => state.paintColors?.[i * 3 + c] >= 0 ? state.paintColors[i * 3 + c] : (state.colors?.[i * 3 + c] ?? 0.7));
+      const alpha = Math.min(0.9999, Math.max(0.0001, state.opacity?.[i] ?? 1));
+      const scale = [0, 1, 2].map((c) => Math.log(Math.max(1e-7, state.scaleXYZ?.[i * 3 + c] || state.scale?.[i] || 0.01)));
+      const q = state.rotation ? [state.rotation[i * 4], state.rotation[i * 4 + 1], state.rotation[i * 4 + 2], state.rotation[i * 4 + 3]] : [1, 0, 0, 0];
+      const values = [state.positions[i * 3], state.positions[i * 3 + 1], state.positions[i * 3 + 2],
+        (color[0] - 0.5) / SH_C0, (color[1] - 0.5) / SH_C0, (color[2] - 0.5) / SH_C0,
+        Math.log(alpha / (1 - alpha)), ...scale, ...q];
+      for (let k = 0; k < values.length; k++) dv.setFloat32(o + k * 4, Number.isFinite(values[k]) ? values[k] : 0, true);
+    });
+    return out;
+  }
+
   function _makeEditedBytes(state) {
     if (!_originalBytes) throw new Error('Original Gaussian bytes unavailable');
+    try {
+      return _makeEditedBytesFromPly(state);
+    } catch (error) {
+      if (!state?.alive || !state.positions) throw error;
+      console.info('[FUMOCA] Rebuilding Spark source from editor arrays:', error?.message || error);
+      return _encodeStateAsPly(state);
+    }
+  }
+
+  function _makeEditedBytesFromPly(state) {
     const parsed = _parseBinaryPly(_originalBytes);
     if (!state?.alive || state.alive.length !== parsed.count || !state.positions || state.positions.length !== parsed.count*3) {
       throw new Error('Editor arrays do not match the original PLY vertex count');
@@ -594,8 +631,9 @@ const SparkGaussianView = (() => {
           console.info('[FUMOCA] ASCII PLY: Photoreal reads a binary copy of the same splats');
         }
       }
-      if (!bytes || !(S.isGaussianPly || S.fileType === 'splat' || /\.splat$/i.test(name))) {
-        console.warn('[FUMOCA] Spark requires original Gaussian PLY or SPLAT bytes.');
+      const sparkOk = S.isGaussianPly || ['splat', 'spz', 'sog', 'ksplat', 'ply'].includes(S.fileType) || /\.(splat|spz|sog|ksplat|ply)$/i.test(name);
+      if (!bytes || !sparkOk) {
+        console.warn('[FUMOCA] Spark requires original Gaussian PLY, SPLAT, SPZ, SOG or KSPLAT bytes.');
         return false;
       }
       _originalBytes = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice ? bytes.slice(0) : bytes);
