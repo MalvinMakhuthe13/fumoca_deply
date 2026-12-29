@@ -99,6 +99,7 @@ for (const required of [
 // and physics silently fall back (the server answers with an HTML page).
 for (const lib of [
   "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js",
+  "vendor/fumoca-spark/index.js",
   "vendor/three/0.180.0/build/three.module.js",
   "vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"
 ]) {

@@ -66,7 +66,7 @@ export async function mountLocalGaussianPreview(host, sourceBytes, fileName = 'l
     import('@sparkjsdev/spark'),
   ]);
   host.replaceChildren();
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x05070b, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -94,6 +94,7 @@ export async function mountLocalGaussianPreview(host, sourceBytes, fileName = 'l
     fileBytes: bytes,
     fileName,
     enableLod: false,
+    maxSh: 3,
     onLoad: () => console.info('[DevicePreview] Local Gaussian PLY decoded:', fileName),
   });
   mesh.name = 'fumoca-device-preview-local-splat';
