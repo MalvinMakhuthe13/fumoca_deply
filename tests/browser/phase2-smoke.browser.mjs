@@ -113,6 +113,7 @@ try {
       const n = window.FumocaSparkGaussian?.getMesh?.()?.packedSplats?.numSplats || 0;
       return n > 0 && window.FumocaSparkGaussian?.isEnabled?.();
     }, null, { timeout: 60000 }).then(() => true, () => false);
+    await page.waitForFunction(() => (window.scene?.getObjectByName?.('fumoca-spark-renderer')?.activeSplats || 0) > 0, null, { timeout: 30000 }).catch(() => {});
     await page.waitForTimeout(1500);
     const info = await page.evaluate(() => ({
       splats: window.FumocaSparkGaussian?.getMesh?.()?.packedSplats?.numSplats || 0,
@@ -125,7 +126,7 @@ try {
     if (/skeleton/i.test(info.status)) failures.push(`studio: status overwritten after load: ${info.status}`);
     if (errors.length) failures.push('studio errors:\n' + errors.join('\n'));
     const html = await page.content();
-    if (!html.includes('/vendor/sparkjsdev-spark/2.5.0/')) failures.push('studio: importmap is not Spark 2.5.0');
+    if (!html.includes('/vendor/fumoca-spark/index.js')) failures.push('studio: importmap is not FUMOCA Spark');
     await page.close();
   }
 
@@ -148,6 +149,7 @@ try {
       const loading = overlay && !overlay.classList.contains('hidden') && getComputedStyle(overlay).display !== 'none';
       return n > 0 && !loading;
     }, null, { timeout: 60000 }).then(() => true, () => false);
+    await page.waitForFunction(() => (window._fumocaPublishedSpark?.activeSplats || 0) > 0, null, { timeout: 30000 }).catch(() => {});
     await page.waitForTimeout(1500);
     const info = await page.evaluate(() => ({
       splats: window._fumocaPublishedSparkMesh?.packedSplats?.numSplats || 0,

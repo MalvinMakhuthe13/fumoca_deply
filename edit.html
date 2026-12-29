@@ -8,13 +8,14 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Oxanium:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Bebas+Neue&family=Cormorant+Garamond:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!-- config.js MUST load before any ES modules so window.FUMOCA_CONFIG is set -->
 <script src="config.js"></script>
-<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js","@dimforge/rapier3d-compat":"/vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"}}</script>
+<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/fumoca-spark/index.js","@dimforge/rapier3d-compat":"/vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"}}</script>
 <link rel="stylesheet" href="css/present-magazine.css"/>
 <link rel="stylesheet" href="css/review-video.css?v=20261025-bglayer"/>
 <link rel="stylesheet" href="css/present-unified.css?v=20261106-creativeworkspace01"/>
 <link rel="stylesheet" href="css/anim-studio.css"/>
 <link rel="stylesheet" href="css/fumoca-layouts.css"/>
 <script type="module" src="js/modules/anim-studio.js"></script>
+<script type="module" src="js/modules/spark-quality-ui.js"></script>
 <script type="module" src="js/modules/review-video.js?v=20261025-embedcolor"></script>
 <script type="module" src="js/modules/present-tab.js?v=20261218-devices04"></script>
 
@@ -2049,11 +2050,13 @@ window._fumocaScene = scene; // Shared scene for 4D camera-keyframe gizmos
 const camera = new THREE.PerspectiveCamera(60, 1, 0.001, 2000);
 camera.position.set(0, 2.5, 4.5);
 camera.lookAt(0, 0, 0);
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
 renderer.domElement.id = 'fumocaWebGLCanvas';
 renderer.domElement.classList.add('fumoca-webgl-canvas');
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
 
 // Attach renderer canvas directly to #viewport so it fills the editing area
 // and OrbitControls receives pointer/wheel events correctly.
@@ -8170,7 +8173,6 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
   })();
 </script>
 <script type="module" src="js/modules/anim-light.js"></script>
-<script type="module" src="js/modules/anim-physics.js"></script>
 <script type="module" src="js/modules/4d-engine.js?v=20261217-r360a"></script>
 <script type="module" src="js/modules/auto-fix.js"></script>
 <script type="module" src="js/modules/visual-fx.js"></script>
@@ -8747,8 +8749,9 @@ function _wireButtons() {
     if (btn) { btn.disabled = false; btn.textContent = '💾 Save Live Changes to Feed'; }
   });
 
-  // 4D: Add keyframe
-  document.getElementById('v60AddKeyframeBtn')?.addEventListener('click', async () => {
+  // 4D: Add keyframe — the v60 button is gone; skip quietly when the node is absent.
+  const v60AddKeyframeBtn = document.getElementById('v60AddKeyframeBtn');
+  if (v60AddKeyframeBtn) v60AddKeyframeBtn.addEventListener('click', async () => {
     if (window.FumocaStudio) await window.FumocaStudio.addKeyframeFromCurrentView();
   });
 
@@ -8757,9 +8760,10 @@ function _wireButtons() {
     if (window.FumocaStudio) await window.FumocaStudio.autoGenerateMotionSteps();
   });
 
-  // 4D: Toggle
-  document.getElementById('v604DToggleBtn')?.addEventListener('click', () => {
-    const btn = document.getElementById('v604DToggleBtn');
+  // 4D: Toggle — same missing-node guard as the keyframe button.
+  const v604DToggleBtn = document.getElementById('v604DToggleBtn');
+  if (v604DToggleBtn) v604DToggleBtn.addEventListener('click', () => {
+    const btn = v604DToggleBtn;
     if (window.FumocaStudioInit?.isInitialized?.() && window.FumocaStudioInit.isCameraBound?.()) {
       if (window.FumocaStudioInit.isPlaying()) window.FumocaStudioInit.pause();
       else window.FumocaStudioInit.play();

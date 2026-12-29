@@ -17,7 +17,7 @@ import { inspectGaussianPly } from './gaussian-ply.js';
 import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
-import { sparkOptions } from './spark-preset.js';
+import { sparkOptions, enableFullSh, applyLodAfterLoad, sparkPixelRatio, applyQualityMode, currentQualityMode } from './spark-preset.js';
 import './adaptive-presentation.js';
 import './poster-composer.js?v=20261203-effects01';
 import './poster-viewport.js?v=20261203-effects01';
@@ -1451,7 +1451,7 @@ function mountMeshViewer(mesh, calibration, meshComponents = [], meshDiagnostics
   _meshScene.add(ambient, key, fill, point);
   _meshLights = { ambient, key, fill, point, material: mat };
   _meshCamera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.001, 2000);
-  _meshCamera.up.set(0, -1, -0.6).normalize();  // match the splat renderer's convention (see mountPlyViewer)
+  _meshCamera.up.set(0, 1, 0);  // match Studio and the published Spark camera
   _meshRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   _meshRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   _meshRenderer.setSize(container.clientWidth, container.clientHeight);
@@ -1615,9 +1615,8 @@ async function mountPlyViewer(url) {
   const container = stageHost || stageEl;
   _plyScene = new THREE.Scene();
   _plyCamera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.001, 2000);
-  // nerfstudio/COLMAP uses OpenCV convention: Y is DOWN, Z into scene.
-  // Match the Gaussiannif_files3D cameraUp of [0,-1,-0.6] so nif_files sit upright.
-  _plyCamera.up.set(0, -1, -0.6).normalize();
+  // Published and Studio views share Three's Y-up camera so a shoe stands the same way in both.
+  _plyCamera.up.set(0, 1, 0);
   _plyRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
   _plyRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   _plyRenderer.setSize(container.clientWidth, container.clientHeight);
@@ -2048,18 +2047,27 @@ async function mountPublishedSparkPly(url, opts = {}) {
   const { SplatMesh, SparkRenderer } = await import('@sparkjsdev/spark');
   _plyScene = new THREE.Scene();
   _plyCamera = new THREE.PerspectiveCamera(55, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.001, 2000);
-  _plyCamera.up.set(0, -1, -0.6).normalize();
+  _plyCamera.up.set(0, 1, 0);
   _plyRenderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
-  _plyRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  _plyRenderer.setPixelRatio(sparkPixelRatio());
   _plyRenderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
   _plyRenderer.setClearColor(0x000000, 0);
+  _plyRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  _plyRenderer.toneMapping = THREE.NoToneMapping;
   Object.assign(_plyRenderer.domElement.style, { position:'absolute', inset:'0', width:'100%', height:'100%', zIndex:'2' });
   container.appendChild(_plyRenderer.domElement);
+  _plyRenderer.domElement.addEventListener('webglcontextlost', (event) => { event.preventDefault(); });
+  _plyRenderer.domElement.addEventListener('webglcontextrestored', () => {
+    try { _plyRenderer.setSize(container.clientWidth || 1, container.clientHeight || 1); } catch (_) {}
+  });
   _publishedSparkRenderer = new SparkRenderer(sparkOptions({ renderer: _plyRenderer, autoUpdate: true }));
+  applyQualityMode(_publishedSparkRenderer, currentQualityMode());
   _plyScene.add(_publishedSparkRenderer);
-  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: splatRows ? (fileName.endsWith('.splat') ? fileName : 'published.splat') : fileName, enableLod: false });
+  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: splatRows ? (fileName.endsWith('.splat') ? fileName : 'published.splat') : fileName, enableLod: false, maxSh: 3 });
   _publishedSparkMesh.name = 'fumoca-published-spark-splat';
   if (_publishedSparkMesh.initialized) await _publishedSparkMesh.initialized;
+  enableFullSh(_publishedSparkMesh);
+  await applyLodAfterLoad(_publishedSparkRenderer, _publishedSparkMesh, { editing: false });
   // Use source positions only to calculate a stable framing; Spark handles the actual splat rendering.
   let position;
   if (splatRows) {
@@ -2155,7 +2163,7 @@ async function mountPublishedSparkPly(url, opts = {}) {
           subjectPosition = parsedSubject.getAttribute('position');
           if (!subjectPosition?.count) throw new Error('PLY has no position attribute');
         }
-        const subjectMesh = new SplatMesh({ fileBytes: subjectBytes, fileName: subjectFileName, enableLod: false });
+        const subjectMesh = new SplatMesh({ fileBytes: subjectBytes, fileName: subjectFileName, enableLod: false, maxSh: 3 });
         if (subjectMesh.initialized) await subjectMesh.initialized;
         const subjectBounds = new THREE.Box3().setFromBufferAttribute(subjectPosition);
         const subjectCenter = subjectBounds.getCenter(new THREE.Vector3());

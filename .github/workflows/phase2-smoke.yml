@@ -24,7 +24,11 @@ jobs:
         run: npm test
       - name: Check Spark preset is the single source of truth
         run: node tests/spark-preset-source.test.mjs
+      - name: Check FUMOCA Spark quality modes
+        run: node tests/spark-quality.test.mjs
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Headless Studio and viewer smoke
         run: node tests/browser/phase2-smoke.browser.mjs
+      - name: Headless quality modes, LoD, context restore, presentation
+        run: node tests/browser/phase3-quality.browser.mjs

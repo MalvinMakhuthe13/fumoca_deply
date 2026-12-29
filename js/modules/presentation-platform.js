@@ -5,7 +5,8 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import * as GaussianSplats3D from 'https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
+import { sparkOptions, enableFullSh, applyLodAfterLoad, sparkPixelRatio } from './spark-preset.js';
 import { supabase } from '../supabaseClient.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,13 +18,18 @@ scene.background = new THREE.Color(0x05070b);
 const camera = new THREE.PerspectiveCamera(50, canvasHost.clientWidth / canvasHost.clientHeight, 0.01, 100);
 camera.position.set(0, 0.55, 1.6);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+renderer.setPixelRatio(sparkPixelRatio());
 renderer.setSize(canvasHost.clientWidth, canvasHost.clientHeight);
 renderer.shadowMap.enabled = true;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
 canvasHost.appendChild(renderer.domElement);
+renderer.domElement.addEventListener('webglcontextlost', (event) => { event.preventDefault(); });
+
+const spark = new SparkRenderer(sparkOptions({ renderer, autoUpdate: true }));
+spark.name = 'fumoca-spark-renderer';
+scene.add(spark);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -183,21 +189,18 @@ async function loadSplat(url, name = 'Splat') {
     currentSplatViewer = null;
   }
 
-  const lower = (url || '').toLowerCase();
-  let formatHint = null;
-  if (lower.includes('.splat')) formatHint = 'splat';
-  else if (lower.includes('.ply')) formatHint = 'ply';
-  else if (lower.includes('.ksplat')) formatHint = 'ksplat';
-
-  const viewer = new GaussianSplats3D.DropInViewer({ selfDrivenMode: false, useBuiltInControls: false });
-
   try {
-    const opts = { showLoadingUI: false, progressiveLoad: true };
-    if (formatHint) opts.format = formatHint;
-    await viewer.addSplatScene(url, opts);
-    currentSplatViewer = viewer;
-    splatHolder.add(viewer);
-    setTimeout(() => sitFlat(), 250);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Splat download failed: HTTP ' + response.status);
+    const fileBytes = new Uint8Array(await response.arrayBuffer());
+    const fileName = (name || url.split('?')[0].split('/').pop() || 'scene.splat');
+    const mesh = new SplatMesh({ fileBytes, fileName, enableLod: false, maxSh: 3 });
+    if (mesh.initialized) await mesh.initialized;
+    enableFullSh(mesh);
+    await applyLodAfterLoad(spark, mesh, { editing: false });
+    currentSplatViewer = mesh;
+    splatHolder.add(mesh);
+    sitFlat();
     $('status').textContent = 'Drag to orbit · Scroll to zoom · Flip to see logo';
   } catch (err) {
     console.error(err);
@@ -215,8 +218,9 @@ async function loadSplat(url, name = 'Splat') {
 function sitFlat() {
   if (!currentSplatViewer) return;
   currentSplatViewer.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(currentSplatViewer);
-  if (box.isEmpty()) {
+  let box = currentSplatViewer.getBoundingBox?.(true);
+  if (!box || box.isEmpty()) box = new THREE.Box3().setFromObject(currentSplatViewer);
+  if (!box || box.isEmpty()) {
     currentSplatViewer.position.y = state.height + 0.04;
     return;
   }

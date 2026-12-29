@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 const root = new URL('../../', import.meta.url);
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json' };
 const fixture = `<!doctype html><meta charset=utf-8><body style="margin:0;background:#000;display:flex">
-<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/fumoca-spark/index.js"}}</script>
 <div id="viewport" style="position:relative;width:480px;height:360px"><canvas id="c" width="480" height="360"></canvas></div>
 <div id="root" style="width:320px;height:900px;overflow:auto;color:#fff;font:12px sans-serif"></div>
 <script type="module">

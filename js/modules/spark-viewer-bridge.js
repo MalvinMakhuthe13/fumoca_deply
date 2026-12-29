@@ -3,7 +3,7 @@
  * Fixes: stuck Loading overlay, camera miss after async PLY init.
  */
 import * as THREE from 'three';
-import { sparkOptions } from './spark-preset.js';
+import { sparkOptions, enableFullSh, applyLodAfterLoad } from './spark-preset.js';
 
 const SparkViewerBridge = (() => {
   let _renderer, _scene, _camera, _spark, _mesh, _controls, _raf, _resize, _focusCenter, _lastProgressLog = -1;
@@ -150,6 +150,7 @@ const SparkViewerBridge = (() => {
 
     _mesh = new SplatMesh({
       ...opts,
+      maxSh: 3,
       onProgress: (event) => {
         if (!event?.lengthComputable) return;
         const pct = Math.round((event.loaded / Math.max(1, event.total)) * 100);
@@ -168,6 +169,8 @@ const SparkViewerBridge = (() => {
     if (_mesh.isInitialized === false) {
       throw new Error('Spark finished without initializing the Gaussian mesh');
     }
+    enableFullSh(_mesh);
+    await applyLodAfterLoad(_spark, _mesh, { editing: false });
 
     console.info('[Viewer] Spark Gaussian mesh initialized', {
       splats: _mesh.numSplats,

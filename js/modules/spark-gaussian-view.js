@@ -3,14 +3,14 @@
  * Spark renders the original Gaussian data; FUMOCA remains the source of truth
  * for selection, deletion and transformed positions.
  */
-import { sparkOptions } from './spark-preset.js';
+import { sparkOptions, enableFullSh, applyLodAfterLoad, applyQualityMode, currentQualityMode } from './spark-preset.js';
 const SparkGaussianView = (() => {
   let _spark = null, _mesh = null, _overlay = null;
   let _enabled = false, _loading = false, _syncQueued = false;
   let _originalBytes = null, _lastStateSignature = '';
   let _lastFileName = 'export.ply';
   let _failureCount = 0, _contextLossBound = false, _loadToken = 0;
-  const LOAD_TIMEOUT_MS = 45000;
+  const LOAD_TIMEOUT_MS = 120000;
   // In-place editing: what the current Spark mesh holds, so moves, rotations
   // and deletions can be written straight into it with setSplat instead of
   // re-encoding and re-decoding the whole file (the old lag on big scans).
@@ -30,14 +30,29 @@ const SparkGaussianView = (() => {
     if (!renderer || !scene) throw new Error('FUMOCA scene/renderer is not ready');
     const { SparkRenderer } = await import('@sparkjsdev/spark');
     // Same look as the published page (classic 3DGS drawing — see spark-preset.js).
-    _spark = new SparkRenderer(sparkOptions({ renderer, autoUpdate: true }));
+    _spark = new SparkRenderer(sparkOptions({ renderer, autoUpdate: true, editing: true }));
     _spark.name = 'fumoca-spark-renderer';
+    applyQualityMode(_spark, currentQualityMode());
     scene.add(_spark);
     const canvas = renderer.domElement;
     if (canvas && !_contextLossBound) {
       _contextLossBound = true;
-      canvas.addEventListener('webglcontextlost', () => {
-        if (_enabled) _fallback('The graphics context was lost (GPU reset or memory pressure).');
+      canvas.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault();
+        console.warn('[FUMOCA] WebGL context lost; waiting to restore Photoreal');
+      });
+      canvas.addEventListener('webglcontextrestored', async () => {
+        try {
+          _spark = null;
+          await _ensureSpark();
+          if (_originalBytes) await loadFromBytes(_originalBytes, _lastFileName);
+          if (_enabled) {
+            _hideLegacy();
+            refreshEditorState(window.S);
+          }
+        } catch (error) {
+          if (_enabled) _fallback(error?.message || 'The graphics context could not be restored.');
+        }
       });
     }
     return _spark;
@@ -287,11 +302,13 @@ const SparkGaussianView = (() => {
     const fileBytes = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice ? bytes.slice(0) : bytes);
     let next = null;
     try {
-      next = new SplatMesh({ fileBytes, fileName, enableLod: false, onLoad: () => console.info('[FUMOCA] Spark Gaussian data loaded:', fileName) });
+      next = new SplatMesh({ fileBytes, fileName, enableLod: false, maxSh: 3, onLoad: () => console.info('[FUMOCA] Spark Gaussian data loaded:', fileName) });
       next.name = 'fumoca-spark-splat';
       next.visible = false;
       scene.add(next);
       if (next.initialized) await _withTimeout(next.initialized, LOAD_TIMEOUT_MS, 'Spark took too long to decode the splat');
+      enableFullSh(next);
+      await applyLodAfterLoad(_spark, next, { editing: true });
     } catch (error) {
       if (next) { _unparent(next); try { next.dispose?.(); } catch (_) {} }
       throw error;
@@ -423,7 +440,8 @@ const SparkGaussianView = (() => {
       } else q.set(0, 0, 0, 1);
       col.setRGB(colors[m * 3], colors[m * 3 + 1], colors[m * 3 + 2]);
       const show = alive && _passes(opacity[m], scales[m * 3], scales[m * 3 + 1], scales[m * 3 + 2]);
-      splats.setSplat(m, c, sc, q, show ? opacity[m] : 0, col);
+      if (show) splats.setSplat(m, c, sc, q, opacity[m], col);
+      else splats.setSplat(m, c, new THREE.Vector3(0, 0, 0), q, 0, col);
       if (b.shown) b.shown[m] = show ? 1 : 0;
       BP[i * 3] = P[i * 3]; BP[i * 3 + 1] = P[i * 3 + 1]; BP[i * 3 + 2] = P[i * 3 + 2];
       if (Q && BQ) for (let k = 0; k < 4; k++) BQ[i * 4 + k] = Q[i * 4 + k];
@@ -461,7 +479,8 @@ const SparkGaussianView = (() => {
       if (Q) { const w = Q[i * 4], x = Q[i * 4 + 1], y = Q[i * 4 + 2], z = Q[i * 4 + 3], l = Math.hypot(w, x, y, z) || 1; q.set(x / l, y / l, z / l, w / l); }
       else q.set(0, 0, 0, 1);
       col.setRGB(colors[m * 3], colors[m * 3 + 1], colors[m * 3 + 2]);
-      splats.setSplat(m, c, sc, q, want, col);
+      if (want > 0) splats.setSplat(m, c, sc, q, want, col);
+      else splats.setSplat(m, c, new THREE.Vector3(0, 0, 0), q, 0, col);
       if (b.shown) b.shown[m] = want > 0 ? 1 : 0;
       written++;
     }
