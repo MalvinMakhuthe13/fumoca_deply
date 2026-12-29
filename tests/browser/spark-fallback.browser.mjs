@@ -13,6 +13,7 @@ import { createServer } from 'node:net';
 import { chromium } from 'playwright';
 
 const moduleSource = await readFile(new URL('../../js/modules/spark-gaussian-view.js', import.meta.url), 'utf8');
+const presetSource = await readFile(new URL('../../js/modules/spark-preset.js', import.meta.url), 'utf8');
 
 const stubSpark = `
 export class SparkRenderer { constructor(o){ this.opts=o; this.name=''; } dispose(){} }
@@ -73,6 +74,7 @@ window.ready = true;
 const server = http.createServer((req, res) => {
   if (req.url === '/' ) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(fixture); return; }
   if (req.url === '/spark-gaussian-view.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(moduleSource); return; }
+  if (req.url === '/spark-preset.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(presetSource); return; }
   if (req.url === '/stub-spark.js') {
     if (globalThis.__breakSpark) { res.writeHead(500); res.end('down'); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(stubSpark); return;

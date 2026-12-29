@@ -17,6 +17,7 @@ import { inspectGaussianPly } from './gaussian-ply.js';
 import { readNifInteractiveManifest } from './nif-interactive-loader.js';
 import { subjectFrame } from './subject-frame.js';
 import { chooseRenderMode, solidPointScale } from './industry-math.js';
+import { sparkOptions } from './spark-preset.js';
 import './adaptive-presentation.js';
 import './poster-composer.js?v=20261203-effects01';
 import './poster-viewport.js?v=20261203-effects01';
@@ -2005,8 +2006,28 @@ let _publishedSparkRenderer = null, _publishedSparkMesh = null, _publishedSparkG
 let _legacyPosterGroup = null;
 let _posterSubjectChangeHandler = null;
 let _posterClearColorHandler = null;
+function _viewerSourceName(url, opts = {}) {
+  if (opts.fileName) return opts.fileName;
+  try {
+    const path = String(url || '').split('?')[0];
+    const base = decodeURIComponent(path.split('/').pop() || '');
+    if (base && /\.[a-z0-9]+$/i.test(base)) return base;
+  } catch (_) {}
+  return opts.splatRows ? 'published.splat' : 'published-edited.ply';
+}
+function _positionsFromPackedSplats(mesh) {
+  const packed = mesh?.packedSplats;
+  const n = packed?.numSplats || 0;
+  if (!n || typeof packed.forEachSplat !== 'function') return null;
+  const xyz = new Float32Array(n * 3);
+  packed.forEachSplat((i, c) => { xyz[i * 3] = c.x; xyz[i * 3 + 1] = c.y; xyz[i * 3 + 2] = c.z; });
+  return new THREE.BufferAttribute(xyz, 3);
+}
 async function mountPublishedSparkPly(url, opts = {}) {
-  const splatRows = !!opts.splatRows;
+  const fileName = _viewerSourceName(url, opts);
+  const lowerName = fileName.toLowerCase();
+  const splatRows = !!opts.splatRows || lowerName.endsWith('.splat');
+  const isPly = !splatRows && lowerName.endsWith('.ply');
   destroyPlyViewer();
   const container = stageHost || stageEl;
   if (!container) throw new Error('Viewer stage is unavailable');
@@ -2017,7 +2038,7 @@ async function mountPublishedSparkPly(url, opts = {}) {
   // view_*.ply key. Spark only reports "Invalid PLY file"; name the real
   // problem and let the caller fall back to the canonical NIF.
   if (splatRows && (bytes.byteLength < 32 || bytes.byteLength % 32)) throw new Error('Not standard .splat rows');
-  const companionCheck = splatRows ? { ok: true } : inspectGaussianPly(bytes);
+  const companionCheck = (splatRows || !isPly) ? { ok: true } : inspectGaussianPly(bytes);
   if (!companionCheck.ok) {
     const error = new Error('Published Gaussian companion is not a valid Gaussian PLY: ' + companionCheck.reason);
     error.companionKind = companionCheck.kind;
@@ -2028,29 +2049,31 @@ async function mountPublishedSparkPly(url, opts = {}) {
   _plyScene = new THREE.Scene();
   _plyCamera = new THREE.PerspectiveCamera(55, Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight), 0.001, 2000);
   _plyCamera.up.set(0, -1, -0.6).normalize();
-  _plyRenderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance' });
+  _plyRenderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
   _plyRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   _plyRenderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
   _plyRenderer.setClearColor(0x000000, 0);
   Object.assign(_plyRenderer.domElement.style, { position:'absolute', inset:'0', width:'100%', height:'100%', zIndex:'2' });
   container.appendChild(_plyRenderer.domElement);
-  _publishedSparkRenderer = new SparkRenderer(((await import('./spark-preset.js').catch(() => null))?.sparkOptions || ((o = {}) => ({ maxStdDev: Math.sqrt(8), preBlurAmount: 0.3, blurAmount: 0, focalAdjustment: 1, sortRadial: false, ...o })))({ renderer: _plyRenderer, autoUpdate: true }));
+  _publishedSparkRenderer = new SparkRenderer(sparkOptions({ renderer: _plyRenderer, autoUpdate: true }));
   _plyScene.add(_publishedSparkRenderer);
-  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: splatRows ? 'published.splat' : 'published-edited.ply', enableLod: false });
+  _publishedSparkMesh = new SplatMesh({ fileBytes: bytes, fileName: splatRows ? (fileName.endsWith('.splat') ? fileName : 'published.splat') : fileName, enableLod: false });
   _publishedSparkMesh.name = 'fumoca-published-spark-splat';
   if (_publishedSparkMesh.initialized) await _publishedSparkMesh.initialized;
-  // Use PLY positions only to calculate a stable framing; Spark handles the actual splat rendering.
+  // Use source positions only to calculate a stable framing; Spark handles the actual splat rendering.
   let position;
   if (splatRows) {
     // .splat rows: 32 bytes each, float32 x,y,z first.
     const rows = bytes.byteLength / 32, dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), xyz = new Float32Array(rows * 3);
     for (let i = 0; i < rows; i++) { xyz[i*3] = dv.getFloat32(i*32, true); xyz[i*3+1] = dv.getFloat32(i*32+4, true); xyz[i*3+2] = dv.getFloat32(i*32+8, true); }
     position = new THREE.BufferAttribute(xyz, 3);
-  } else {
+  } else if (isPly) {
     const parsed = new PLYLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     position = parsed.getAttribute('position');
+  } else {
+    position = _positionsFromPackedSplats(_publishedSparkMesh);
   }
-  if (!position?.count) throw new Error('Published Gaussian PLY has no positions');
+  if (!position?.count) throw new Error('Published Gaussian source has no positions');
   const bounds = new THREE.Box3().setFromBufferAttribute(position);
   const center = bounds.getCenter(new THREE.Vector3());
   const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.01);
@@ -2305,23 +2328,36 @@ async function mountPublishedSparkPly(url, opts = {}) {
   window.dispatchEvent(new CustomEvent('fumoca:viewerReady', { detail: { camera:_plyCamera, controls:_plyControls, gaussianSource:'spark-ply' } }));
   console.info('[FUMOCA Viewer] Published companion rendered through Spark', { bytes:bytes.byteLength, gaussians:position.count });
 }
+function _useLegacySplatRenderer() {
+  return params.get('renderer') === 'legacy';
+}
 async function mountInteractiveViewer(forceReload = false) {
   const activeUrl = getActivenifUrl();
-  if ((!forceReload && viewerInstance) || !activeUrl) return false;
+  const alreadyMounted = viewerInstance || _publishedSparkMesh;
+  if ((!forceReload && alreadyMounted) || !activeUrl) return false;
   if (forceReload) { rendererPreviewPending = true; showStageFreeze(); _fumocaShowPipelineIllusion('Applying edits…', 1680); }
-  if (forceReload) await destroyViewer();
+  if (forceReload) { await destroyViewer(); destroyPlyViewer(); }
   setLoading(forceReload ? 'Refreshing cleanup…' : 'Loading interactive nif…');
   try {
+    // Spark is the default renderer so the published view matches Studio.
+    // The old gaussian-splats-3d library stays available for one release
+    // behind ?renderer=legacy.
+    if (!_useLegacySplatRenderer()) {
+      const path = String(activeUrl).split('?')[0].toLowerCase();
+      const blob = path.startsWith('blob:');
+      const splatRows = blob || path.endsWith('.splat') || !/\.(ply|spz|ksplat|sog|splat)$/.test(path);
+      const fileName = blob ? 'published.splat' : undefined;
+      await mountPublishedSparkPly(activeUrl, { splatRows, fileName });
+      rendererPreviewPending = false;
+      hideStageFreeze(forceReload ? 220 : 90);
+      if (!forceReload) await incrementViewCount();
+      return true;
+    }
     try {
       await loadLegacySplats();
     } catch (libErr) {
-      // The legacy library comes from a CDN. If it can't load (offline, CDN
-      // outage, blocked network), render the same .splat rows with the
-      // vendored Spark renderer instead of failing the whole page.
-      if (forceReload) throw libErr;
-      console.warn('[FUMOCA Viewer] Legacy splat library unavailable; rendering with Spark', libErr);
-      await mountPublishedSparkPly(activeUrl, { splatRows: true });
-      return true;
+      console.warn('[FUMOCA Viewer] Legacy splat library unavailable', libErr);
+      throw libErr;
     }
     viewerInstance = new Gaussiannif_files3D.Viewer({
       rootElement: stageHost || stageEl,
@@ -3089,7 +3125,7 @@ async function _fumocaApplyRendererPreview(url) {
 function _fumocaRestoreRendererPreview() {
   rendererPreviewSeq += 1;
   _fumocaClearRendererPreview();
-  if (viewerInstance) mountInteractiveViewer(true);
+  if (viewerInstance || _publishedSparkMesh) mountInteractiveViewer(true);
 }
 // Exposed for hotspot-actions.js's 'animate' action — these two functions
 // existed with zero callers anywhere in the app until this connected them

@@ -37,7 +37,7 @@
   "imports": {
     "three": "/vendor/three/0.180.0/build/three.module.js",
     "three/addons/": "/vendor/three/0.180.0/examples/jsm/",
-    "@sparkjsdev/spark": "/vendor/sparkjsdev-spark/2.4.0/dist/spark.module.js"
+    "@sparkjsdev/spark": "/vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js"
   }
 }
 </script>
@@ -888,7 +888,7 @@ body.fumoca-embed-mode .topbar { display:none !important; }
   <button id="fumocStitchBtn"   style="display:none;"></button>
   <button id="fumocShareBtn"    style="display:none;"></button>
   <button id="fumocExportBtn"   style="display:none;"></button>
-  <button id="applyStudioBtn"   style="display:none;"></button>
+  <button id="applyStudioBtnHidden" style="display:none;" hidden></button>
   <!-- Hamburger -->
     <button id="menuBtn" onclick="window._fumocaOpenMenu()" aria-label="Menu">☰</button>
 </div>
@@ -1403,7 +1403,7 @@ body.fumoca-embed-mode .topbar { display:none !important; }
   </div>
 </div>
 
-<div id="editModeBadge">✦ EDIT ENGINE ACTIVE — real point selection</div>
+<div id="editModeBadgeEngine" hidden>✦ EDIT ENGINE ACTIVE — real point selection</div>
 
 <div id="hotspotProPanel" aria-hidden="true"></div>
 <div id="hotspotInfoCard" aria-hidden="true"></div>

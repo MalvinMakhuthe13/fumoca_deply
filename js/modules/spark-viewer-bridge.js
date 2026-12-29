@@ -3,6 +3,7 @@
  * Fixes: stuck Loading overlay, camera miss after async PLY init.
  */
 import * as THREE from 'three';
+import { sparkOptions } from './spark-preset.js';
 
 const SparkViewerBridge = (() => {
   let _renderer, _scene, _camera, _spark, _mesh, _controls, _raf, _resize, _focusCenter, _lastProgressLog = -1;
@@ -136,7 +137,7 @@ const SparkViewerBridge = (() => {
     _camera.up.set(0, 1, 0);
 
     const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
-    _spark = new SparkRenderer(((await import('./spark-preset.js').catch(() => null))?.sparkOptions || ((o = {}) => ({ maxStdDev: Math.sqrt(8), preBlurAmount: 0.3, blurAmount: 0, focalAdjustment: 1, sortRadial: false, ...o })))({ renderer: _renderer, premultipliedAlpha: true }));
+    _spark = new SparkRenderer(sparkOptions({ renderer: _renderer, premultipliedAlpha: true }));
     _scene.add(_spark);
 
     const opts = { fileName };

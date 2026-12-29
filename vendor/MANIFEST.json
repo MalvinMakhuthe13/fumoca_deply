@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-27T16:12:57.417Z",
+  "generated": "2026-12-29T20:12:40.849Z",
   "packages": [
     {
       "name": "three",
@@ -9,9 +9,9 @@
     },
     {
       "name": "@sparkjsdev/spark",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "files": 63,
-      "bytes": 17179052
+      "bytes": 17397998
     },
     {
       "name": "@dimforge/rapier3d-compat",

@@ -1,0 +1,317 @@
+[
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/assets/worker-BDKjvVoa.js.map",
+  "bytes": 95687,
+  "sha256": "65dd86343d47b576fd2a5fd601203740606c4ea03ab8a0fc4b8a428996cacdcb"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/assets/worker-DtMRhDXP.js.map",
+  "bytes": 97185,
+  "sha256": "07b726f55bbf1a6716b90f166fd1f0b4ccbe767922829c0c040e0f377aae5cd3"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.cjs.js",
+  "bytes": 3044857,
+  "sha256": "29e0f89769ffbec37a6e5e7fd93dd6cbb0dba2980dfc68cb2e71c54ad877ffc0"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.cjs.js.map",
+  "bytes": 1302748,
+  "sha256": "8a471ad52d8b69a7e0a64b1792e4be724944e3097162012b1368c42784e04a87"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.cjs.min.js",
+  "bytes": 2817778,
+  "sha256": "fc9ebdcc901cdf60139f7b5aed7db2859ff6269bdcf36344f8a64ba473490a59"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.cjs.min.js.map",
+  "bytes": 1285064,
+  "sha256": "24af5e6d6ac6da6d485b1ce5829c368d78fbeeb02165eab66325255c5ddec3b7"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js",
+  "bytes": 3041214,
+  "sha256": "19017bc01debf06486717688b7d16a6a5abf5adcf007bb78cece538d319bfdeb"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js.map",
+  "bytes": 1302613,
+  "sha256": "61159c491d543d5bfe2b126c6c71db2b7b0c7eb2973ff45d18a6f9b3073623ad"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.min.js",
+  "bytes": 2894058,
+  "sha256": "5e2d96e280455cec4480f025223d02db5bc1cc14062d8d7de97d908d153dc5b7"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.min.js.map",
+  "bytes": 1288612,
+  "sha256": "d4a6c726045e7417ee8ae164013abde5200635e549e69b8e4e424f8135684523"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/ExtSplats.d.ts",
+  "bytes": 4552,
+  "sha256": "6488edc4012f7206f70ffa39f54d68f09c48a71b4e3ceb12ce603e84c0183984"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/PackedSplats.d.ts",
+  "bytes": 5879,
+  "sha256": "a83fc01cb365219f10ee707fc815b7c676fec69deb74f882780afb684fbf90f0"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/PagedSplats.d.ts",
+  "bytes": 3812,
+  "sha256": "2de0085bbd7e742d9daad949fa4a06d804df30a26fbdc5b6fc6e28d4ff7582ff"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/PagedSplatsFetcher.d.ts",
+  "bytes": 2330,
+  "sha256": "c9839967491f012345f8c713c83b8d59647a82eeb888b67818a6c676771f1ebb"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/Readback.d.ts",
+  "bytes": 1820,
+  "sha256": "02574a3fff7d412841634806780864491621943b09ac5aea0898fc85d2cda807"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/RgbaArray.d.ts",
+  "bytes": 1531,
+  "sha256": "fd89c4be392c8bec3002fd5d7fdfe43a6136c3d8f99e30a50e2c8db9555e3be1"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SparkPortals.d.ts",
+  "bytes": 9451,
+  "sha256": "23f80b453b573e56876866b51947cb3894647c27b1d0827965604c2479caea50"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SparkRenderer.d.ts",
+  "bytes": 20111,
+  "sha256": "361eca8b250a050e607233af4592d06916005d49e54f8cd010df838c172e8c7e"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SparkXr.d.ts",
+  "bytes": 8041,
+  "sha256": "bd36f61af780acbe101d39ced676814ec88fae0693ac9b3b0713cf33962144dd"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatAccumulator.d.ts",
+  "bytes": 4502,
+  "sha256": "db124cfb0647479ee7d909b9261a25610c18dedbab4b50bf0eddd5f213ff75f8"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatEdit.d.ts",
+  "bytes": 3313,
+  "sha256": "c319c4ce87d86b89f52aadd09dd0e5401baa6ab03750333a7ec2a3b2c50c1d6a"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatGenerator.d.ts",
+  "bytes": 3435,
+  "sha256": "758581cdf6852b91cb39331a2ffad3bdb12d60b89b9088f880f61b9db566865e"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatGeometry.d.ts",
+  "bytes": 128,
+  "sha256": "7340af49aa3716ae33bea2af13029037afd4afbab4a27dd99c079d0afeabaea5"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatLoader.d.ts",
+  "bytes": 4862,
+  "sha256": "e0ba3fa22f2f99815e58084f263d6493e8c7c670dd06efc65d1b8b4f69ceba23"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatMesh.d.ts",
+  "bytes": 6720,
+  "sha256": "970a68df55d89c291b115c000abec9b306a1a48b350ce1d00f0c359e235a9635"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatPager.d.ts",
+  "bytes": 4964,
+  "sha256": "06a965c2fc15039a3fc825afe1fc68b492787ae592b06018e813c2c2d6926753"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatSkinning.d.ts",
+  "bytes": 2526,
+  "sha256": "4ee8b2c90c7f57573d705f0d2391b280f57eb3e25572be4416d9ac53fbffc144"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/SplatWorker.d.ts",
+  "bytes": 1250,
+  "sha256": "aba85542bf44051468b0b6ead49b8b50e7d8ce9f655a0e1c849027873b9c9ef2"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/controls.d.ts",
+  "bytes": 4411,
+  "sha256": "ce730e3296f863393cb36ffd5919f8cceb7d8c30c8a3fcf6a31b3e6bfabe8ebd"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/defines.d.ts",
+  "bytes": 1677,
+  "sha256": "b86ee0e041c8d5ea0ac75a55cbee7ab93e18f7644b7e706c40b884ccab2a7bc9"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/base.d.ts",
+  "bytes": 6368,
+  "sha256": "7c8713ed524c97a01826229faedf6bf52a31625ca9c2b94b33de49226bba1de2"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/control.d.ts",
+  "bytes": 267,
+  "sha256": "1d4341766995cb7676d0eec3d3e26d1e6dc3b190feea80f92392ccde6a89fbc5"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/convert.d.ts",
+  "bytes": 9422,
+  "sha256": "7a0a15a25f6c450645606099abb2447be655f51db4c4ad9f439680426b35d90b"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/logic.d.ts",
+  "bytes": 5592,
+  "sha256": "cd32e6242dcb6ba1178620d7f56a048e023c246dccf4d9d8673303f2e3fe1ad5"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/math.d.ts",
+  "bytes": 9283,
+  "sha256": "9373c9253fbef1a634dc6276a6c93101cfc65457720d47f82d8545d7ca3132f7"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/mathTypes.d.ts",
+  "bytes": 8402,
+  "sha256": "c64b584cbdce5b1353a6c30282d3de8d0e9aa6593a997d66854f6d2c48712a00"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/output.d.ts",
+  "bytes": 3320,
+  "sha256": "75f07a3bf24fd670f03a1b7c3e04ac44ea96465344006cfafbed0912847fcb4f"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/program.d.ts",
+  "bytes": 974,
+  "sha256": "d8a465aad6b82f965960356e2b16786f22befa6ede813cc0416678583dfc0287"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/splats.d.ts",
+  "bytes": 10547,
+  "sha256": "c926b391b2d6b99b51e32ce687da1aae2b489812f7f22f7b068a78101aa8d870"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/texture.d.ts",
+  "bytes": 2660,
+  "sha256": "1178f82de3c12ef4295afdde0581b52d10fd3cc8a3e024d627f44e5b93089026"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/transform.d.ts",
+  "bytes": 1710,
+  "sha256": "014cc4d2cc1423bf630842b5ec92dca2e245fcf2f91de33ee80c1fe6061a206e"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/trig.d.ts",
+  "bytes": 3580,
+  "sha256": "59173c0e43b861ffbbda949028bee9061991d16027ff4587c98405c07083960c"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/types.d.ts",
+  "bytes": 6944,
+  "sha256": "2d2c5c154b07b4348186f5296b9c035ab564109891d51005d43ebff0ab64d34f"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/uniforms.d.ts",
+  "bytes": 17258,
+  "sha256": "0528adcb3e7bda505e5490771e2272a46f566279c0f7795c873e3efb2c1d6d85"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/util.d.ts",
+  "bytes": 5048,
+  "sha256": "202b5e9096c5641e065aeba2f04533e53d4a00a63d44b45a790e7f74f7097267"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/value.d.ts",
+  "bytes": 1453,
+  "sha256": "22c70a2f34d7e5c3e1a7664444f2dc68677b994bea6b38ec3e946b7fd2d93876"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno/vecmat.d.ts",
+  "bytes": 9855,
+  "sha256": "bf62e4e85bed1ee71e7415b4949515edeaa82cbab9c8d64581a978cd8af99b14"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/dyno.d.ts",
+  "bytes": 542,
+  "sha256": "5699163113c3bffba59a79cf5e316b676b9c46cafbfaad4956e97bcf2159c59d"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/generators/snow.d.ts",
+  "bytes": 2298,
+  "sha256": "6d4488b28e2a0f645caee9c8222b5eaa9bbb01abadec46edfe9d58206e9a21dd"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/generators/static.d.ts",
+  "bytes": 302,
+  "sha256": "19a91628f1d358d333e01dbf24a3843097c5b9c6104b63c6d0ecaade967b04c2"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/generators.d.ts",
+  "bytes": 78,
+  "sha256": "988c74170ae0b5fc603db578b095a03ded82ee1ff105a848742f9fa14a5b2528"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/hands.d.ts",
+  "bytes": 3300,
+  "sha256": "a0fb59a9398ba270251712e78ec717b0f63924f8870efb2451c08e93a682762c"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/hooks.d.ts",
+  "bytes": 763,
+  "sha256": "ac5e8348c4710fe12aca9edbb40272cb994f6d0f193d3a33614042bb36ea4a95"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/index.d.ts",
+  "bytes": 2402,
+  "sha256": "35d898ec21f20f0b706421db6ab3c77a8f024c6e51e7d1d8ab6804d5d2eda6a0"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/modifiers/depthColor.d.ts",
+  "bytes": 729,
+  "sha256": "4ea5664d0f74551f92ee4e47118a94f8f0c359ed39b9afae5e548fa0426b3071"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/modifiers/normalColor.d.ts",
+  "bytes": 394,
+  "sha256": "afe7780bcb8ee5ea2e16bdc7c615e277fb1185523c8f700b65294b79e6afc5b1"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/modifiers.d.ts",
+  "bytes": 87,
+  "sha256": "6c1d9076dcd6c7f26d00ab5539b9300d861d0c4be2f9d3a2901897be38b28b16"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/shaders.d.ts",
+  "bytes": 62,
+  "sha256": "9d197fbcfddf47e0d7c0e74ad54666257a042948e180390c14c6098445959120"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/splatConstructors.d.ts",
+  "bytes": 1896,
+  "sha256": "cbfbf213668b8c71594afd2d9323e0ac36ba91d3c8c9210a529f258ad14c0f19"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/spz.d.ts",
+  "bytes": 1217,
+  "sha256": "6dbc2593b814bb88310839b127c204516b87db9b390039c72380f5bd80c65a9a"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/utils.d.ts",
+  "bytes": 9951,
+  "sha256": "88b24b070e2ede33f56c48b52767c42583a3544e9a7bcb8e0a6e6802c598b9a8"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/wasm.d.ts",
+  "bytes": 354,
+  "sha256": "dcff59580e572305152878b63c0a832e343c7363448f8554b8d1962d73744874"
+ },
+ {
+  "path": "vendor/sparkjsdev-spark/2.5.0/dist/types/worker.d.ts",
+  "bytes": 5809,
+  "sha256": "baab836202c523e94bc08cd5a94b54add7a8db2629e17c21426138c835c67b57"
+ }
+]

@@ -97,7 +97,8 @@ for (const compressed of [false, true]) {
     readFile(new URL('../js/modules/publish-to-fumoca.js', import.meta.url), 'utf8'),
     readFile(new URL('../js/modules/poster-viewport.js', import.meta.url), 'utf8'),
   ]);
-  assert.match(viewer, /const companionCheck = (?:splatRows \? \{ ok: true \} : )?inspectGaussianPly\(bytes\)/);
+  assert.match(viewer, /const companionCheck = \(splatRows \|\| !isPly\) \? \{ ok: true \} : inspectGaussianPly\(bytes\)/);
+  assert.match(viewer, /inspectGaussianPly\(bytes\)/);
   assert.match(publish, /const companionCheck = inspectGaussianPly\(sourcePlyBytes\)/);
   const liftAt = poster.indexOf('liftLiveCanvasesAboveBackground(host');
   const earlyReturnAt = poster.indexOf('if (signature === lastSignature) return;');

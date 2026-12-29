@@ -51,14 +51,10 @@ const SPLAT = makeSplat();
 const NIF = Buffer.from(encodeNif({ sourceBuffer: SPLAT, aliveIndices: Uint32Array.from({ length: 3000 }, (_, i) => i), rowSize: 32, meta: { title: 'built-site check' } }));
 const SCANS = { '/scan.ply': PLY, '/scan.splat': Buffer.from(SPLAT), '/scan.nif': NIF };
 
-// .splat and .nif play through gaussian-splats-3d, which the viewer loads from
-// jsDelivr. CI installs that exact version from npm and the test serves it in
-// place of the CDN, so the check runs offline and on the real library.
-// Locally without it, .splat and .nif are skipped (and say so); with
-// REQUIRE_GSPLATS=1 (CI) a missing library is a failure.
+// Spark is the default viewer renderer. The legacy gaussian-splats-3d library
+// is only used with ?renderer=legacy, so this built-site check no longer needs it.
 const GSPLATS_FILE = join(ROOT, 'node_modules/@mkkellogg/gaussian-splats-3d/build/gaussian-splats-3d.module.js');
 const GSPLATS = existsSync(GSPLATS_FILE) ? await readFile(GSPLATS_FILE) : null;
-if (!GSPLATS && process.env.REQUIRE_GSPLATS === '1') throw new Error('gaussian-splats-3d is not installed (npm install --no-save @mkkellogg/gaussian-splats-3d@0.4.7)');
 
 // Known missing files, tracked separately (not part of the viewer fix):
 // the app icons named in manifest.json and sw.js do not exist in the repo.
@@ -126,7 +122,6 @@ async function checkViewer(file) {
 
 try {
   for (const file of Object.keys(SCANS)) {
-    if (file !== '/scan.ply' && !GSPLATS) { console.log(`SKIPPED ${file}: gaussian-splats-3d not installed here`); continue; }
     await checkViewer(file);
   }
   const studio = await openPage('/edit.html', 'studio');
@@ -138,4 +133,4 @@ try {
 
 for (const f of new Set(missingFiles)) if (!KNOWN_MISSING.has(f)) failures.push(`missing site file: ${f}`);
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
-console.log(`built site: viewer starts on ${GSPLATS ? '.ply, .splat and .nif' : '.ply'} and clears its loading screen; Studio opens; no uncaught errors, no missing files, every script served as a script`);
+console.log('built site: viewer starts on .ply, .splat and .nif and clears its loading screen; Studio opens; no uncaught errors, no missing files, every script served as a script');

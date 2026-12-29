@@ -142,6 +142,7 @@ async function createSplatPreview(canvas) {
   const THREE = await import('three');
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
+  const { sparkOptions } = await import('./spark-preset.js');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
   let scene, camera, controls, spark;
   try {
@@ -149,7 +150,7 @@ async function createSplatPreview(canvas) {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x05070b);
     camera = new THREE.PerspectiveCamera(50, 1, 0.01, 100);
-    spark = new SparkRenderer({ renderer });
+    spark = new SparkRenderer(sparkOptions({ renderer }));
     scene.add(spark);
     controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true; controls.enablePan = false;
