@@ -2,6 +2,8 @@
  * Isolated local Gaussian PLY preview for FUMOCA Device Preview.
  * Own renderer, scene, camera and controls: never reparents or resizes Studio's canvas.
  */
+import { sparkOptions } from './spark-preset.js';
+
 const LOAD_TIMEOUT_MS = 45000;
 
 function withTimeout(promise, ms, message) {
@@ -63,11 +65,6 @@ export async function mountLocalGaussianPreview(host, sourceBytes, fileName = 'l
     import('three/addons/controls/OrbitControls.js'),
     import('@sparkjsdev/spark'),
   ]);
-  const sparkPreset = await import('./spark-preset.js').catch(() => null);
-  const sparkOptions = sparkPreset?.sparkOptions || ((options = {}) => ({
-    maxStdDev: Math.sqrt(8), preBlurAmount: 0.3, blurAmount: 0, focalAdjustment: 1, sortRadial: false, ...options,
-  }));
-
   host.replaceChildren();
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

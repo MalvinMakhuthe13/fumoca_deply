@@ -11,7 +11,7 @@ const excludedDirs = new Set([
   ".git", ".wrangler", ".pytest_cache", "node_modules"
 ]);
 // Skipped only at the top level. Library folders such as
-// vendor/sparkjsdev-spark/2.4.0/dist/ must still be published.
+// vendor/sparkjsdev-spark/2.5.0/dist/ must still be published.
 const excludedTopDirs = new Set([
   "third_party", "engine-next", "test-artifacts",
   "kaggle", "cloudflare", "dist", "dist-site",
@@ -98,7 +98,7 @@ for (const required of [
 // Self-hosted 3D libraries: without these the photoreal view, moving parts
 // and physics silently fall back (the server answers with an HTML page).
 for (const lib of [
-  "vendor/sparkjsdev-spark/2.4.0/dist/spark.module.js",
+  "vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js",
   "vendor/three/0.180.0/build/three.module.js",
   "vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"
 ]) {

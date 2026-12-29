@@ -494,7 +494,7 @@ export function mountSplatRigPanel(container, { onStatus } = {}) {
       const attempt = () => setState(saved).then(ok => { if (!ok && ++tries < 10 && !rig) setTimeout(attempt, 1500); }).catch(e => status(e.message));
       setTimeout(attempt, 1500);
     }
-    else status('Pick a body type and add a skeleton.');
+    else q('#rigStatus').textContent = 'Pick a body type and add a skeleton.';
   });
 
   const api = { getState, setState, fit, get driver() { return driver; }, dispose() { clearInterval(follow); driver?.dispose(); } };

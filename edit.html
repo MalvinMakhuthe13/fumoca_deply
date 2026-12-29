@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Oxanium:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Bebas+Neue&family=Cormorant+Garamond:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!-- config.js MUST load before any ES modules so window.FUMOCA_CONFIG is set -->
 <script src="config.js"></script>
-<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/sparkjsdev-spark/2.4.0/dist/spark.module.js","@dimforge/rapier3d-compat":"/vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"}}</script>
+<script type="importmap">{"imports":{"three":"/vendor/three/0.180.0/build/three.module.js","three/addons/":"/vendor/three/0.180.0/examples/jsm/","@sparkjsdev/spark":"/vendor/sparkjsdev-spark/2.5.0/dist/spark.module.js","@dimforge/rapier3d-compat":"/vendor/dimforge-rapier3d-compat/0.21.0/dist/rapier.mjs"}}</script>
 <link rel="stylesheet" href="css/present-magazine.css"/>
 <link rel="stylesheet" href="css/review-video.css?v=20261025-bglayer"/>
 <link rel="stylesheet" href="css/present-unified.css?v=20261106-creativeworkspace01"/>
@@ -695,6 +695,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
     <button class="tb-btn" id="authorBtn" title="Moving parts: doors, lids, caps, drawers">Animate</button>
     <button class="tb-btn" id="manualGaussianLabBtn" title="Open the active NIF in the manual Gaussian deformation editor">Gaussian Lab</button>
     <input type="file" id="loadGlbFile" accept=".glb,.gltf" style="display:none"/>
+    <button class="tb-btn" id="loadGlbBtn" title="Bind a GLB for animation">GLB</button>
     <button class="tb-btn" id="hotspotBtn" title="Hotspots — place, edit, tour" style="background:rgba(200,255,0,.1);border-color:rgba(200,255,0,.4);color:#c8ff00;">📍 Hotspots</button>
     <button class="tb-btn" id="extractObjectBtn" title="Extract an object (e.g. a car) as its own 3D listing" style="background:rgba(0,200,255,.08);border-color:rgba(0,200,255,.35);color:#7ee2ff;">🎯 Extract</button>
     <button class="tb-btn cyan" id="captureVideoBtn">⏺ Record</button>
@@ -1818,7 +1819,7 @@ body.rv-layout-split #fumocaReviewRoot.layout-split video { border-radius: 10px 
           <button class="ac-btn full" id="exportPlyBtn" disabled>📦 Export .ply (w/ colors)</button>
           <button class="ac-btn violet full" id="saveSupabaseBtn" disabled>☁ Save to Supabase</button>
         </div>
-                    <div id="studioAudioRoot" style="margin-top:12px"></div>
+                    <div id="studioAudioRootExport" style="margin-top:12px"></div>
                          <div id="animStudioMount" style="margin-top:16px"></div>
                          <script type="module" src="js/modules/industry-layer.js?v=20261025-reviewonly"></script>
       </div>
@@ -8154,8 +8155,18 @@ document.getElementById('loadGlbFile')?.addEventListener('change', async (e) => 
 <script type="module">
   // Master timeline camera binding (no built-in demo objects).
   (function bootTimeline() {
-    if (!window.FumocaStudioInit?.init || !(window.scene || window._fumocaScene)) { setTimeout(bootTimeline, 300); return; }
-    window.FumocaStudioInit.init();
+    let tries = 0;
+    (function tick() {
+      if (window.FumocaStudioInit?.init && (window.scene || window._fumocaScene)) {
+        window.FumocaStudioInit.init();
+        return;
+      }
+      if (++tries > 40) {
+        console.warn('[Studio] Timeline boot stopped: scene was not ready');
+        return;
+      }
+      setTimeout(tick, 300);
+    })();
   })();
 </script>
 <script type="module" src="js/modules/anim-light.js"></script>
@@ -9036,7 +9047,7 @@ if (!window._fumocaBooted) {
     let mode = false;
     const setStatus = (msg, busy = false) => {
       // Try the editor's own status element first; fall back to a console hint.
-      const s = document.getElementById('statusMsg') || document.getElementById('toast');
+      const s = document.getElementById('statusText') || document.getElementById('toast');
       if (s) { s.textContent = msg; }
       else console.log('[extract]', msg);
     };
@@ -9128,8 +9139,8 @@ if (!window._fumocaBooted) {
   import { mountBreakFrameUI } from './js/modules/break-frame.js';
 
   function status(msg) {
-    const el = document.getElementById('statusMsg') || document.getElementById('statusText');
-    if (el) el.textContent = msg;
+    // Panel messages stay in the panel. Writing them onto statusText overwrote
+    // the load result ("Loaded N points") as soon as a tab mounted.
     console.log('[studio]', msg);
   }
 

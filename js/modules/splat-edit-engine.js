@@ -9,6 +9,7 @@ import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { MeshEngine } from './mesh-engine.js';
 import { selectVisibleScreenPoints } from './screen-space-selection.js';
 import { SoundEngine, buildAmbientPanel } from './sound-engine.js';
+import { sparkOptions } from './spark-preset.js';
 
 // ── DISPLAY MODES ─────────────────────────────────────────────────────────────
 const DISP = { SPLAT:'splat', BLOB:'blob', DOT:'dot', COLOR:'color', OPACITY:'opacity', SCALE:'scale' };
@@ -262,7 +263,7 @@ async function mountSplatViewer(url) {
     splatCamera.quaternion.copy(camera.quaternion);
     splatCamera.updateProjectionMatrix();
 
-    spark = new SparkRenderer(((await import('./spark-preset.js').catch(() => null))?.sparkOptions || ((o = {}) => ({ maxStdDev: Math.sqrt(8), preBlurAmount: 0.3, blurAmount: 0, focalAdjustment: 1, sortRadial: false, ...o })))({ renderer: splatRenderer }));
+    spark = new SparkRenderer(sparkOptions({ renderer: splatRenderer }));
     splatScene.add(spark);
 
     const sourceOptions = { url };
