@@ -132,7 +132,7 @@ function ensureStyles() {
       font: 700 12px/1 Outfit, system-ui, sans-serif; cursor: pointer;
     }
     #fumocaDevicePreviewFab {
-      position: fixed; right: 18px; bottom: 64px; z-index: 2147482000;
+      position: fixed; right: 18px; bottom: calc(var(--timeline-h, 180px) + 12px); z-index: 2147482000;
       border: 1px solid rgba(255,255,255,.18); border-radius: 999px;
       padding: 10px 14px; background: rgba(5,7,11,.82); color: #fff;
       font: 700 12px/1 Outfit, system-ui, sans-serif; cursor: pointer;

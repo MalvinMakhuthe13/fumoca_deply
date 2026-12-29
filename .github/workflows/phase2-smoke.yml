@@ -22,6 +22,10 @@ jobs:
         run: npm ci
       - name: Run unit tests
         run: npm test
+      - name: Lint Studio ES modules
+        run: npm run lint
+      - name: Studio I/O, export round-trip and toolbar contracts
+        run: npm run test:studio
       - name: Check Spark preset is the single source of truth
         run: node tests/spark-preset-source.test.mjs
       - name: Check FUMOCA Spark quality modes
@@ -32,3 +36,5 @@ jobs:
         run: node tests/browser/phase2-smoke.browser.mjs
       - name: Headless quality modes, LoD, context restore, presentation
         run: node tests/browser/phase3-quality.browser.mjs
+      - name: Headless Studio core flows
+        run: node tests/browser/phase4-studio.browser.mjs

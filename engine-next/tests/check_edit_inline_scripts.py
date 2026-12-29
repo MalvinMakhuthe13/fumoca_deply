@@ -6,6 +6,8 @@ import subprocess
 import sys
 
 html = Path("edit.html").read_text(encoding="utf-8")
+studio_js = "\n".join(p.read_text(encoding="utf-8") for p in sorted(Path("js/studio").glob("*.js")))
+html_and_studio = html + "\n" + studio_js
 
 # Persistence must close the current legacy-adapter gesture before serializing.
 required_history_flushes = (
@@ -13,7 +15,7 @@ required_history_flushes = (
     "if (!settlePendingStudioHistory('save')) return false;",
 )
 for required in required_history_flushes:
-    if required not in html:
+    if required not in html_and_studio:
         raise SystemExit(f"Missing unified-history persistence guard: {required}")
 # Mesh extraction and component editing share these refresh helpers. Guard
 # against call sites surviving while their implementations disappear.

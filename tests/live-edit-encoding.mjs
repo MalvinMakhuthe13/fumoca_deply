@@ -1,20 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { encodeSplatRows } from '../js/studio/export-encode.js';
+import { readStudioSource } from './studio-source.mjs';
 
-const html = readFileSync(new URL('../edit.html', import.meta.url), 'utf8');
-
-function extractFunction(name, nextName) {
-  const start = html.indexOf(`function ${name}(`);
-  assert.notEqual(start, -1, `${name} must exist in Studio`);
-  const end = html.indexOf(`function ${nextName}(`, start);
-  assert.notEqual(end, -1, `expected ${nextName} after ${name}`);
-  return html.slice(start, end).trim();
-}
-
-const colorFn = extractFunction('_splatColorAt', '_rotationAt');
-const rotationFn = extractFunction('_rotationAt', '_encodeSplatRows');
-const encodeFn = extractFunction('_encodeSplatRows', '_encodeGaussianPly');
-const makeEncoder = new Function('S', 'clamp', `${colorFn}\n${rotationFn}\n${encodeFn}\nreturn _encodeSplatRows;`);
+const html = readStudioSource();
 
 const S = {
   positions: new Float32Array([12.5, -3.25, 8.75, 100, 100, 100]),
@@ -26,8 +14,7 @@ const S = {
   rotation: new Float32Array([0, 0, Math.SQRT1_2, Math.SQRT1_2, 0, 0, 0, 1]),
 };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const encode = makeEncoder(S, clamp);
-const bytes = encode([0]);
+const bytes = encodeSplatRows(S, clamp, [0]);
 assert.equal(bytes.byteLength, 32, 'one live splat must encode to one 32-byte row');
 
 const view = new DataView(bytes.buffer);
@@ -52,7 +39,6 @@ assert.deepEqual(
   'saved row must include normalized live rotation',
 );
 
-// The persistence path must encode from the current editor buffers before upload.
 assert.match(html, /rowBytes = _encodeSplatRows\(aliveIdx\)/);
 assert.match(html, /sourceBuffer: rowBytes[\s\S]*?rowSize: 32/);
 assert.match(html, /\.upload\(path, savedBlob/);

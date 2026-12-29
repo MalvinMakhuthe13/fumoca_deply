@@ -64,7 +64,8 @@ assert.ok(strong >= weak);
 assert.equal(planDespike({ positions: new Float32Array(3), alive: new Uint8Array(1) }).ok, false);
 
 // Studio wiring: size edits reach Spark (flagged), Smooth Soften now flagged too
-const edit = await readFile(new URL('../edit.html', import.meta.url), 'utf8');
+const editHtml = await readFile(new URL('../edit.html', import.meta.url), 'utf8');
+const edit = editHtml + '\n' + await readFile(new URL('../js/studio/studio-app.js', import.meta.url), 'utf8');
 assert.match(edit, /id="despikeApplyBtn"/);
 assert.match(edit, /pushHistory\('clean & flatten'\);/);
 assert.match(edit, /const r = applyDespike\(state, plan\.spikes\);[\s\S]{0,200}_markAttrEditedUnion\(edited\);/);

@@ -178,30 +178,30 @@ jobs:
           for script in /tmp/fumoca-inline-scripts/script-*; do node --check "$script"; done
       - name: Guard immediate transform attachment after Add Splat
         run: |
-          grep -q "Rebuild the source-index map and attach the gizmo after the appended layer" edit.html
-          grep -q "refreshTransformSourceMap();" edit.html
-          grep -q "syncTransformGizmo();" edit.html
-          grep -q "if (!L.visible && S.activeLayerId === L.id)" edit.html
+          grep -q "Rebuild the source-index map and attach the gizmo after the appended layer" js/studio/studio-app.js
+          grep -q "refreshTransformSourceMap();" js/studio/studio-app.js
+          grep -q "syncTransformGizmo();" js/studio/studio-app.js
+          grep -q "if (!L.visible && S.activeLayerId === L.id)" js/studio/studio-app.js
       - name: Guard multi-splat object selection and transforms
         run: |
-          grep -Fq 'Added ${file.name} as a separate layer' edit.html
-          grep -q "S.layers.push({" edit.html
-          grep -q "mask: newMask" edit.html
-          grep -q "const selectedCount = selectedPointCount();" edit.html
-          grep -q "const canTransform = S.transformScope === 'scene' ? count > 0 : selectedCount > 0" edit.html
-          grep -q "const useSelection = S.transformScope === 'selection'" edit.html
-          grep -q "if (useSelection && !selectedPointCount()) return indices" edit.html
+          grep -Fq 'Added ${file.name} as a separate layer' js/studio/studio-app.js
+          grep -q "S.layers.push({" js/studio/studio-app.js
+          grep -q "mask: newMask" js/studio/studio-app.js
+          grep -q "const selectedCount = selectedPointCount();" js/studio/studio-app.js
+          grep -q "const canTransform = S.transformScope === 'scene' ? count > 0 : selectedCount > 0" js/studio/studio-app.js
+          grep -q "const useSelection = S.transformScope === 'selection'" js/studio/studio-app.js
+          grep -q "if (useSelection && !selectedPointCount()) return indices" js/studio/studio-app.js
       - name: Guard independent subject transform attachment
         run: |
-          grep -q "Selecting a layer must select only its live, visible points" edit.html || grep -q "Selecting a layer must select only its live, visible points and attach" edit.html
-          grep -q "syncTransformGizmo();" edit.html
-          grep -q "Selected subject:" edit.html
+          grep -q "Selecting a layer must select only its live, visible points" js/studio/studio-app.js || grep -q "Selecting a layer must select only its live, visible points and attach" js/studio/studio-app.js
+          grep -q "syncTransformGizmo();" js/studio/studio-app.js
+          grep -q "Selected subject:" js/studio/studio-app.js
       - name: Guard click-to-select subject workflow
         run: |
-          grep -q "function selectSubjectAtScreen" edit.html
-          grep -q "Selected subject:" edit.html
-          grep -q "if (dx <= 7 && dy <= 7)" edit.html
-          grep -q "function selectSubjectAtScreen" edit.html
+          grep -q "function selectSubjectAtScreen" js/studio/studio-app.js
+          grep -q "Selected subject:" js/studio/studio-app.js
+          grep -q "if (dx <= 7 && dy <= 7)" js/studio/studio-app.js
+          grep -q "function selectSubjectAtScreen" js/studio/studio-app.js
       - name: Guard R2 delete ownership boundaries
         run: |
           grep -q "principal.kind !== 'server-to-server'" cloudflare/workers/r2-storage.js

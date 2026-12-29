@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readStudioSource } from './studio-source.mjs';
 
-const html = readFileSync(new URL('../edit.html', import.meta.url), 'utf8');
+const html = readStudioSource();
 const toolbar = html.match(/const toolMap = \{([\s\S]*?)\n\};/);
 assert.ok(toolbar, 'toolbar mode map must exist');
 const toolIds = [...toolbar[1].matchAll(/(tool[A-Za-z]+):\s*'([^']+)'/g)];
@@ -28,7 +28,8 @@ assert.match(html,/Transforming the whole splat\. Every live point will change\.
 
 // Save/reopen integrity: exported rows must be encoded from the live editor buffers,
 // not copied from the original source buffer after transforms have been applied.
-assert.match(html,/function _encodeSplatRows\(indices\)[\s\S]*?S\.positions\[i \* 3 \+ c\][\s\S]*?S\.scaleXYZ\?\.\[i \* 3 \+ c\][\s\S]*?_rotationAt\(i\)/);
+assert.match(html,/function _encodeSplatRows\(indices\)[\s\S]*?encodeSplatRows\(S, clamp, indices\)/);
+assert.match(html,/export function encodeSplatRows\(S, clamp, indices\)[\s\S]*?S\.positions\[i \* 3 \+ c\][\s\S]*?S\.scaleXYZ\?\.\[i \* 3 \+ c\][\s\S]*?rotationAt\(S, i\)/);
 assert.match(html,/window\.saveLiveEdit = async function saveLiveEdit\(extra = \{\}\)[\s\S]*?rowBytes = _encodeSplatRows\(aliveIdx\)/);
 // Saves are always NIF. Higher-order SH is preserved inside it as a GAUSSIAN_PLY
 // chunk (PR #25) instead of switching the saved file to a bare PLY.

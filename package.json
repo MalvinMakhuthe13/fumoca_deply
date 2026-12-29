@@ -7,7 +7,9 @@
     "start": "bash scripts/serve-local.sh",
     "serve": "bash scripts/serve-local.sh",
     "serve:8080": "bash scripts/serve-local.sh 8080",
-    "test": "node scripts/run-anim-tests.mjs"
+    "test": "node scripts/run-anim-tests.mjs",
+    "lint": "eslint js/studio --max-warnings=50",
+    "test:studio": "node tests/studio-io.test.mjs && node tests/viewport-tools.mjs && node tests/live-edit-encoding.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -16,6 +18,8 @@
     "@dimforge/rapier3d-compat": "0.21.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
     "playwright": "1.58.2",
     "three": "0.180.0"
   }
